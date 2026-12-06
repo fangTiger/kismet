@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified by Kismet: 更新旧版事件的注释以移除已排除的控制器名称。
+// Modified by Kismet: 更新旧版事件注释，移除手动终裁路径专用事件。
 pragma solidity ^0.8.20;
 
 /**
@@ -70,11 +70,6 @@ interface HasFTEvents {
      * Emitted when finalising the resolution
      */
     event Finalise(bytes32 indexed questionId, uint256 answer);
-
-    /**
-     * Emitted when manually finalising a question
-     */
-    event ManuallyFinalise(bytes32 indexed questionId, uint256 answer);
 
     /* FortyTwo Market Activities (Trading & Claiming) */
 
@@ -195,20 +190,6 @@ interface HasFTEvents {
      * Emitted when ancillary data is appended. This includes the initial ancillary data
      */
     event AncillaryDataUpdated(bytes32 indexed questionId, address indexed owner, bytes update);
-
-    /**
-     * Emitted when a question is flagged by an admin for manual finalisation
-     *
-     * @dev Similar in theory to uma-ctf-adaptor
-     */
-    event QuestionFlagged(bytes32 indexed questionId, uint96 timestampFlagExpiry);
-
-    /**
-     * Emitted when a question is unflagged by an admin
-     *
-     * @dev Similar in theory to uma-ctf-adaptor
-     */
-    event QuestionUnflagged(bytes32 indexed questionId);
 
     /**
      * Emitted when whitelisting a collateral

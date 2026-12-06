@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified by Kismet: 通过 V2 市场接口读取配置与题目信息。
+// Modified by Kismet: 使用 V2 市场接口，限制开市与种子入口，注册 Adaptor 和 Router，
+// 并移除手动终裁入口与嵌套抵押开市。
 pragma solidity ^0.8.29;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -25,7 +26,6 @@ import {
     AncillaryDataUpdate,
     GovernanceStorage,
     RegistryStorage,
-    CollateralConfig,
     QuestionParams,
     MarketParams
 } from "@ft/src/controllerv2/ControllerStorage.sol";
@@ -44,16 +44,18 @@ contract FTControllerV2 is
 {
     using EnumerableSet for EnumerableSet.AddressSet;
     using QuestionV2 for QuestionStateV2;
-    using FTMath for uint256;
 
     bytes32 private constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
     bytes32 private constant OPERATOR_ROLE = keccak256("OPERATOR_ROLE");
     bytes32 private constant UNPAUSER_ROLE = keccak256("UNPAUSER_ROLE");
 
-    bytes private constant EMPTY_BYTES = "";
-
     modifier whenUnpaused() {
         if (_isPaused()) revert Errors.RegistryPaused();
+        _;
+    }
+
+    modifier onlyAdaptor() {
+        if (msg.sender != ControllerStorage.governance().adaptor) revert Errors.ControllerOnlyAdaptor();
         _;
     }
 
@@ -85,17 +87,21 @@ contract FTControllerV2 is
         MarketParams calldata paramsMarket,
         address oracle,
         uint256 otSeed
-    ) external whenUnpaused nonReentrant returns (bytes32 questionId, address market) {
+    ) external onlyAdaptor whenUnpaused nonReentrant returns (bytes32 questionId, address market) {
         GovernanceStorage storage gov = ControllerStorage.governance();
 
         if (otSeed == 0) revert Errors.FactoryInvalidSeedAmount();
         if (paramsMarket.curve == address(0)) revert Errors.FactoryInvalidCurve();
         if (!gov.whitelistedCurves[paramsMarket.curve]) revert Errors.FactoryCurveNotAllowed();
         if (paramsMarket.collateral == address(0)) revert Errors.FactoryNativeTokenNotAllowed();
-        if (paramsMarket.parentTokenId == NULL_PARENT_ID) {
-            if (!gov.whitelistedCollaterals[paramsMarket.collateral].isWhitelisted) {
-                revert Errors.RegistryCollateralNotWhitelisted();
-            }
+        if (
+            paramsMarket.parentTokenId != NULL_PARENT_ID
+                || ControllerStorage.registry().markets.contains(paramsMarket.collateral)
+        ) {
+            revert Errors.FactoryNestedCollateralNotAllowed();
+        }
+        if (!gov.whitelistedCollaterals[paramsMarket.collateral].isWhitelisted) {
+            revert Errors.RegistryCollateralNotWhitelisted();
         }
 
         uint256 numOutcomes;
@@ -122,6 +128,7 @@ contract FTControllerV2 is
 
     function seedLiquidity(address market, uint256[] calldata tokenIds, uint256[] calldata otAmounts)
         external
+        onlyAdaptor
         whenUnpaused
         nonReentrant
     {
@@ -180,16 +187,28 @@ contract FTControllerV2 is
         Registry.finaliseOutcome(questionId, answerChallenge);
     }
 
-    function flag(bytes32 questionId) external nonReentrant onlyRole(OPERATOR_ROLE) {
-        Registry.flag(questionId);
+    function setAdaptor(address adaptor_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        GovernanceStorage storage gov = ControllerStorage.governance();
+        if (gov.adaptor != address(0)) revert Errors.ControllerAdaptorAlreadySet();
+        if (adaptor_ == address(0)) revert Errors.ControllerInvalidAdaptor();
+        gov.adaptor = adaptor_;
+        emit AdaptorSet(adaptor_);
     }
 
-    function unflag(bytes32 questionId) external nonReentrant onlyRole(OPERATOR_ROLE) {
-        Registry.unflag(questionId);
+    function setRouter(address router_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (router_ == address(0)) revert Errors.ControllerInvalidRouter();
+        GovernanceStorage storage gov = ControllerStorage.governance();
+        address previousRouter = gov.router;
+        gov.router = router_;
+        emit RouterSet(previousRouter, router_);
     }
 
-    function finaliseManually(bytes32 questionId, uint256 answer) external nonReentrant onlyRole(OPERATOR_ROLE) {
-        Registry.finaliseManually(questionId, answer);
+    function adaptor() external view returns (address) {
+        return ControllerStorage.governance().adaptor;
+    }
+
+    function router() external view returns (address) {
+        return ControllerStorage.governance().router;
     }
 
     function setWhitelistedCurve(address curve, bool whitelist) external onlyRole(OPERATOR_ROLE) {
@@ -377,13 +396,9 @@ contract FTControllerV2 is
             market, paramsMarket.collateral, paramsMarket.parentTokenId, paramsMarket.curve, tokenIds, otAmounts
         );
 
-        if (paramsMarket.parentTokenId == NULL_PARENT_ID) {
-            GovernanceStorage storage gov = ControllerStorage.governance();
-            if (collateralTotal < gov.whitelistedCollaterals[paramsMarket.collateral].collateralSeedMin) {
-                revert Errors.RegistrySeedBelowMinimum();
-            }
+        GovernanceStorage storage gov = ControllerStorage.governance();
+        if (collateralTotal < gov.whitelistedCollaterals[paramsMarket.collateral].collateralSeedMin) {
+            revert Errors.RegistrySeedBelowMinimum();
         }
-
-        // note: unable to enforce collateral value for nested markets (marginal price is volatile)
     }
 }

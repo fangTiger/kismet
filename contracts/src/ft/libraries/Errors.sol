@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified by Kismet: 添加入口权限、地址注册、嵌套抵押和零回款错误。
 pragma solidity ^0.8.20;
 
 library Errors {
@@ -11,6 +12,12 @@ library Errors {
     error FactorySeedCostMismatch();
     error FactorySeedCallFailed();
     error FactoryNativeTokenNotAllowed();
+    error FactoryNestedCollateralNotAllowed();
+
+    error ControllerOnlyAdaptor();
+    error ControllerAdaptorAlreadySet();
+    error ControllerInvalidAdaptor();
+    error ControllerInvalidRouter();
 
     error CurveInvalidCost(uint256 quantity);
     error CurveOtDeltaNotOnTick(uint256 otDelta, uint256 tick);
@@ -60,6 +67,8 @@ library Errors {
     error MarketEnded();
     error MarketResolved();
     error MarketUnauthorizedAccess(address account, address required);
+    error MarketOnlyRouter();
+    error MarketZeroRedemption();
     error MarketZeroCostBasis();
     error MarketInvalidTokenId(uint256 tokenId);
     error MarketSwapPriceInvalidated(uint256 collateralDelta, uint256 otDelta);

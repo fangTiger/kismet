@@ -2,6 +2,7 @@
 pragma solidity ^0.8.29;
 
 import {FTMarketV2} from "@ft/src/FTMarketV2.sol";
+import {Errors} from "@ft/lib/Errors.sol";
 import {MockCollateral} from "../utils/MockCollateral.sol";
 import {V2Fixture} from "../utils/V2Fixture.sol";
 
@@ -48,15 +49,37 @@ contract PrecisionCharacterizationTest is V2Fixture {
         _compareTrade(NO, otherBuy * tick, true);
         vm.warp(start + MARKET_DURATION / 4);
         _compareTrade(YES, secondBuy * tick, true);
-        _compareTrade(YES, firstSell * tick, false);
+        _compareRedemption(YES, firstSell * tick);
         vm.warp(start + MARKET_DURATION * 3 / 4);
-        _compareTrade(NO, otherSell * tick, false);
+        _compareRedemption(NO, otherSell * tick);
 
-        // 两个种子腿和五笔成交各有至多两次独立的抵押精度取整。
+        // 两个种子腿和至多五笔成交各有至多两次独立的抵押精度取整。
         pool6 = market6.totalMarketCap() * SCALE;
         pool18 = market18.totalMarketCap();
         assertGe(pool6, pool18);
         assertLt(pool6 - pool18, 14 * SCALE);
+    }
+
+    function _compareRedemption(uint256 tokenId, uint256 amount) private {
+        (uint256 proceeds6,) = curve.calRedeemValueByOtDelta(address(market6), tokenId, amount, "");
+        if (proceeds6 != 0) {
+            _compareTrade(tokenId, amount, false);
+            return;
+        }
+
+        // 6 位市场拒绝该笔交易时，18 位市场也保留原仓位，以继续比较相同的成交序列。
+        (uint256 proceeds18,) = curve.calRedeemValueByOtDelta(address(market18), tokenId, amount, "");
+        assertLt(proceeds18, SCALE);
+        uint256 balance = market6.balanceOf(alice, tokenId);
+        uint256 supply = market6.totalSupply(tokenId);
+        uint256 pool = market6.totalMarketCap();
+
+        vm.expectRevert(Errors.MarketZeroRedemption.selector);
+        _sellOt(market6, alice, tokenId, amount, 0);
+
+        assertEq(market6.balanceOf(alice, tokenId), balance);
+        assertEq(market6.totalSupply(tokenId), supply);
+        assertEq(market6.totalMarketCap(), pool);
     }
 
     function _compareTrade(uint256 tokenId, uint256 amount, bool isMint) private {

@@ -8,25 +8,25 @@
 ## 复制清单
 
 - `FTERC6909.sol`
-- `FTMarketV2.sol`
+- `FTMarketV2.sol`（买卖仅接受 Controller 注册的 Router，零回款赎回在烧毁 OT 前回滚）
 - `FTRouterV2.sol`（改为仅通过 V2 Controller 验证市场，保留 V2 交易、批量调用和批量领奖）
 - `adaptors/FTDisputeRegistry.sol`（改为仅通过 V2 Controller 验证题目，沿用登记规则和查询结果）
-- `controllerv2/ControllerStorage.sol`
-- `controllerv2/FTControllerV2.sol`（改用 V2 接口读取市场配置、开始时间和题目 ID）
+- `controllerv2/ControllerStorage.sol`（在 ERC-7201 治理结构体末尾追加 `adaptor`、`router`）
+- `controllerv2/FTControllerV2.sol`（改用 V2 接口读取市场配置、开始时间和题目 ID，注册 Adaptor 与 Router，仅允许 Adaptor 开市和下种子单，拒绝嵌套抵押开市，移除手动终裁入口）
 - `controllerv2/Governance.sol`
-- `controllerv2/MarketFactory.sol`（改用 V2 接口读取抵押品市场的题目 ID）
-- `controllerv2/Registry.sol`
+- `controllerv2/MarketFactory.sol`（移除嵌套抵押市场专用部署分支，由 Controller 拒绝这类新市场）
+- `controllerv2/Registry.sol`（移除手动终裁与标记题目的库入口）
 - `curves/CurveBase.sol`
 - `curves/PowerCurve.sol`（改用 V2 接口读取抵押品小数位数、注册表和开始时间）
 - `curves/math/PowerMath.sol`
-- `interfaces/IFTControllerV2.sol`
+- `interfaces/IFTControllerV2.sol`（声明 Adaptor 与 Router 注册接口及事件）
 - `interfaces/IFTCurve.sol`
 - `interfaces/IFTMarketV2.sol`
 - `interfaces/IRegistry.sol`
 - `lens/FTLensV2.sol`
 - `libraries/Decoder.sol`
-- `libraries/Errors.sol`
-- `libraries/Event.sol`（仅更新两处旧版事件注释，保留事件声明）
+- `libraries/Errors.sol`（添加入口权限、地址注册、嵌套抵押和零回款错误）
+- `libraries/Event.sol`（更新两处旧版事件注释，并移除手动终裁路径专用事件）
 - `libraries/FTMath.sol`
 - `libraries/Integrator.sol`
 - `libraries/LogExpMath.sol`

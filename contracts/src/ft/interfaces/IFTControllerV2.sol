@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified by Kismet: 声明 Adaptor 与 Router 注册接口及事件。
 pragma solidity ^0.8.29;
 
 import {QuestionParams, MarketParams} from "@ft/src/controllerv2/ControllerStorage.sol";
 
 interface IFTControllerV2 {
+    event AdaptorSet(address indexed adaptor);
+    event RouterSet(address indexed previousRouter, address indexed newRouter);
+
+    function setAdaptor(address adaptor_) external;
+    function setRouter(address router_) external;
+    function adaptor() external view returns (address);
+    function router() external view returns (address);
+
     /**
      * @notice assumes 1 OT seed amount for all outcomes
      */

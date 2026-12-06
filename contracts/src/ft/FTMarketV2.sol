@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified by Kismet: 仅允许 Controller 注册的 Router 买卖，赎回回款为零时拒绝烧毁 OT。
 pragma solidity ^0.8.29;
 
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
@@ -11,6 +12,7 @@ import {FTERC6909} from "@ft/src/FTERC6909.sol";
 import {IERC6909Metadata} from "@openzeppelin/contracts/interfaces/IERC6909.sol";
 import {FTMath} from "@ft/lib/FTMath.sol";
 import {IRegistry} from "@ft/src/interfaces/IRegistry.sol";
+import {IFTControllerV2} from "@ft/src/interfaces/IFTControllerV2.sol";
 import {IFTMarketV2} from "@ft/src/interfaces/IFTMarketV2.sol";
 import {HasFTEvents} from "@ft/lib/Event.sol";
 import {Market, MarketState, MarketDeployParams} from "@ft/lib/Market.sol";
@@ -25,7 +27,7 @@ import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
  *   - _transfer allows factory to transfer OTs to markets (nested market seeding)
  *   - remove dataCallback
  *
- * Unchanged from V1: mint, redeem, claim, skim, readState, readMarketDeployParams
+ * 领奖、清扫余额和状态读取沿用 V1 行为。
  */
 contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTransient, HasFTEvents {
     using FixedPointMathLib for uint256;
@@ -78,6 +80,11 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
 
     modifier onlyFactory() {
         if (msg.sender != factory) revert Errors.MarketUnauthorizedAccess(msg.sender, factory);
+        _;
+    }
+
+    modifier onlyRouter() {
+        if (msg.sender != IFTControllerV2(registry).router()) revert Errors.MarketOnlyRouter();
         _;
     }
 
@@ -163,6 +170,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
      */
     function mintCollateralToExactOt(address receiver, uint256 tokenId, uint256 otDeltaOut, bytes calldata dataSwap)
         external
+        onlyRouter
         nonReentrant
         whenUnpaused
         returns (uint256 collateralIn)
@@ -190,6 +198,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
      */
     function redeemExactOtToCollateral(address receiver, uint256 tokenId, uint256 otDeltaIn, bytes calldata dataSwap)
         external
+        onlyRouter
         nonReentrant
         whenUnpaused
         returns (uint256 collateralOut)
@@ -294,6 +303,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
     ) internal returns (uint256) {
         (uint256 collateralToReceiver, uint256 collateralToTreasury) =
             market.redeemOtToCollateral(tokenId, otDeltaIn, dataSwap);
+        if (collateralToReceiver == 0) revert Errors.MarketZeroRedemption();
         uint256 collateralFromPool = collateralToReceiver + collateralToTreasury;
 
         _marketCaps[tokenId] -= collateralFromPool;

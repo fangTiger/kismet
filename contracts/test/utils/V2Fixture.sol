@@ -38,15 +38,9 @@ abstract contract V2Fixture is Test {
 
     function setUp() public virtual {
         vm.warp(1_800_000_000);
-        controller = FTControllerV2(
-            address(
-                new TransparentUpgradeableProxy(
-                    address(new FTControllerV2()),
-                    address(this),
-                    abi.encodeCall(FTControllerV2.initialize, (address(this), treasury, DEFAULT_FEE, 1 days))
-                )
-            )
-        );
+        controller = _deployController();
+        // 复用原创建者作为注册 Adaptor，以保留原有资金流与断言。
+        controller.setAdaptor(creator);
 
         // 参数来自 42 上游 deployments/56-core.json 的 PowerCurve[0]，按构造函数顺序排列。
         curve = new PowerCurve(
@@ -72,12 +66,25 @@ abstract contract V2Fixture is Test {
                 )
             )
         );
+        controller.setRouter(address(router));
         disputes = new FTDisputeRegistry(address(controller));
 
         usdc = new MockCollateral("Mock USDC", "mUSDC", 6);
         collateral18 = new MockCollateral("Mock 18 Decimal Collateral", "mCOL", 18);
         _configureCollateral(usdc);
         _configureCollateral(collateral18);
+    }
+
+    function _deployController() internal returns (FTControllerV2) {
+        return FTControllerV2(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new FTControllerV2()),
+                    address(this),
+                    abi.encodeCall(FTControllerV2.initialize, (address(this), treasury, DEFAULT_FEE, 1 days))
+                )
+            )
+        );
     }
 
     function _configureCollateral(MockCollateral asset) private {
@@ -89,10 +96,23 @@ abstract contract V2Fixture is Test {
     }
 
     function _openMarket(MockCollateral asset, string memory title, uint256 seed) internal returns (FTMarketV2 market) {
+        (QuestionParams memory question, MarketParams memory params) = _marketParams(address(asset), title);
+
+        vm.prank(creator);
+        (, address deployed) = controller.deployMarket(question, params, oracle, seed);
+
+        market = FTMarketV2(deployed);
+    }
+
+    function _marketParams(address collateral, string memory title)
+        internal
+        view
+        returns (QuestionParams memory question, MarketParams memory params)
+    {
         string[] memory names = new string[](2);
         names[0] = "Yes";
         names[1] = "No";
-        QuestionParams memory question = QuestionParams({
+        question = QuestionParams({
             timestampEnd: uint96(block.timestamp + MARKET_DURATION),
             title: title,
             ancillaryData: "",
@@ -100,14 +120,9 @@ abstract contract V2Fixture is Test {
             outcomeNames: names,
             outcomeImageUris: new string[](2)
         });
-        MarketParams memory params = MarketParams({
-            parentTokenId: 0, collateral: address(asset), curve: address(curve), timestampStart: uint96(block.timestamp)
+        params = MarketParams({
+            parentTokenId: 0, collateral: collateral, curve: address(curve), timestampStart: uint96(block.timestamp)
         });
-
-        vm.prank(creator);
-        (, address deployed) = controller.deployMarket(question, params, oracle, seed);
-
-        market = FTMarketV2(deployed);
     }
 
     function _fundTrader(MockCollateral asset, FTMarketV2 market, address trader) internal {

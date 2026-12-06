@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified by Kismet: 在治理命名空间末尾追加 Adaptor 与 Router 注册地址。
 pragma solidity ^0.8.29;
 
 import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
@@ -65,6 +66,9 @@ struct GovernanceStorage {
     mapping(address market => FeeRateOverride feeRateOverride) marketToOverride;
     mapping(address collateral => CollateralConfig config) whitelistedCollaterals;
     mapping(address curve => bool allowed) whitelistedCurves;
+
+    address adaptor;
+    address router;
 }
 
 /// @custom:storage-location erc7201:fortytwo.storage.Registry

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Modified by Kismet: 移除手动终裁与标记题目的库入口。
 pragma solidity ^0.8.29;
 
 import {HasFTEvents} from "@ft/lib/Event.sol";
@@ -129,37 +130,6 @@ library Registry {
         question.finalise(answerChallenge);
 
         emit HasFTEvents.Finalise(questionId, answerChallenge);
-    }
-
-    function flag(bytes32 questionId) public {
-        RegistryStorage storage reg = ControllerStorage.registry();
-        QuestionStateV2 storage question = reg.questions[questionId];
-
-        question.flag();
-
-        emit HasFTEvents.QuestionFlagged(questionId, question.timestampFlagExpiry);
-    }
-
-    function unflag(bytes32 questionId) public {
-        RegistryStorage storage reg = ControllerStorage.registry();
-        QuestionStateV2 storage question = reg.questions[questionId];
-
-        question.unflag();
-
-        emit HasFTEvents.QuestionUnflagged(questionId);
-    }
-
-    function finaliseManually(bytes32 questionId, uint256 answerOverride) public {
-        RegistryStorage storage reg = ControllerStorage.registry();
-        QuestionStateV2 storage question = reg.questions[questionId];
-
-        uint256 answerPrev = question.answer;
-        question.manuallyFinalise(answerOverride);
-
-        // treat manual finalise as a re-resolution even if the answer is the same
-        emit HasFTEvents.Resolve(questionId, answerPrev, answerOverride);
-        emit HasFTEvents.Finalise(questionId, answerOverride);
-        emit HasFTEvents.ManuallyFinalise(questionId, answerOverride);
     }
 
     function setImageUri(bytes32 questionId, string calldata imageUri) public {

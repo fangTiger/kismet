@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified by Kismet: 通过 V2 市场接口读取抵押品市场的题目 ID。
+// Modified by Kismet: 移除嵌套抵押的部署分支，由 Controller 拒绝这类新市场。
 pragma solidity ^0.8.29;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -10,27 +10,22 @@ import {HasFTEvents} from "@ft/lib/Event.sol";
 import {TokenHelper} from "@ft/lib/TokenHelper.sol";
 import {Errors} from "@ft/lib/Errors.sol";
 import {FTMath} from "@ft/lib/FTMath.sol";
-import {Market, MarketDeployParams} from "@ft/lib/Market.sol";
-import {QuestionV2} from "@ft/lib/QuestionV2.sol";
-import {IFTMarketV2} from "@ft/src/interfaces/IFTMarketV2.sol";
+import {MarketDeployParams} from "@ft/lib/Market.sol";
 import {IFTCurve} from "@ft/src/interfaces/IFTCurve.sol";
 import {FTMarketV2} from "@ft/src/FTMarketV2.sol";
 import {
     ControllerStorage,
     GovernanceStorage,
-    QuestionStateV2,
     RegistryStorage
 } from "@ft/src/controllerv2/ControllerStorage.sol";
 
 abstract contract MarketFactory is Initializable, HasFTEvents, TokenHelper {
     using EnumerableSet for EnumerableSet.AddressSet;
-    using QuestionV2 for QuestionStateV2;
     using FTMath for uint256;
 
     bytes private constant EMPTY_BYTES = "";
 
     address public immutable FTMARKET_INIT_CODE_STORE;
-    uint256 private constant MIN_PARENT_OT_SEED = FTMath.FT_ONE;
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -50,15 +45,6 @@ abstract contract MarketFactory is Initializable, HasFTEvents, TokenHelper {
         if (collateral == address(0)) revert Errors.FactoryInvalidCollateral();
         if (curve == address(0)) revert Errors.FactoryInvalidCurve();
         if (!gov.whitelistedCurves[curve]) revert Errors.FactoryCurveNotAllowed();
-        if (parentTokenId != NULL_PARENT_ID) {
-            // validate 6909 as FTMarket
-            if (!reg.markets.contains(collateral)) revert Errors.Registry6909MustBeRegisteredMarket();
-            if (!Market.isValidTokenId(parentTokenId)) revert Errors.RegistryInvalidTokenIdAsCollateral();
-
-            uint256 numOutcomes = reg.questions[IFTMarketV2(collateral).questionId()].getNumOutcomes();
-            uint256 parentTokenIdMax = Market.toTokenId(numOutcomes - 1);
-            if (parentTokenId > parentTokenIdMax) revert Errors.RegistryTokenIdNotCreatedForMarket();
-        }
 
         uint96 timestampEnd = reg.questions[questionId].timestampEnd;
         uint128 timestampStart = FTMath.max128(startBy, block.timestamp.toUint128());

@@ -15,10 +15,10 @@
 
 ## 3. Controller 与 Market 修改
 
-- [ ] 3.1 Controller：ERC-7201 结构体末尾追加 `adaptor`（一次性设置）、`router`（DEFAULT_ADMIN 可更换）字段与设置函数，补"重复设置 adaptor revert"测试；`deployMarket` / `seedLiquidity` 仅允许 adaptor；生成存储布局快照并与原版比对
-- [ ] 3.2 Controller：确认 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator 且创建者恒为 Adaptor（Adaptor 无对应入口），补测试；仅删除手动终裁入口函数（flag / unflag / finaliseManually），QuestionV2 内 flag 检查保留（不可达），保留 OPERATOR_ROLE 的 `setWhitelistedCurve` 与 `setFeeRateOverride`；确认 ABI 中无手动终裁函数
-- [ ] 3.3 Market：买入与卖出函数仅允许已注册 router；赎回在烧毁 OT 前检查回款 > 0；`seed`、`claim`、OT 转账不变；首版拒绝嵌套抵押
-- [ ] 3.4 测试：绕过 Adaptor 开市被拒、绕过 Router 交易被拒、直接领奖成功、手动终裁函数不存在、零回款赎回 revert 且 OT 不变
+- [x] 3.1 Controller：ERC-7201 结构体末尾追加 `adaptor`（一次性设置）、`router`（DEFAULT_ADMIN 可更换）字段与设置函数，补"重复设置 adaptor revert"测试；`deployMarket` / `seedLiquidity` 仅允许 adaptor；生成存储布局快照并与原版比对
+- [x] 3.2 Controller：确认 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator 且创建者恒为 Adaptor（Adaptor 无对应入口），补测试；仅删除手动终裁入口函数（flag / unflag / finaliseManually），QuestionV2 内 flag 检查保留（不可达），保留 OPERATOR_ROLE 的 `setWhitelistedCurve` 与 `setFeeRateOverride`；确认 ABI 中无手动终裁函数
+- [x] 3.3 Market：买入与卖出函数仅允许已注册 router；赎回在烧毁 OT 前检查回款 > 0；`seed`、`claim`、OT 转账不变；首版拒绝嵌套抵押
+- [x] 3.4 测试：绕过 Adaptor 开市被拒、绕过 Router 交易被拒、直接领奖成功、手动终裁函数不存在、零回款赎回 revert 且 OT 不变
 
 ## 4. KismetAdaptor（market-resolution）
 
