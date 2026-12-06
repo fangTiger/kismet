@@ -1,0 +1,27 @@
+# 依赖与构建产物
+node_modules/
+.next/
+out/
+dist/
+build/
+cache/
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+
+# 环境变量与密钥（禁止提交）
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# 日志
+log/
+*.log
+
+# 平台与编辑器
+.vercel/
+.DS_Store
+.idea/
+.vscode/
