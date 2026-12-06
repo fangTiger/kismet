@@ -39,6 +39,12 @@
 
 市场配置读取所用的签名在两版接口中一致，因此直接改用 `IFTMarketV2`。上游 `FTLensV2` 使用市场类型判断和报价兼容分支，编译只依赖 V2 接口。
 
+## Kismet Router 派生版本
+
+`contracts/src/kismet/KismetRouter.sol` 复制自本仓库去除 V1 依赖后的 `contracts/src/ft/FTRouterV2.sol`，沿用 GPL-3.0-or-later。派生版本保留四种交易路径、`multicall` 和 `claimAllSimple`，使用治理配置的集成费及按付款人与市场记录的额度，拒绝嵌套抵押，并提供净回款保护和包含实际手续费的成交事件。
+
+额度保存在 Router 代理的 ERC-7201 命名空间中。升级同一代理的实现会保留额度。Controller 更换为新部署的 Router 代理时，新代理上的累计额度从零开始，旧代理中的记录仍可查询。
+
 ## 未复制清单及原因
 
 - `FTMarket.sol`、`FTRouter.sol`、`controller/FTMarketController.sol`、`controller/mixins/Governance.sol`、`controller/mixins/MarketFactory.sol`、`controller/mixins/Registry.sol`、`interfaces/IFTMarket.sol`、`lens/FTLensBV1.sol`、`libraries/Question.sol`。这些文件属于 V1。V2 调用所需的市场读取方法已由 V2 接口提供。

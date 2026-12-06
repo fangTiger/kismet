@@ -520,6 +520,8 @@ contract KismetAdaptorResolutionTest is KismetAdaptorTestBase {
     function test_Pause_FreezesTradingAndClaimsButAllowsResolutionAndSettlement() public {
         FTMarketV2 other = _openMarket(usdc, "Paused timeout", DEFAULT_SEED);
         bytes32 otherQuestionId = other.questionId();
+        // 本用例沿用原有小额成交，单独放宽最低额以验证暂停与恢复。
+        kismetRouter.setTradeLimits(1, 500e6, 2000e6);
         _fundTrader(usdc, market, alice);
         _buyOt(market, alice, NO, DEFAULT_SEED, type(uint256).max);
         controller.grantRole(keccak256("GUARDIAN_ROLE"), operator);

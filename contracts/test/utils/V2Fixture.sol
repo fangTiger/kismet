@@ -56,6 +56,16 @@ abstract contract V2Fixture is Test {
         vm.prank(operator);
         controller.setWhitelistedCurve(address(curve), true);
 
+        _registerRouter();
+        disputes = new FTDisputeRegistry(address(controller));
+
+        usdc = new MockCollateral("Mock USDC", "mUSDC", 6);
+        collateral18 = new MockCollateral("Mock 18 Decimal Collateral", "mCOL", 18);
+        _configureCollateral(usdc);
+        _configureCollateral(collateral18);
+    }
+
+    function _registerRouter() internal virtual {
         router = FTRouterV2(
             address(
                 new TransparentUpgradeableProxy(
@@ -66,12 +76,6 @@ abstract contract V2Fixture is Test {
             )
         );
         controller.setRouter(address(router));
-        disputes = new FTDisputeRegistry(address(controller));
-
-        usdc = new MockCollateral("Mock USDC", "mUSDC", 6);
-        collateral18 = new MockCollateral("Mock 18 Decimal Collateral", "mCOL", 18);
-        _configureCollateral(usdc);
-        _configureCollateral(collateral18);
     }
 
     function _registerAdaptor() internal virtual {
@@ -135,10 +139,15 @@ abstract contract V2Fixture is Test {
 
     function _fundTrader(MockCollateral asset, FTMarketV2 market, address trader) internal {
         asset.mint(trader, 1_000_000 * 10 ** uint256(asset.decimals()));
+        address spender = _tradingRouter();
         vm.startPrank(trader);
-        assertTrue(asset.approve(address(router), type(uint256).max));
-        assertTrue(market.setOperator(address(router), true));
+        assertTrue(asset.approve(spender, type(uint256).max));
+        assertTrue(market.setOperator(spender, true));
         vm.stopPrank();
+    }
+
+    function _tradingRouter() internal view virtual returns (address) {
+        return address(router);
     }
 
     function _buyOt(FTMarketV2 market, address trader, uint256 tokenId, uint256 otAmount, uint256 maxCost) internal {
@@ -175,6 +184,7 @@ abstract contract V2Fixture is Test {
 
     function _swap(FTMarketV2 market, address trader, uint256 tokenId, SwapParams memory params, bytes memory guess)
         internal
+        virtual
     {
         vm.prank(trader);
         router.swap(address(market), trader, tokenId, params, "", guess, integrator, INTEGRATOR_BPS);
@@ -203,7 +213,8 @@ abstract contract V2Fixture is Test {
     }
 
     function _multicall(address trader, Call[] memory calls) internal returns (Result[] memory) {
+        FTRouterV2 activeRouter = FTRouterV2(_tradingRouter());
         vm.prank(trader);
-        return router.multicall(calls);
+        return activeRouter.multicall(calls);
     }
 }
