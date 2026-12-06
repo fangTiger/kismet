@@ -87,7 +87,7 @@ abstract contract V2Fixture is Test {
         return FTControllerV2(
             address(
                 new TransparentUpgradeableProxy(
-                    address(new FTControllerV2()),
+                    address(new FTControllerV2(type(FTMarketV2).creationCode)),
                     _proxyAdminOwner(),
                     abi.encodeCall(FTControllerV2.initialize, (address(this), treasury, DEFAULT_FEE, 1 days))
                 )

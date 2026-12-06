@@ -36,9 +36,15 @@ GUARDIAN SHALL 能暂停协议，UNPAUSER SHALL 能恢复。暂停期间买入�
 ### Requirement: 可升级部署与权限移交
 Controller 与 Router SHALL 以 TransparentUpgradeableProxy 部署并在同一交易内初始化；ProxyAdmin owner 与 DEFAULT_ADMIN MUST 归高权限持有方（DEFAULT_ADMIN 两步转移并接受），部署者 MUST 不保留任何角色。系统 SHALL 提供链上核对脚本断言上述状态。
 
+链上核对脚本 MUST 从 Controller 指定的 SSTORE2 数据合约读取 Market 创建码，分别将其哈希与本地默认优化配置生成的 FTMarketV2 创建码哈希及部署记录中的哈希比对。
+
 #### Scenario: 部署后核对
 - **WHEN** 运行链上核对脚本
 - **THEN** 各角色持有者（含 OPERATOR）与预期一致，ProxyAdmin owner 为高权限持有方，部署者无任何角色
+
+#### Scenario: 链上 Market 创建码与本地产物不一致
+- **WHEN** 部署记录中的哈希与链上 Market 创建码一致，但链上创建码与本地默认优化配置的 FTMarketV2 创建码不同
+- **THEN** 核对失败，错误明确指出 Market 创建码与本地产物不一致
 
 #### Scenario: 升级 Controller 修复卡死题目
 - **WHEN** 因 Adaptor 缺陷导致某题无法判定，高权限持有方经 ProxyAdmin 升级 Controller 实现并执行修复

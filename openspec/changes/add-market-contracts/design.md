@@ -80,6 +80,7 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 - 参数调整权：Router 限额、集成方地址与费率、Badge 签名者、Controller 的 router 注册均仅 DEFAULT_ADMIN 可调；adaptor 注册为一次性设置。
 - 部署后运行链上核对脚本：断言各角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限、关键参数。
 - 交付：事件清单、ABI 导出、合约大小检查（**运行码 ≤ 24 KiB**，含 SSTORE2 存放 Market 创建码的数据合约 = 创建码 + 1 字节前缀；**初始化码 ≤ 48 KiB**，EIP-3860）、存储布局快照、32 结果开市与"全部获胜"领奖 Gas 实测。
+- 编译：Controller 及其救援实现与 Lens 使用 200 次优化配置。部署脚本将默认优化配置生成的 Market 创建码作为 Controller 实现构造参数传入，工厂将其写入 SSTORE2。救援实现可从现有数据合约读取同一份创建码。
 - 演练：发布部署 `DISPUTE_WINDOW = 24h`；短窗口演练使用**一整套独立部署**（不同 immutable），不与发布部署共用权限。
 
 ### D8：暂停语义

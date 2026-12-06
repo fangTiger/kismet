@@ -4,7 +4,9 @@ pragma solidity ^0.8.29;
 
 import {QuestionParams, MarketParams} from "@ft/src/controllerv2/ControllerStorage.sol";
 
-interface IFTControllerV2 {
+import {IRegistry} from "@ft/src/interfaces/IRegistry.sol";
+
+interface IFTControllerV2 is IRegistry {
     event AdaptorSet(address indexed adaptor);
     event RouterSet(address indexed previousRouter, address indexed newRouter);
 
@@ -43,5 +45,7 @@ interface IFTControllerV2 {
         uint128 timestampStart
     ) external view returns (address);
 
+    function isMarket(address market) external view returns (bool);
+    function getFeeRate(address market) external view returns (uint80);
     function getDefaultFeeRate() external view returns (uint80);
 }

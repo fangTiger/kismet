@@ -13,7 +13,7 @@ import {TokenHelper} from "@ft/lib/TokenHelper.sol";
 import {Errors} from "@ft/lib/Errors.sol";
 import {Integrator} from "@ft/lib/Integrator.sol";
 import {Call, Result} from "@ft/src/router/Multicallbackable.sol";
-import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
+import {IFTControllerV2} from "@ft/src/interfaces/IFTControllerV2.sol";
 import {HasFTEvents} from "@ft/lib/Event.sol";
 
 struct IntegratorParams {
@@ -48,13 +48,13 @@ contract FTRouterV2 is Initializable, ReentrancyGuardTransient, TokenHelper, Has
         uint256 parentTokenId;
     }
 
-    FTControllerV2 private immutable CONTROLLER_V2;
+    IFTControllerV2 private immutable CONTROLLER_V2;
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor(address controllerV2_) {
         if (controllerV2_ == address(0)) revert Errors.MarketZeroAddress();
 
-        CONTROLLER_V2 = FTControllerV2(controllerV2_);
+        CONTROLLER_V2 = IFTControllerV2(controllerV2_);
 
         _disableInitializers();
     }

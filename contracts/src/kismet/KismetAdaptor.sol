@@ -8,7 +8,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
-import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
+import {IFTControllerV2} from "@ft/src/interfaces/IFTControllerV2.sol";
 import {MarketParams, QuestionParams} from "@ft/src/controllerv2/ControllerStorage.sol";
 import {IFTCurve} from "@ft/src/interfaces/IFTCurve.sol";
 import {Errors} from "@ft/lib/Errors.sol";
@@ -23,7 +23,7 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
     bytes32 public constant RESOLVER_ROLE = keccak256("RESOLVER_ROLE");
     bytes32 public constant FINALISER_ROLE = keccak256("FINALISER_ROLE");
 
-    FTControllerV2 public immutable controller;
+    IFTControllerV2 public immutable controller;
     uint256 public immutable DISPUTE_WINDOW;
     uint256 public constant TIMEOUT_PERIOD = 7 days;
     uint256 private constant MAX_CORRECTIONS = 3;
@@ -50,7 +50,7 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
     {
         if (controller_.code.length == 0) revert InvalidController();
         if (disputeWindow == 0) revert InvalidDisputeWindow();
-        controller = FTControllerV2(controller_);
+        controller = IFTControllerV2(controller_);
         DISPUTE_WINDOW = disputeWindow;
     }
 

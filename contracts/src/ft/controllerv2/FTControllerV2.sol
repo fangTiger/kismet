@@ -12,7 +12,6 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 
 import {IFTControllerV2} from "@ft/src/interfaces/IFTControllerV2.sol";
-import {IRegistry} from "@ft/src/interfaces/IRegistry.sol";
 import {IFTMarketV2} from "@ft/src/interfaces/IFTMarketV2.sol";
 
 import {QuestionV2} from "@ft/lib/QuestionV2.sol";
@@ -39,8 +38,7 @@ contract FTControllerV2 is
     ReentrancyGuardTransient,
     Governance,
     MarketFactory,
-    IFTControllerV2,
-    IRegistry
+    IFTControllerV2
 {
     using EnumerableSet for EnumerableSet.AddressSet;
     using QuestionV2 for QuestionStateV2;
@@ -70,7 +68,7 @@ contract FTControllerV2 is
     }
 
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor() {
+    constructor(bytes memory marketCreationCode) MarketFactory(marketCreationCode) {
         _disableInitializers();
     }
 

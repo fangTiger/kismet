@@ -17,7 +17,6 @@ import {IFTMarketV2} from "@ft/src/interfaces/IFTMarketV2.sol";
 import {HasFTEvents} from "@ft/lib/Event.sol";
 import {Market, MarketState, MarketDeployParams} from "@ft/lib/Market.sol";
 import {StringLib} from "@ft/lib/StringLib.sol";
-import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
 
 /**
  * Key differences from FTMarketV1:
@@ -175,7 +174,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
         whenUnpaused
         returns (uint256 collateralIn)
     {
-        FTControllerV2 controller = FTControllerV2(factory);
+        IFTControllerV2 controller = IFTControllerV2(factory);
         if (controller.isMarket(receiver)) revert Errors.MarketReceiverIsMarket();
 
         MarketState memory market = readState();
@@ -203,7 +202,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
         whenUnpaused
         returns (uint256 collateralOut)
     {
-        FTControllerV2 controller = FTControllerV2(factory);
+        IFTControllerV2 controller = IFTControllerV2(factory);
         if (controller.isMarket(receiver)) revert Errors.MarketReceiverIsMarket();
 
         MarketState memory market = readState();
@@ -228,7 +227,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
         returns (uint256)
     {
         MarketState memory market = readState();
-        FTControllerV2 controller = FTControllerV2(factory);
+        IFTControllerV2 controller = IFTControllerV2(factory);
         if (!market.isFinalised) revert Errors.MarketNotFinalised();
         if (market.answer == 0) revert Errors.MarketNotResolved();
         if (market.answer >= (1 << market.numOutcomes)) revert Errors.MarketTooManyOutcomes();
@@ -571,7 +570,7 @@ contract FTMarketV2 is FTERC6909, IFTMarketV2, TokenHelper, ReentrancyGuardTrans
         // block all OT transfers into a market EXCEPT:
         // 1. market to market transfers (i.e market collateral is OT)
         // 2. factory to market transfers (i.e during seed)
-        FTControllerV2 controller = FTControllerV2(factory);
+        IFTControllerV2 controller = IFTControllerV2(factory);
         if (controller.isMarket(to) && !controller.isMarket(msg.sender) && msg.sender != factory) {
             revert Errors.MarketReceiverIsMarket();
         }

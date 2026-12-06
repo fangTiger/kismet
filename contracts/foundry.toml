@@ -9,8 +9,16 @@ via_ir = false
 optimizer = true
 optimizer_runs = 1_000_000
 evm_version = "cancun"
+# 按部署大小优化 Controller（含继承它的救援实现）和 Lens。
+additional_compiler_profiles = [{ name = "compact", optimizer_runs = 200 }]
+compilation_restrictions = [
+    { paths = "src/ft/controllerv2/FTControllerV2.sol", max_optimizer_runs = 200 },
+    { paths = "src/ft/lens/FTLensV2.sol", max_optimizer_runs = 200 },
+]
 fs_permissions = [
     { access = "read", path = "./test/data" },
+    { access = "read", path = "./out" },
+    { access = "read", path = "./broadcast" },
     { access = "read-write", path = "./deployments" },
 ]
 

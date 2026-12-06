@@ -4,6 +4,7 @@ pragma solidity ^0.8.29;
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ITransparentUpgradeableProxy, ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
+import {SSTORE2} from "@solady/utils/SSTORE2.sol";
 import {SlotDerivation} from "@openzeppelin/contracts/utils/SlotDerivation.sol";
 import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
 import {Registry} from "@ft/src/controllerv2/Registry.sol";
@@ -22,7 +23,9 @@ contract ControllerRescueV2 is FTControllerV2 {
     error RescueAlreadyStarted();
     error RescueWindowOpen();
 
-    constructor(bytes32 questionId, uint256 disputeWindow) {
+    constructor(bytes32 questionId, uint256 disputeWindow, address marketCodeStore)
+        FTControllerV2(SSTORE2.read(marketCodeStore))
+    {
         _RESCUE_QUESTION = questionId;
         _DISPUTE_WINDOW = disputeWindow;
     }
@@ -150,7 +153,8 @@ contract ControllerRescueTest is GovernanceFixture {
 
     function _upgradeController(bytes32 questionId) private returns (ControllerRescueV2) {
         address implBefore = _implementation(address(controller));
-        ControllerRescueV2 rescueImpl = new ControllerRescueV2(questionId, DISPUTE_WINDOW);
+        ControllerRescueV2 rescueImpl =
+            new ControllerRescueV2(questionId, DISPUTE_WINDOW, controller.FTMARKET_INIT_CODE_STORE());
         ProxyAdmin proxyAdmin = _proxyAdmin(address(controller));
         ITransparentUpgradeableProxy proxy = ITransparentUpgradeableProxy(address(controller));
 

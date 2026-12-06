@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Modified by Kismet: 移除嵌套抵押的部署分支，由 Controller 拒绝这类新市场。
+// Modified by Kismet: 移除嵌套抵押的部署分支，并独立编译 Market 创建码。
 pragma solidity ^0.8.29;
 
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
@@ -12,7 +12,7 @@ import {Errors} from "@ft/lib/Errors.sol";
 import {FTMath} from "@ft/lib/FTMath.sol";
 import {MarketDeployParams} from "@ft/lib/Market.sol";
 import {IFTCurve} from "@ft/src/interfaces/IFTCurve.sol";
-import {FTMarketV2} from "@ft/src/FTMarketV2.sol";
+import {IFTMarketV2} from "@ft/src/interfaces/IFTMarketV2.sol";
 import {
     ControllerStorage,
     GovernanceStorage,
@@ -28,8 +28,10 @@ abstract contract MarketFactory is Initializable, HasFTEvents, TokenHelper {
     address public immutable FTMARKET_INIT_CODE_STORE;
 
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor() {
-        FTMARKET_INIT_CODE_STORE = SSTORE2.write(type(FTMarketV2).creationCode);
+    constructor(bytes memory marketCreationCode) {
+        // 由部署调用方提供默认优化配置生成的 Market 创建码。
+        require(marketCreationCode.length != 0 && marketCreationCode.length < 24_576, "Invalid Market initcode size");
+        FTMARKET_INIT_CODE_STORE = SSTORE2.write(marketCreationCode);
     }
 
     function _deployMarket(
@@ -86,7 +88,7 @@ abstract contract MarketFactory is Initializable, HasFTEvents, TokenHelper {
 
         // note: collateral must be transferred before calling seed
         _transferFrom(collateral, parentTokenId, msg.sender, market, collateralTotal);
-        uint256 collateralSeed = FTMarketV2(market).seed(tokenIds, otAmounts, EMPTY_BYTES);
+        uint256 collateralSeed = IFTMarketV2(market).seed(tokenIds, otAmounts, EMPTY_BYTES);
 
         if (collateralSeed != collateralTotal) revert Errors.FactorySeedCostMismatch();
     }
