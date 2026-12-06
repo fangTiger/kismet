@@ -1,0 +1,6 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Kismet 合约工程按 GNU 通用公共许可证第 3 版或任何后续版本发布。逐文件许可
+以其 SPDX 许可头为准。第三方依赖适用各自的许可。
+
+GPL 第 3 版全文见 https://www.gnu.org/licenses/gpl-3.0.txt

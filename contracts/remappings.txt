@@ -1,0 +1,7 @@
+@ft/src/=src/ft/
+@ft/lib/=src/ft/libraries/
+@ft/test/=test/
+@solady/=lib/solady/src/
+@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/
+@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/
+forge-std/=lib/forge-std/src/

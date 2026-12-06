@@ -1,0 +1,52 @@
+# 42 上游源码
+
+- 仓库 [fortytwo-protocol/ft-contracts-public](https://github.com/fortytwo-protocol/ft-contracts-public)
+- 提交 `fc7b6772c274f68d595f5afe1e90950c7f7d2af6`
+
+下列路径均相对于上游 `src/`。复制保留相对路径，目标根目录为本项目的 `contracts/src/ft/`。工程依赖锁定在与上游相同的版本，见 `foundry.lock`。
+
+## 复制清单
+
+- `FTERC6909.sol`
+- `FTMarketV2.sol`
+- `FTRouterV2.sol`（改为仅通过 V2 Controller 验证市场，保留 V2 交易、批量调用和批量领奖）
+- `adaptors/FTDisputeRegistry.sol`（改为仅通过 V2 Controller 验证题目，沿用登记规则和查询结果）
+- `controllerv2/ControllerStorage.sol`
+- `controllerv2/FTControllerV2.sol`（改用 V2 接口读取市场配置、开始时间和题目 ID）
+- `controllerv2/Governance.sol`
+- `controllerv2/MarketFactory.sol`（改用 V2 接口读取抵押品市场的题目 ID）
+- `controllerv2/Registry.sol`
+- `curves/CurveBase.sol`
+- `curves/PowerCurve.sol`（改用 V2 接口读取抵押品小数位数、注册表和开始时间）
+- `curves/math/PowerMath.sol`
+- `interfaces/IFTControllerV2.sol`
+- `interfaces/IFTCurve.sol`
+- `interfaces/IFTMarketV2.sol`
+- `interfaces/IRegistry.sol`
+- `lens/FTLensV2.sol`
+- `libraries/Decoder.sol`
+- `libraries/Errors.sol`
+- `libraries/Event.sol`（仅更新两处旧版事件注释，保留事件声明）
+- `libraries/FTMath.sol`
+- `libraries/Integrator.sol`
+- `libraries/LogExpMath.sol`
+- `libraries/Market.sol`
+- `libraries/QuestionV2.sol`
+- `libraries/RedeemMath.sol`
+- `libraries/StringLib.sol`
+- `libraries/TokenHelper.sol`
+- `router/Multicallbackable.sol`（保留原有的 GPL-2.0-or-later 许可头，提供 Router 使用的 `Call` 和 `Result`）
+
+市场配置读取所用的签名在两版接口中一致，因此直接改用 `IFTMarketV2`。上游 `FTLensV2` 使用市场类型判断和报价兼容分支，编译只依赖 V2 接口。
+
+## 未复制清单及原因
+
+- `FTMarket.sol`、`FTRouter.sol`、`controller/FTMarketController.sol`、`controller/mixins/Governance.sol`、`controller/mixins/MarketFactory.sol`、`controller/mixins/Registry.sol`、`interfaces/IFTMarket.sol`、`lens/FTLensBV1.sol`、`libraries/Question.sol`。这些文件属于 V1。V2 调用所需的市场读取方法已由 V2 接口提供。
+- `interfaces/IFTCallback.sol`、`router/ActionFromInitiator.sol`、`router/ActionSimple.sol`。这些接口和辅助代码由 V1 交易流程使用，V2 Router 的编译闭包无需引入。
+- `curves/ClockCurve.sol`、`curves/math/ClockMath.sol`。首版范围排除快速轮次曲线。
+- `curves/PowerLDACurve.sol`、`curves/PowerLDACurveV2.sol`、`curves/math/LDAMath.sol`、`curves/math/PowerLDAMath.sol`、`curves/math/PowerMathV2.sol`、`libraries/RedeemMathV2.sol`、`libraries/Fedec.sol`、`interfaces/IFTCurveKink.sol`。首版采用 `PowerCurve`，其编译闭包使用 `PowerMath.sol` 与 `RedeemMath.sol`。
+- `adaptors/FTAdaptor.sol`、`adaptors/FTCournotAdaptor.sol`、`adaptors/FTUmaAdaptor.sol`、`adaptors/interfaces/IOptimisticOracleV2.sol`、`adaptors/libraries/AncillaryData.sol`。Kismet 将自行实现 Adaptor，保留上游争议登记合约。
+- `Wrapped6909Factory.sol`。V2 市场直接使用 ERC-6909，编译无需引入代币包装工厂。
+- `lens/Reverter.sol`。V2 Lens 的编译闭包不引用此库。
+
+上游的部署脚本、部署记录和其他工程文件也不属于本次源码复制范围。

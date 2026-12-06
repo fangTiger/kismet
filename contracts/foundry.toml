@@ -1,0 +1,21 @@
+# Kismet 合约工程配置（参照 42 上游 foundry.toml）
+[profile.default]
+src = "src"
+out = "out"
+test = "test"
+script = "script"
+libs = ["lib"]
+via_ir = false
+optimizer = true
+optimizer_runs = 1_000_000
+evm_version = "cancun"
+fs_permissions = [
+    { access = "read", path = "./test/data" },
+    { access = "read-write", path = "./deployments" },
+]
+
+[profile.default.fuzz]
+runs = 1024
+
+[rpc_endpoints]
+arc_testnet = "${ARC_TESTNET_RPC_URL}"
