@@ -1,48 +1,87 @@
 ## ADDED Requirements
 
-### Requirement: 判定须在市场结束后
-持有判定角色的地址 SHALL 能提交判定结果与依据链接，但 MUST 仅在交易截止时间之后提交；提交时记录判定时间 `resolvedAt`。
+### Requirement: KismetAdaptor 为唯一判定者
+所有题目的 oracle MUST 为 KismetAdaptor；判定、撤销、终裁与超时结算 MUST 只能经 KismetAdaptor 发起。唯一例外是高权限持有方经 ProxyAdmin 升级 Controller 实现进行的应急修复（见 protocol-governance）。Controller MUST 不存在可绕过 KismetAdaptor 的手动终裁路径（flag / finaliseManually）。
+
+#### Scenario: 直接调用 Controller 判定被拒绝
+- **WHEN** 任意地址绕过 KismetAdaptor 直接调用 Controller 判定或终裁
+- **THEN** 交易 revert
+
+#### Scenario: 手动终裁入口不存在
+- **WHEN** 检查 Controller 的 ABI
+- **THEN** 不存在 flag、unflag、finaliseManually 等手动终裁函数
+
+### Requirement: 判定须在交易截止后
+判定角色 SHALL 能提交判定结果与依据链接，MUST 仅在 `block.timestamp ≥ timestampEnd` 时提交；每次判定（含改判）MUST 重置 `resolvedAt`。
 
 #### Scenario: 截止前判定被拒绝
-- **WHEN** 判定角色在交易截止时间之前调用判定
+- **WHEN** 判定角色在 `timestampEnd - 1` 秒判定
 - **THEN** 交易 revert
 
 #### Scenario: 截止后成功判定
-- **WHEN** 判定角色在截止时间之后提交结果 A 与依据链接
-- **THEN** 市场进入"已判定"状态，记录 `resolvedAt` 与依据，发出判定事件
+- **WHEN** 判定角色在 `timestampEnd` 时提交结果 A 与依据链接
+- **THEN** 题目进入已判定状态，`resolvedAt` 被记录，发出带依据链接的判定事件
 
-### Requirement: 链上强制 24 小时争议窗口
-终裁 MUST 仅在 `resolvedAt + 24 小时` 之后执行；终裁前不得领奖。
+### Requirement: 链上强制争议窗口
+除超时结算外，终裁 MUST 仅在 `block.timestamp ≥ resolvedAt + DISPUTE_WINDOW` 时执行；发布部署的 `DISPUTE_WINDOW` 为不可变的 24 小时；终裁前不得领奖。
 
-#### Scenario: 窗口内终裁被拒绝
-- **WHEN** 终裁角色在判定后 23 小时调用终裁
+#### Scenario: 差 1 秒终裁被拒绝
+- **WHEN** 终裁角色在 `resolvedAt + 24h - 1` 秒调用终裁
 - **THEN** 交易 revert
 
-#### Scenario: 窗口后终裁成功
-- **WHEN** 终裁角色在判定满 24 小时后调用终裁
-- **THEN** 市场进入"已终裁"状态，开放领奖
+#### Scenario: 整点终裁成功
+- **WHEN** 终裁角色在 `resolvedAt + 24h` 调用终裁
+- **THEN** 题目进入已终裁状态，开放领奖
 
-### Requirement: 判定更正与窗口重计
-在终裁之前，判定角色 SHALL 能撤销并重新提交判定；重新提交后 `resolvedAt` MUST 重置，24 小时窗口重新计算。
+### Requirement: 改判与撤销
+终裁前，判定角色 SHALL 能直接改判或撤销判定；每次判定 MUST 重置 `resolvedAt`；首次判定之后的每一次判定（直接改判，或撤销后再判定）MUST 计入改判次数，每题不超过 3 次；超时结算不受该上限约束。终裁后 MUST 不可改判或撤销。
 
-#### Scenario: 更正后重新计时
-- **WHEN** 判定为 A 后 20 小时更正为 B
-- **THEN** 终裁最早可在更正时刻 + 24 小时执行
+#### Scenario: 改判后重新计时
+- **WHEN** 判定为 A 后 20 小时改判为 B
+- **THEN** 终裁最早在改判时刻 + 24 小时执行
+
+#### Scenario: 超过改判上限被拒绝
+- **WHEN** 同一题第 4 次改判
+- **THEN** 交易 revert
+
+#### Scenario: 撤销后再判定计入次数
+- **WHEN** 同一题已改判 2 次，判定者撤销后再判定（第 3 次），随后再次撤销并再判定
+- **THEN** 第 3 次成功，之后的再判定 revert
+
+#### Scenario: 同块改判与终裁
+- **WHEN** 改判与终裁在同一区块提交，改判先上链
+- **THEN** 终裁因窗口未满而 revert
 
 ### Requirement: 争议登记
-任何地址 SHALL 能在终裁前通过 DisputeRegistry 为某市场登记争议（建议结果与依据），登记 MUST 记录在链上并发出事件；登记本身不改变判定状态。
+在题目已判定、未终裁期间，任何地址 SHALL 能经 DisputeRegistry 登记争议（建议结果与依据），登记 MUST 上链并发出事件，可按（题目, 登记人）查询；登记不改变判定状态；未判定或已终裁时登记 MUST revert。
 
-#### Scenario: 用户登记争议
-- **WHEN** 用户在争议窗口内登记争议并提交依据
-- **THEN** 争议被记录并可按市场查询，市场判定状态不变
+#### Scenario: 窗口内登记成功
+- **WHEN** 用户在判定后、终裁前登记争议
+- **THEN** 争议被记录并可按（题目, 登记人）查询，判定状态不变
+
+#### Scenario: 窗口已满但未终裁时仍可登记
+- **WHEN** 判定已满 24 小时但尚未终裁，用户登记争议
+- **THEN** 登记成功，且不阻止随后的终裁
+
+#### Scenario: 未判定时登记被拒绝
+- **WHEN** 用户对未判定题目登记争议
+- **THEN** 交易 revert
 
 ### Requirement: 超时结算
-若交易截止后 7 天仍未判定，任何地址 SHALL 能触发超时结算：市场按"全部结果获胜"结算，各结果 OT 持有者按持有比例分回奖池；该结算 MUST 不是按原价退款。
+当 `block.timestamp ≥ timestampEnd + 7 天` 且题目处于未判定状态（含撤销判定之后），任何地址 SHALL 能触发超时结算：在同一交易中以"当前全部结果"位掩码判定并终裁，不经争议窗口；各结果 OT（含 treasury 持有的种子 OT）按持有比例分配奖池，领取额按与常规领奖相同的滚动兑付规则计算（各份应得比例相同，实际金额存在取整级差异，余数归最后领取者）；已收手续费与赎回税不退还。
 
-#### Scenario: 超时触发结算
-- **WHEN** 市场截止已过 7 天且未判定，任意地址调用超时结算
-- **THEN** 市场终裁为"全部结果获胜"，持有者可按 OT 比例领取
+#### Scenario: 7 天后触发成功
+- **WHEN** 题目截止已过 7 天且未判定，任意地址调用超时结算
+- **THEN** 题目终裁为全部结果获胜，持有者可按 OT 比例领取
 
-#### Scenario: 未到期不能触发
-- **WHEN** 截止后 6 天调用超时结算
+#### Scenario: 差 1 秒被拒绝
+- **WHEN** 在 `timestampEnd + 7 天 - 1` 秒调用超时结算
 - **THEN** 交易 revert
+
+#### Scenario: 已判定时不能超时结算
+- **WHEN** 题目处于已判定未终裁状态，调用超时结算
+- **THEN** 交易 revert
+
+#### Scenario: 撤销判定后可超时结算
+- **WHEN** 判定被撤销后题目回到未判定状态，且已过截止 7 天
+- **THEN** 超时结算成功

@@ -1,56 +1,72 @@
 ## 1. 工程与环境
 
-- [ ] 1.1 创建 `contracts/` Foundry 工程，依赖版本与 42 `foundry.lock` 对齐（forge-std、solady、OpenZeppelin 及 upgradeable），配置 remappings 与 `foundry.toml`
-- [ ] 1.2 复制 42 V2 相关源码到 `contracts/src/ft/`（Controller V2、Market V2、Router V2、PowerCurve 与 math、RedeemMathV2、DisputeRegistry、Integrator 及依赖库），保留 GPL 头并标注修改；确认不含 V1、ClockCurve、UMA/Cournot adaptor、AncillaryData
-- [ ] 1.3 添加 `contracts/LICENSE`（GPL-3.0-or-later）与 `contracts/README.md`（来源、修改说明、构建与测试命令）
-- [ ] 1.4 编写 Arc 测试网环境实测脚本：部署最小合约验证瞬态存储（`ReentrancyGuardTransient`）、USDC ERC-20 转账与 `maxFeePerGas ≥ 20 Gwei` 发送；记录结论（不支持瞬态存储则改用普通存储锁）
-- [ ] 1.5 `forge build` 通过
+- [ ] 1.1 创建 `contracts/` Foundry 工程，依赖版本与 42 `foundry.lock` 对齐（forge-std、solady、OpenZeppelin 及 upgradeable），配置 remappings 与 `foundry.toml`；`contracts/UPSTREAM.md` 记录 42 上游仓库与提交哈希
+- [ ] 1.2 按 design D1 清单复制 42 V2 源码到 `contracts/src/ft/`（只含 PowerMath.sol 与 RedeemMath，不含 V2 版本；保留 Multicallbackable.sol 及其 GPL-2.0-or-later 头），保留逐文件许可头，修改文件标注"Modified by Kismet"；确认不含 V1、ClockCurve、UMA/Cournot adaptor、AncillaryData、ActionFromInitiator
+- [ ] 1.3 切除 V1 依赖：删除 `FTRouterV2`、`FTDisputeRegistry` 的 V1 构造参数、导入与分支（不使用占位地址），`forge build` 通过；补测试覆盖去 V1 后的交易、批量领奖、争议登记与查询
+- [ ] 1.4 添加 `contracts/LICENSE`（GPL-3.0-or-later）与 `contracts/README.md`（来源、修改说明、构建与测试命令）
+- [ ] 1.5 Arc 测试网环境实测脚本：瞬态存储（`ReentrancyGuardTransient`）、USDC ERC-20 转账、`maxFeePerGas ≥ 20 Gwei` 发送；结论写入 README（不支持瞬态存储则改用普通存储锁）
 
-## 2. 42 原有行为的特征测试
+## 2. 42 原有行为的特征测试（改代码前）
 
-- [ ] 2.1 测试夹具：部署 Controller、PowerCurve、Market 工厂与 6 位小数 Mock USDC，提供开市、买、卖、判定、终裁、领奖的辅助函数
-- [ ] 2.2 特征测试：买入价格随供应上升、卖出回款与赎回税、手续费（协议 1% + 集成 1%）流向
-- [ ] 2.3 特征测试：奖池按获胜 OT 比例分配、非获胜 OT 领取为 0、重复领取被拒绝
-- [ ] 2.4 Fuzz 差分测试：同一操作序列在 6 位与 18 位抵押品下价值差仅为取整级别且方向有利于奖池
-- [ ] 2.5 不变量测试：合约 USDC ≥ Σ 未结算市场总市值；单市场领奖总额 ≤ 奖池
+- [ ] 2.1 测试夹具：以代理部署 Controller V2（链接 Registry 库）、PowerCurve、Router V2（去 V1 后）、6 位小数 Mock USDC，提供开市、买、卖、判定、终裁、领奖辅助函数
+- [ ] 2.2 特征测试：买入边际价格随供应上升、卖出回款与赎回税、手续费基数（买入：协议费基于曲线成本，集成费基于成本 + 协议费；卖出：协议费基于扣税回款，集成费基于扣协议费后回款）、奖池减少 = 用户净回款 + 集成费 + 协议费、种子单计收协议费；买入与卖出的非 tick 整数倍数量均 revert；协议费率默认值与 OPERATOR 覆盖；按 42 公式与 Integrator 库期望值断言取整
+- [ ] 2.3 特征测试：获胜供应为 0 时领奖转入 treasury；滚动兑付（领取额 = 剩余奖池 × 获胜 OT ÷ 剩余获胜供应，向下取整，如 10 单位分给 4 名等额持有者为 2/2/3/3）、非获胜 OT 领取为 0、重复领取 revert、最后领取者拿走余数
+- [ ] 2.4 Fuzz 差分：同一买入/卖出序列（不含领奖）在 6 位与 18 位抵押品下价值差仅为取整级别且方向有利于奖池；领奖取整单独以滚动兑付公式断言
 
-## 3. 交易入口与限额（trade-limits）
+## 3. Controller 与 Market 修改
 
-- [ ] 3.1 修改 `FTMarketV2`：`mintCollateralToExactOt` / `redeemExactOtToCollateral` 仅接受已注册的 KismetRouter 调用；回款为 0 时 revert
-- [ ] 3.2 实现 `KismetRouter`（基于 `FTRouterV2`）：单笔最低额、单笔上限、单地址单市场累计净买入上限（卖出减少累计额），参数可治理调整
-- [ ] 3.3 KismetRouter 滑点保护：买入最少获得 OT、卖出最少回款（默认至少 1 个最小单位）
-- [ ] 3.4 测试：绕过 Router 被拒、低于最低额/超过单笔上限/累计超限被拒、滑点超限被拒、零回款卖出被拒且 OT 不变
+- [ ] 3.1 Controller：ERC-7201 结构体末尾追加 `adaptor`（一次性设置）、`router`（DEFAULT_ADMIN 可更换）字段与设置函数，补"重复设置 adaptor revert"测试；`deployMarket` / `seedLiquidity` 仅允许 adaptor；生成存储布局快照并与原版比对
+- [ ] 3.2 Controller：确认 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator 且创建者恒为 Adaptor（Adaptor 无对应入口），补测试；仅删除手动终裁路径（flag / unflag / finaliseManually 及 flag 状态检查），保留 OPERATOR_ROLE 的 `setWhitelistedCurve` 与 `setFeeRateOverride`；确认 ABI 中无手动终裁函数
+- [ ] 3.3 Market：买入与卖出函数仅允许已注册 router；赎回在烧毁 OT 前检查回款 > 0；`seed`、`claim`、OT 转账不变；首版拒绝嵌套抵押
+- [ ] 3.4 测试：绕过 Adaptor 开市被拒、绕过 Router 交易被拒、直接领奖成功、手动终裁函数不存在、零回款赎回 revert 且 OT 不变
 
-## 4. 判定与争议窗口（market-resolution）
+## 4. KismetAdaptor（market-resolution）
 
-- [ ] 4.1 实现 `KismetAdaptor` 开市：仅开题角色，下种子单（种子成本 ≥ `collateralSeedMin`），记录 `endTime`
-- [ ] 4.2 实现判定：仅判定角色、`block.timestamp ≥ endTime`、记录 `resolvedAt` 与依据链接、发出事件
-- [ ] 4.3 实现更正：终裁前可撤销并重新判定，`resolvedAt` 重置
-- [ ] 4.4 实现终裁：仅终裁角色、`block.timestamp ≥ resolvedAt + 24h`
-- [ ] 4.5 实现超时结算：截止 7 天后未判定，任何地址可触发"全部结果获胜"终裁
-- [ ] 4.6 接入 `FTDisputeRegistry`：终裁前任何地址可登记争议，不改变判定状态
-- [ ] 4.7 测试：截止前判定被拒、窗口内终裁被拒、窗口后终裁成功、更正后重新计时、超时 6 天被拒/7 天成功、争议登记可查询
+- [ ] 4.1 开市：仅 CREATOR；oracle 固定为自身；结果数 2~32；以 `keccak256(标题)` 去重（独立于 questionId）；经工厂 seed 下种子（≥ `collateralSeedMin`），种子 OT 归 treasury；不提供修改截止与增加结果的入口
+- [ ] 4.2 判定：仅 RESOLVER；`block.timestamp ≥ timestampEnd`；每次判定重置 `resolvedAt`；首次之后的每次判定（直接改判或撤销后再判定）计数，上限 3 次；事件带依据链接
+- [ ] 4.3 撤销：仅 RESOLVER，终裁前
+- [ ] 4.4 终裁：仅 FINALISER；`block.timestamp ≥ resolvedAt + DISPUTE_WINDOW`（immutable，发布部署 24h）
+- [ ] 4.5 超时结算：任何人；`timestampEnd + 7 days` 后且题目未判定（含撤销后）；同一交易以当前全部结果位掩码判定并终裁
+- [ ] 4.6 争议登记：接入去 V1 的 `FTDisputeRegistry`（仅已判定未终裁可登记）
+- [ ] 4.7 测试：截止前 1 秒判定被拒/截止时刻成功；窗口差 1 秒被拒/整点成功；改判重置计时；第 4 次改判被拒；撤销后再判定计入次数；同块改判先于终裁时终裁 revert；超时差 1 秒被拒/7 天成功/已判定时被拒/撤销后成功；超时结算中 treasury 种子 OT 参与分配、手续费不退；争议登记窗口内成功、窗口满未终裁时仍可登记且不阻止终裁、未判定时被拒；直接调 Controller 判定被拒
 
-## 5. 权限与治理（protocol-governance）
+## 5. KismetRouter（trade-limits）
 
-- [ ] 5.1 配置角色：开题/判定给热钱包，终裁/GUARDIAN/超级管理员给多签或冷钱包；Controller 开市权限只授予 KismetAdaptor
-- [ ] 5.2 确认所有合约无 `receive`/`fallback` 收款入口，只走 USDC ERC-20 路径
-- [ ] 5.3 测试：热钱包无法终裁、绕过 Adaptor 开市被拒、暂停后买/卖/领奖被拒且恢复后正常、向合约发送原生代币被拒
+- [ ] 5.1 基于去 V1 的 `FTRouterV2` 实现：集成方地址与 100 bps 费率为配置项，交易函数无相关参数；不支持嵌套抵押
+- [ ] 5.2 限额：按 msg.sender 与含两项手续费的实付总额计；单笔最低 1、上限 500、单市场累计 2000（测试网初值，治理可调）；买入要求 receiver == msg.sender；卖出按净回款扣减累计额、下限 0
+- [ ] 5.3 滑点与零回款：买入最少 OT、卖出最少回款（默认 ≥ 1 最小单位），所有卖出入口检查净回款 > 0
+- [ ] 5.4 事件：买入与卖出事件包含用户地址、市场、结果、实付/回款、两项手续费
+- [ ] 5.5 测试：最低额/单笔上限/累计上限/receiver 他人被拒；同块五笔独立交易逐笔累计（第五笔被拒）；同一批量调用（allowFailure=false）超限整批回滚且额度不变；allowFailure=true 时失败子调用不计额度；升级 Router 实现后额度保留；更换为新 Router 代理后额度从零开始（记录为已知行为）；卖出后额度恢复；滑点超限被拒；手续费金额（成本 100 → 1 与 1.01）；事件中用户地址正确
 
-## 6. 早期测试者徽章（tester-badge）
+## 6. 治理、暂停与 ERC-20 路径（protocol-governance）
 
-- [ ] 6.1 实现 `KismetBadge`：ERC-721 + ERC-5192 不可转让，EIP-712 签名领取（地址、类型、过期时间），每地址每类型限领一枚，签名者可治理更换
-- [ ] 6.2 测试：有效签名领取成功、冒用签名被拒、过期签名被拒、重复领取被拒、转账与授权转账被拒
+- [ ] 6.1 角色：CREATOR、RESOLVER 给热钱包；FINALISER、GUARDIAN、UNPAUSER、OPERATOR、DEFAULT_ADMIN、ProxyAdmin owner 给高权限持有方；treasury 与集成方地址由高权限持有方持有；Router 限额、集成方、Badge 签名者、router 注册仅 DEFAULT_ADMIN 可调；adaptor 注册一次性设置
+- [ ] 6.2 确认实现合约无 `receive` 与 payable `fallback`（Transparent 代理转发 fallback 除外）
+- [ ] 6.3 测试：热钱包无法终裁、无法调整限额；拉黑矩阵（Mock USDC 支持黑名单）按实际资金流向断言：本笔交易需要向或从被拉黑地址转账的路径整体原子回滚（如默认费率下 treasury/集成方被拉黑时买入与卖出、付款人被拉黑时买入、卖出收款人被拉黑时卖出、领奖接收方被拉黑时领奖、无获胜供应且 treasury 被拉黑时领奖）；不涉及被拉黑地址转账的路径不受影响（如费用为 0、卖出收款人为他人、集成方被拉黑时直接领奖）；向市场、Controller 代理、Router 代理、Adaptor、Badge、DisputeRegistry 发送原生代币被拒（SSTORE2 数据合约除外）；暂停后买/卖/领奖被拒、UNPAUSER 恢复后成功；暂停期间终裁与超时结算成功；实现合约不可被初始化
+- [ ] 6.4 演练测试：模拟 Adaptor 缺陷导致题目卡死，高权限持有方经 ProxyAdmin 升级 Controller 实现修复该题，其余市场状态与资金不变
 
-## 7. 部署与验证
+## 7. 逐市场偿付不变量
 
-- [ ] 7.1 编写 `script/Deploy.s.sol`：按 Controller → Curve → Market 工厂 → DisputeRegistry → KismetRouter → KismetAdaptor → KismetBadge 顺序部署，配置参数（6 位 `collateralSeedMin`、手续费、限额初值）与角色，最后撤销部署者权限并输出角色清单
-- [ ] 7.2 部署到 Arc 测试网，写入 `contracts/deployments/arc-testnet.json`，在浏览器验证全部源码
-- [ ] 7.3 编写演练脚本并在测试网执行：开市 → 买 → 卖 → 判定 → 终裁（短窗口参数的独立演练部署）→ 领奖，记录交易哈希
-- [ ] 7.4 根据模拟与演练结果确定测试网曲线参数，更新部署记录与 README
+- [ ] 7.1 不变量测试：处理器随机执行买入、卖出、判定、改判、终裁、超时结算、领奖、暂停/恢复；断言每个市场 `USDC 余额 ≥ totalMarketCap`、终裁后领奖总额 ≤ 奖池、全部领取后 `totalMarketCap == 0`（无外部转入时余额归零）
 
-## 8. 收尾
+## 8. KismetBadge（tester-badge）
 
-- [ ] 8.1 `forge test` 全部通过，`forge coverage` 输出覆盖率摘要并记录
-- [ ] 8.2 核对实现与 5 个能力规范的全部场景一一对应；如有偏差，更新规范或实现
-- [ ] 8.3 更新 `docs/plans/2026-12-06-kismet-design.md` 中的待核实事项（瞬态存储、Safe、曲线参数）
+- [ ] 8.1 实现 ERC-721 + ERC-5192（`locked` 恒 true、`Locked` 事件、`supportsInterface`）、转账与授权转账 revert、不存在 tokenId 查询 revert；EIP-712 领取（地址、类型、过期，域含 chainId 与合约地址），每地址每类型一枚，签名者可治理更换
+- [ ] 8.2 测试：有效签名成功；冒用、过期、篡改签名被拒；重复领取被拒；转账被拒；接口探测 0xb45a3c0e 返回 true
+
+## 9. 部署、核对与交付物
+
+- [ ] 9.1 合约大小：所有合约运行码 ≤ 24 KiB（含 SSTORE2 存放 Market 创建码的数据合约 = 创建码 + 1 字节前缀）；初始化码 ≤ 48 KiB（EIP-3860）；超限则优化并记录
+- [ ] 9.2 Gas 实测：32 结果开市、32 结果"全部获胜"领奖，记录数值
+- [ ] 9.3 `script/Deploy.s.sol`：链接库 → 实现 → TransparentUpgradeableProxy（ProxyAdmin owner = 高权限持有方，构造时原子初始化）→ 注册 adaptor/router → 部署者临时授予自身 OPERATOR 并将 PowerCurve 加入白名单 → 配置参数（6 位 `collateralSeedMin`、手续费、限额、treasury、集成方）→ 角色授予（OPERATOR 等给高权限持有方）→ DEFAULT_ADMIN 两步移交 → 撤销部署者全部角色（含临时 OPERATOR）
+- [ ] 9.4 `script/Verify.s.sol` 链上核对：各角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限、关键参数
+- [ ] 9.5 导出 ABI 到 `contracts/abi/`，编写 `contracts/EVENTS.md` 事件清单（供索引器使用）
+- [ ] 9.6 部署发布版到 Arc 测试网，运行核对脚本，浏览器验证全部源码，写入 `contracts/deployments/arc-testnet.json`（需用户提供部署私钥，存放于本地 `.env`，不提交）
+- [ ] 9.7 独立部署短窗口演练版，执行"开市 → 买 → 卖 → 判定 → 终裁 → 领奖"与"超时结算"演练，记录交易哈希
+- [ ] 9.8 根据模拟与演练确定测试网曲线参数，更新部署记录与 README
+
+## 10. 收尾
+
+- [ ] 10.1 `forge test` 全部通过，`forge coverage` 摘要写入 README
+- [ ] 10.2 核对实现与 5 个能力规范全部场景一一对应；如有偏差，更新规范或实现
+- [ ] 10.3 更新 `docs/plans/2026-12-06-kismet-design.md` 待核实事项（瞬态存储、Safe、曲线参数）
