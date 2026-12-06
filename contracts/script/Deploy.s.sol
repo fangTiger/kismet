@@ -4,50 +4,64 @@ pragma solidity ^0.8.29;
 import {console2} from "forge-std/Script.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
-import {FTDisputeRegistry} from "@ft/src/adaptors/FTDisputeRegistry.sol";
-import {PowerCurve} from "@ft/src/curves/PowerCurve.sol";
 import {KismetAdaptor} from "../src/kismet/KismetAdaptor.sol";
 import {KismetRouter} from "../src/kismet/KismetRouter.sol";
 import {KismetBadge} from "../src/kismet/KismetBadge.sol";
 import {Deployment, IDeploymentController} from "./Deployment.s.sol";
 
 contract Deploy is Deployment {
-    string private constant REGISTRY_FQN = "src/ft/controllerv2/Registry.sol:Registry";
-
     function run() external {
+        bool drill = vm.envOr("DRILL_DEPLOYMENT", false);
+        string memory suffix = drill ? DRILL_SUFFIX : "";
         uint256 deployerKey = vm.envUint("PRIVATE_KEY");
         Config memory config = _config(vm.addr(deployerKey));
-        require(!vm.exists(_path("")), "Deployment record already exists");
+        _verifyDisputeWindow(config.disputeWindow, drill);
+        require(!vm.exists(_path(suffix)), "Deployment record already exists");
         bytes memory marketCode = vm.getCode(MARKET_ARTIFACT);
-        bytes memory registryCode = vm.getCode("out/Registry.sol/Registry.json");
-        bytes memory lensCode = vm.getCode("out/FTLensV2.sol/FTLensV2.json");
 
         vm.startBroadcast(deployerKey);
-        Addresses memory addresses = _deploy(config, marketCode, registryCode, lensCode);
-        _configure(config, addresses);
+        Addresses memory addresses = _deployAndConfigure(config, marketCode);
         vm.stopBroadcast();
 
         vm.createDir("deployments", true);
-        _write(Manifest(block.chainid, 0, keccak256(marketCode), config, addresses), ".pending");
+        _write(
+            Manifest(block.chainid, 0, 0, keccak256(marketCode), config, addresses), string.concat(suffix, ".pending")
+        );
         console2.log(unicode"广播成功后运行 record() 写入正式部署记录");
         console2.log(unicode"在四个合约的移交时间到达后，由多签接受 DEFAULT_ADMIN");
     }
 
     /// @notice 广播成功后，从 Foundry 回执取区块号并重新核对链上状态。
     function record() external {
-        Manifest memory manifest = _read(".pending");
-        require(!vm.exists(_path("")), "Deployment record already exists");
+        bool drill = vm.envOr("DRILL_DEPLOYMENT", false);
+        string memory suffix = drill ? DRILL_SUFFIX : "";
+        string memory pendingSuffix = string.concat(suffix, ".pending");
+        Manifest memory manifest = _read(pendingSuffix);
+        require(!vm.exists(_path(suffix)), "Deployment record already exists");
         string memory receipts =
             vm.readFile(string.concat("broadcast/Deploy.s.sol/", vm.toString(block.chainid), "/run-latest.json"));
-        manifest.blockNumber = _deploymentBlock(receipts, manifest.addresses);
-        require(manifest.blockNumber > 0 && manifest.blockNumber <= block.number, "Invalid deployment block");
-        _verify(manifest);
-        _write(manifest, "");
-        vm.removeFile(_path(".pending"));
-        console2.log(unicode"部署记录已写入", _path(""));
+        (manifest.startBlock, manifest.blockNumber) = _deploymentBlocks(receipts, manifest.addresses);
+        require(manifest.startBlock > 0 && manifest.blockNumber <= block.number, "Invalid deployment block");
+        _verify(manifest, false, drill);
+        _write(manifest, suffix);
+        vm.removeFile(_path(pendingSuffix));
+        console2.log(unicode"部署记录已写入", _path(suffix));
     }
 
-    function _deploymentBlock(string memory json, Addresses memory a) private view returns (uint256 latest) {
+    function _deployAndConfigure(Config memory config, bytes memory marketCode)
+        internal
+        returns (Addresses memory addresses)
+    {
+        addresses = _deploy(config, marketCode);
+        _configure(config, addresses);
+    }
+
+    function _deploymentBlocks(string memory json, Addresses memory a)
+        private
+        view
+        returns (uint256 earliest, uint256 latest)
+    {
+        earliest = type(uint256).max;
         bool foundController;
         bool foundRouter;
         uint256 i;
@@ -66,6 +80,7 @@ contract Deploy is Deployment {
                 "Deployment transaction failed"
             );
             uint256 receiptBlock = vm.parseUint(vm.parseJsonString(json, string.concat(receipt, ".blockNumber")));
+            if (receiptBlock < earliest) earliest = receiptBlock;
             if (receiptBlock > latest) latest = receiptBlock;
 
             if (
@@ -80,11 +95,8 @@ contract Deploy is Deployment {
         require(foundController && foundRouter, "Deployment receipt mismatch");
     }
 
-    function _deploy(Config memory c, bytes memory marketCode, bytes memory registryCode, bytes memory lensCode)
-        private
-        returns (Addresses memory a)
-    {
-        a.registry = _create(registryCode);
+    function _deploy(Config memory c, bytes memory marketCode) private returns (Addresses memory a) {
+        a.registry = _createFromArtifact("Registry", "");
         a.controllerImplementation = _create(abi.encodePacked(_controllerCode(a.registry), abi.encode(marketCode)));
         a.controller = address(
             new TransparentUpgradeableProxy(
@@ -99,7 +111,7 @@ contract Deploy is Deployment {
         a.marketCodeStore = IDeploymentController(a.controller).FTMARKET_INIT_CODE_STORE();
 
         // Router 实现的 immutable 依赖 Controller 代理地址。
-        a.routerImplementation = address(new KismetRouter(a.controller));
+        a.routerImplementation = _createFromArtifact("KismetRouter", abi.encode(a.controller));
         a.router = address(
             new TransparentUpgradeableProxy(
                 a.routerImplementation,
@@ -108,12 +120,11 @@ contract Deploy is Deployment {
             )
         );
         a.routerProxyAdmin = vm.computeCreateAddress(a.router, 1);
-        uint256[8] memory p = c.curveParams;
-        a.curve = address(new PowerCurve(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]));
-        a.adaptor = address(new KismetAdaptor(a.controller, c.deployer, c.disputeWindow));
-        a.badge = address(new KismetBadge(c.deployer, c.badgeSigner));
-        a.disputeRegistry = address(new FTDisputeRegistry(a.controller));
-        a.lens = _create(lensCode);
+        a.curve = _createFromArtifact("PowerCurve", abi.encode(c.curveParams));
+        a.adaptor = _createFromArtifact("KismetAdaptor", abi.encode(a.controller, c.deployer, c.disputeWindow));
+        a.badge = _createFromArtifact("KismetBadge", abi.encode(c.deployer, c.badgeSigner));
+        a.disputeRegistry = _createFromArtifact("FTDisputeRegistry", abi.encode(a.controller));
+        a.lens = _createFromArtifact("FTLensV2", "");
     }
 
     function _configure(Config memory c, Addresses memory a) private {
@@ -146,14 +157,12 @@ contract Deploy is Deployment {
     }
 
     function _controllerCode(address registry) private view returns (bytes memory) {
-        string memory artifact = vm.readFile("out/FTControllerV2.sol/FTControllerV2.json");
-        string memory bytecode = vm.parseJsonString(artifact, ".bytecode.object");
-        bytes memory hash = abi.encodePacked(bytes17(keccak256(bytes(REGISTRY_FQN))));
-        string memory hashHex = vm.toString(hash);
-        string memory placeholder = string.concat("__$", vm.replace(hashHex, "0x", ""), "$__");
-        string memory linked = vm.replace(bytecode, placeholder, vm.replace(vm.toString(registry), "0x", ""));
-        require(keccak256(bytes(linked)) != keccak256(bytes(bytecode)), "Registry link reference missing");
-        return vm.parseBytes(linked);
+        string memory artifact = vm.readFile(CONTROLLER_ARTIFACT);
+        return _linkRegistry(vm.parseJsonString(artifact, ".bytecode.object"), registry);
+    }
+
+    function _createFromArtifact(string memory contractName, bytes memory args) private returns (address) {
+        return _create(bytes.concat(vm.getCode(_artifactPath(contractName)), args));
     }
 
     function _create(bytes memory code) private returns (address deployed) {

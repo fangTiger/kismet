@@ -32,6 +32,7 @@
 | 事件签名 | 发出合约 | 字段含义和索引用途 |
 | --- | --- | --- |
 | `Resolved(bytes32,uint256,string)` | KismetAdaptor | **★** `questionId`、`answer` 本次判定掩码、`evidenceUri` 依据链接。按题目和交易关联 `Resolve`，保存每次依据和新的争议窗口起点。 |
+| `EmergencyResolved(bytes32,uint256,string)` | KismetAdaptor | **★** `questionId`、`answer` 应急改判的单一获胜掩码、`evidenceUri` 依据链接。按题目和交易关联 `Resolve`，更新争议窗口起点，普通改判次数不变。 |
 | `TimeoutSettled(bytes32,uint256)` | KismetAdaptor | **★** `questionId`、`answer` 全部结果获胜的掩码。同笔交易也有 `Resolve` 和 `Finalise`。记录超时来源并沿用同一终裁状态记录。 |
 | `KismetBuy(address,address,uint256,uint256,uint256,uint256,uint256)` | KismetRouter | **★** `user` 实际付款人，也是 OT 接收人、**★** `market`、**★** `tokenId`、`paid` 含两项手续费的总实付、`protocolFee` 协议费、`integratorFee` 集成费、`otOut` 到手 OT。按 `user` 归属成交并累计买入额度。 |
 | `KismetSell(address,address,uint256,uint256,uint256,uint256,uint256)` | KismetRouter | **★** `user` 实际卖方、**★** `market`、**★** `tokenId`、`netProceeds` 收款方净回款、`protocolFee` 协议费、`integratorFee` 集成费、`otIn` 卖出 OT。按 `user` 归属成交并扣减累计额度。卖出可指定收款方，如需区分收款人可会同交易输入或 USDC 转账日志。 |

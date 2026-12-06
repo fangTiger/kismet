@@ -150,9 +150,9 @@ contract MarketHandler is CommonBase {
     function revoke(uint256 marketSeed) external {
         FTMarketV2 market = _selectMarket(marketSeed);
         MarketState memory state = market.readState();
-        if (state.isFinalised || state.answer == 0) return;
-
         bytes32 questionId = market.questionId();
+        if (state.isFinalised || state.answer == 0 || _ADAPTOR.correctionCount(questionId) >= 3) return;
+
         vm.prank(_RESOLVER);
         _ADAPTOR.unresolve(questionId);
     }
@@ -176,6 +176,7 @@ contract MarketHandler is CommonBase {
         if (block.timestamp < uint256(state.timestampEnd) + _ADAPTOR.TIMEOUT_PERIOD()) return;
 
         bytes32 questionId = market.questionId();
+        if (block.timestamp < _ADAPTOR.lastUnresolvedAt(questionId) + _ADAPTOR.DISPUTE_WINDOW()) return;
         vm.prank(_holders[callerSeed % _holders.length]);
         _ADAPTOR.settleTimeout(questionId);
         _recordSettlement(market, state.totalMarketCap);

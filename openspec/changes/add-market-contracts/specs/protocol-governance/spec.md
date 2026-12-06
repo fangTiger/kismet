@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 角色分离
-系统 SHALL 设置独立角色（下文「高权限持有方」指 Safe 多签，Arc 测试网没有 Safe 时为离线冷钱包）：开题（CREATOR）、判定（RESOLVER）、终裁（FINALISER）、暂停（GUARDIAN）、恢复（UNPAUSER）、运营配置（OPERATOR：曲线白名单与费率覆盖）、超级管理员（DEFAULT_ADMIN）与 ProxyAdmin owner。CREATOR、RESOLVER 授予机器人热钱包；其余 MUST 授予高权限持有方，热钱包 MUST 不持有其余角色。Router 限额、集成方地址与费率、Badge 签名者、Controller 的 router 注册 MUST 仅 DEFAULT_ADMIN 可调；Controller 的 adaptor 注册 MUST 只能设置一次，设置后任何角色都不可更改。
+系统 SHALL 设置独立角色（下文「高权限持有方」指 Safe 多签；Arc 测试网已部署 Safe v1.4.1，因此发布部署 MUST 使用 Safe）：开题（CREATOR）、判定（RESOLVER）、终裁（FINALISER）、暂停（GUARDIAN）、恢复（UNPAUSER）、运营配置（OPERATOR：曲线白名单与费率覆盖）、超级管理员（DEFAULT_ADMIN）与 ProxyAdmin owner。CREATOR、RESOLVER 授予机器人热钱包；其余 MUST 授予高权限持有方，热钱包 MUST 不持有其余角色。Router 限额、集成方地址与费率、Badge 签名者、Controller 的 router 注册 MUST 仅 DEFAULT_ADMIN 可调；Controller 的 adaptor 注册 MUST 只能设置一次，设置后任何角色都不可更改。
 
 #### Scenario: 热钱包无法终裁
 - **WHEN** 仅持有 CREATOR、RESOLVER 的热钱包调用终裁
@@ -38,9 +38,19 @@ Controller 与 Router SHALL 以 TransparentUpgradeableProxy 部署并在同一�
 
 链上核对脚本 MUST 从 Controller 指定的 SSTORE2 数据合约读取 Market 创建码，分别将其哈希与本地默认优化配置生成的 FTMarketV2 创建码哈希及部署记录中的哈希比对。
 
+严格核对 MUST 从部署记录的首个区块开始，按可配置的固定区块跨度查询 Controller、Router、Adaptor、Badge 的 `RoleGranted` 日志，并检查每项仍有效的授权是否符合对应合约的角色名单。
+
 #### Scenario: 部署后核对
-- **WHEN** 运行链上核对脚本
-- **THEN** 各角色持有者（含 OPERATOR）与预期一致，ProxyAdmin owner 为高权限持有方，部署者无任何角色
+- **WHEN** 在高权限持有方接受 DEFAULT_ADMIN 移交后运行链上核对脚本（严格模式）
+- **THEN** 各角色持有者（含 OPERATOR）与预期一致，ProxyAdmin owner 为高权限持有方，部署者无任何角色，发布部署的 DISPUTE_WINDOW 等于 24 小时，Controller、Router、Adaptor 实现的运行码与本地编译产物一致，链上 Market 创建码与本地编译产物一致
+
+#### Scenario: 移交未完成时严格核对失败
+- **WHEN** DEFAULT_ADMIN 移交尚未被接受时运行严格模式核对
+- **THEN** 核对失败并指出待接受的移交
+
+#### Scenario: 存在名单外角色时严格核对失败
+- **WHEN** 任一合约存在通过 RoleGranted 授予、当前仍持有、且不在预期名单中的角色持有者
+- **THEN** 严格模式核对失败并列出该地址与角色
 
 #### Scenario: 链上 Market 创建码与本地产物不一致
 - **WHEN** 部署记录中的哈希与链上 Market 创建码一致，但链上创建码与本地默认优化配置的 FTMarketV2 创建码不同

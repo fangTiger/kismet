@@ -47,11 +47,12 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 ### D3：KismetAdaptor 是所有题目的唯一 oracle，只存 `resolvedAt`、改判次数与已用标题集合
 - 开市：仅 CREATOR；oracle 固定为 Adaptor 自身；结果数 2~32；Adaptor 以 `keccak256(标题)` 维护已用标题集合，与含附加数据的 `questionId` 无关，重复则 revert；开市后不可修改截止与增加结果：Controller 的 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator，创建者即 Adaptor，Adaptor 不暴露调用入口（保留 Controller 原函数以减少改动）。
 - 判定 `resolve(questionId, answer, evidenceUri)`：仅 RESOLVER；`block.timestamp ≥ timestampEnd`；每次判定都重置 `resolvedAt`；**首次判定之后的每一次判定（直接改判，或撤销后再判定）都计入改判次数**，每题上限 3 次，超过 revert；超时结算不受该上限约束。
-- 撤销 `unresolve`：仅 RESOLVER，终裁前。
+- 撤销 `unresolve`：仅 RESOLVER，终裁前；改判次数已用尽时 revert。
+- 应急改判 `emergencyResolve(questionId, answer, evidenceUri)`：仅 FINALISER（高权限持有方）；截止后、终裁前；不计入改判次数；重置 `resolvedAt`。用于判定热钱包失陷或改判次数用尽后的纠错，无需升级 Controller。
 - 终裁 `finalise`：仅 FINALISER；`block.timestamp ≥ resolvedAt + DISPUTE_WINDOW`；`DISPUTE_WINDOW` 为 immutable（发布部署 = 24h）。
-- 超时结算 `settleTimeout`：任何人；`block.timestamp ≥ timestampEnd + 7 days` 且题目当前处于未判定状态（包括撤销判定之后）；同一交易内以"当前全部结果"位掩码判定并终裁，不经 24h 窗口。与 RESOLVER 同块竞争时以先上链者为准。
+- 超时结算 `settleTimeout`：任何人；`block.timestamp ≥ max(timestampEnd + 7 days, lastUnresolvedAt + DISPUTE_WINDOW)` 且题目当前处于未判定状态（包括撤销判定之后）。`lastUnresolvedAt` 防止判定热钱包在截止 7 天后「撤销 → 立即超时结算」绕过争议窗口；撤销后的窗口期内，高权限持有方可经 Adaptor 的 DEFAULT_ADMIN 撤换判定密钥并重新判定；同一交易内以"当前全部结果"位掩码判定并终裁，不经 24h 窗口。与 RESOLVER 同块竞争时以先上链者为准。
 - KismetAdaptor 在本变更中不可更换；若未来更换，必须迁移 `titleUsed` 与 `correctionCount`（Controller 对同标题复用同一 question，新 Adaptor 无法独立开同名题）。
-- Adaptor 持久化：`resolvedAt[questionId]`、`correctionCount[questionId]`、`titleUsed[keccak256(标题)]`；截止时间、答案、状态一律从 Controller 读取，不重复存储。
+- Adaptor 持久化：`resolvedAt[questionId]`、`correctionCount[questionId]`、`lastUnresolvedAt[questionId]`、`titleUsed[keccak256(标题)]`；截止时间、答案、状态一律从 Controller 读取，不重复存储。
 
 ### D4：KismetRouter 固定手续费与限额口径
 - 集成方地址与费率（100 bps）为合约参数（治理可调），**不接受调用者传参**；协议费默认 1% 由 Controller `feeRateDefault` 配置，仅 OPERATOR（高权限持有方）可按市场覆盖。
@@ -120,6 +121,6 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 
 ## Open Questions
 
-- Arc 测试网是否有 Safe（决定高权限持有方式）。
+- （已解决）Arc 测试网已部署 Safe v1.4.1（SafeProxyFactory 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67），发布部署使用 Safe。
 - 曲线参数测试网取值（W1 模拟后确定）。
 - 价格区间市场的判定依据：第一版由管理员按公开行情判定并附截图，链上不接预言机。

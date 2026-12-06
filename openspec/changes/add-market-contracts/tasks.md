@@ -24,7 +24,7 @@
 
 - [x] 4.1 开市：仅 CREATOR；oracle 固定为自身；结果数 2~32；以 `keccak256(标题)` 去重（独立于 questionId）；经工厂 seed 下种子（≥ `collateralSeedMin`），种子 OT 归 treasury；不提供修改截止与增加结果的入口
 - [x] 4.2 判定：仅 RESOLVER；`block.timestamp ≥ timestampEnd`；每次判定重置 `resolvedAt`；首次之后的每次判定（直接改判或撤销后再判定）计数，上限 3 次；事件带依据链接
-- [x] 4.3 撤销：仅 RESOLVER，终裁前
+- [x] 4.3 撤销：仅 RESOLVER，终裁前且仍有改判次数。应急改判：仅 FINALISER，截止后且终裁前，校验单一获胜结果、重置争议窗口、保留普通改判次数并发出带依据链接的独立事件。
 - [x] 4.4 终裁：仅 FINALISER；`block.timestamp ≥ resolvedAt + DISPUTE_WINDOW`（immutable，发布部署 24h）
 - [x] 4.5 超时结算：任何人；`timestampEnd + 7 days` 后且题目未判定（含撤销后）；同一交易以当前全部结果位掩码判定并终裁
 - [x] 4.6 争议登记：接入去 V1 的 `FTDisputeRegistry`（仅已判定未终裁可登记）
@@ -59,14 +59,14 @@
 - [x] 9.1 合约大小：所有合约运行码 ≤ 24 KiB（含 SSTORE2 存放 Market 创建码的数据合约 = 创建码 + 1 字节前缀）；初始化码 ≤ 48 KiB（EIP-3860）；超限则优化并记录
 - [x] 9.2 Gas 实测：32 结果开市、32 结果"全部获胜"领奖，记录数值
 - [x] 9.3 `script/Deploy.s.sol`：链接库 → 实现 → TransparentUpgradeableProxy（ProxyAdmin owner = 高权限持有方，构造时原子初始化）→ 注册 adaptor/router → 部署者临时授予自身 OPERATOR 并将 PowerCurve 加入白名单 → 配置参数（6 位 `collateralSeedMin`、手续费、限额、treasury、集成方）→ 角色授予（OPERATOR 等给高权限持有方）→ DEFAULT_ADMIN 两步移交 → 撤销部署者全部角色（含临时 OPERATOR）
-- [x] 9.4 `script/Verify.s.sol` 核对链上角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限及关键参数。将 SSTORE2 中的 Market 创建码哈希分别与本地默认编译产物及部署记录比对。
+- [x] 9.4 `script/Verify.s.sol` 核对链上角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限及关键参数。严格模式从部署首个区块分段查询四个合约的授权日志，拒绝名单外的当前持有者。将 SSTORE2 中的 Market 创建码哈希分别与本地默认编译产物及部署记录比对。
 - [x] 9.5 导出 ABI 到 `contracts/abi/`，编写 `contracts/EVENTS.md` 事件清单（供索引器使用）
-- [ ] 9.6 部署发布版到 Arc 测试网，运行核对脚本，浏览器验证全部源码，写入 `contracts/deployments/arc-testnet.json`（需用户提供部署私钥，存放于本地 `.env`，不提交）
+- [ ] 9.6 部署发布版到 Arc 测试网，运行核对脚本，浏览器验证全部源码，写入 `contracts/deployments/5042002.json`（需用户提供部署私钥，存放于本地 `.env`，不提交）
 - [ ] 9.7 独立部署短窗口演练版，执行"开市 → 买 → 卖 → 判定 → 终裁 → 领奖"与"超时结算"演练，记录交易哈希
 - [ ] 9.8 根据模拟与演练确定测试网曲线参数，更新部署记录与 README
 
 ## 10. 收尾
 
 - [x] 10.1 `forge test` 全部通过，`forge coverage` 摘要写入 README
-- [ ] 10.2 核对实现与 5 个能力规范全部场景一一对应；如有偏差，更新规范或实现
+- [x] 10.2 核对实现与 5 个能力规范全部场景一一对应；如有偏差，更新规范或实现
 - [ ] 10.3 更新 `docs/plans/2026-12-06-kismet-design.md` 待核实事项（瞬态存储、Safe、曲线参数）

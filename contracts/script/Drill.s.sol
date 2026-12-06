@@ -35,8 +35,8 @@ contract Drill is Deployment {
     function run(uint8 stage) external {
         require(stage >= 1 && stage <= 3, "Stage must be 1, 2 or 3");
         Run memory d;
-        d.deployment = _read("");
-        require(d.deployment.config.disputeWindow < 1 days, "Use an independent short-window deployment");
+        d.deployment = _read(DRILL_SUFFIX);
+        _verifyDisputeWindow(d.deployment.config.disputeWindow, true);
         uint256 start = vm.envUint("DRILL_START");
         uint256 end = vm.envUint("DRILL_END");
         require(start > 0 && start < end && end <= type(uint96).max, "Invalid drill timestamps");

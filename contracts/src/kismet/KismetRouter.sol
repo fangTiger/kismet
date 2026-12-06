@@ -102,7 +102,9 @@ contract KismetRouter is AccessControlDefaultAdminRulesUpgradeable, ReentrancyGu
         external
         onlyRole(DEFAULT_ADMIN_ROLE)
     {
-        if (minBuy > maxBuy) revert InvalidTradeLimits();
+        if (minBuy == 0 || minBuy > maxBuy || maxBuy > maxPerMarket) {
+            revert InvalidTradeLimits();
+        }
         RouterStorage storage s = _routerStorage();
         s.minBuy = minBuy;
         s.maxBuy = maxBuy;

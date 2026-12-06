@@ -31,11 +31,13 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
     mapping(bytes32 => uint256) public resolvedAt;
     mapping(bytes32 => uint256) public correctionCount;
     mapping(bytes32 => bool) public titleUsed;
+    mapping(bytes32 => uint256) public lastUnresolvedAt;
 
     error InvalidOutcomeCount();
     error TitleAlreadyUsed();
     error DeadlineNotReached();
     error CorrectionLimitReached();
+    error UnresolveCorrectionLimitReached();
     error DisputeWindowOpen();
     error TimeoutNotReached();
     error AlreadyResolved();
@@ -43,6 +45,7 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
     error InvalidDisputeWindow();
 
     event Resolved(bytes32 indexed questionId, uint256 answer, string evidenceUri);
+    event EmergencyResolved(bytes32 indexed questionId, uint256 answer, string evidenceUri);
     event TimeoutSettled(bytes32 indexed questionId, uint256 answer);
 
     constructor(address controller_, address admin, uint256 disputeWindow)
@@ -83,25 +86,32 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
 
     /// @notice 提交单一获胜结果及依据，每次成功判定都重新开始争议窗口。
     function resolve(bytes32 questionId, uint256 answer, string calldata evidenceUri) external onlyRole(RESOLVER_ROLE) {
-        if (block.timestamp < controller.getOutcomeEnd(questionId)) revert DeadlineNotReached();
-        uint256 outcomeLimit = uint256(1) << controller.getNumOutcomes(questionId);
-        if (answer == 0 || answer >= outcomeLimit || (answer & (answer - 1)) != 0) {
-            revert Errors.RegistryInvalidAnswer();
-        }
+        _validateResolution(questionId, answer);
 
         if (resolvedAt[questionId] != 0) {
             uint256 count = correctionCount[questionId];
             if (count >= MAX_CORRECTIONS) revert CorrectionLimitReached();
             correctionCount[questionId] = count + 1;
         }
-        controller.resolveOutcome(questionId, answer);
-        resolvedAt[questionId] = block.timestamp;
+        _recordResolution(questionId, answer);
         emit Resolved(questionId, answer, evidenceUri);
+    }
+
+    /// @notice 终裁者应急改判，重新开始争议窗口并保留普通改判次数。
+    function emergencyResolve(bytes32 questionId, uint256 answer, string calldata evidenceUri)
+        external
+        onlyRole(FINALISER_ROLE)
+    {
+        _validateResolution(questionId, answer);
+        _recordResolution(questionId, answer);
+        emit EmergencyResolved(questionId, answer, evidenceUri);
     }
 
     /// @notice 撤销当前判定，保留上次判定时间以识别后续改判。
     function unresolve(bytes32 questionId) external onlyRole(RESOLVER_ROLE) {
+        if (correctionCount[questionId] >= MAX_CORRECTIONS) revert UnresolveCorrectionLimitReached();
         controller.unresolveOutcome(questionId);
+        lastUnresolvedAt[questionId] = block.timestamp;
     }
 
     /// @notice 争议窗口结束后，按 Controller 当前记录的答案终裁。
@@ -112,17 +122,31 @@ contract KismetAdaptor is AccessControlDefaultAdminRules, ReentrancyGuardTransie
         controller.finaliseOutcome(questionId, answer);
     }
 
-    /// @notice 截止满七天且当前未判定时，将全部结果原子判定为获胜并终裁。
+    /// @notice 截止满七天、撤销后的争议窗口已过且当前未判定时，将全部结果原子判定为获胜并终裁。
     function settleTimeout(bytes32 questionId) external {
         uint256 end = controller.getOutcomeEnd(questionId);
         if (block.timestamp < end + TIMEOUT_PERIOD) revert TimeoutNotReached();
         if (controller.getOutcomeAnswer(questionId) != 0) revert AlreadyResolved();
+        if (block.timestamp - lastUnresolvedAt[questionId] < DISPUTE_WINDOW) revert TimeoutNotReached();
 
         uint256 answer = (uint256(1) << controller.getNumOutcomes(questionId)) - 1;
         controller.resolveOutcome(questionId, answer);
         controller.finaliseOutcome(questionId, answer);
         resolvedAt[questionId] = block.timestamp;
         emit TimeoutSettled(questionId, answer);
+    }
+
+    function _validateResolution(bytes32 questionId, uint256 answer) private view {
+        if (block.timestamp < controller.getOutcomeEnd(questionId)) revert DeadlineNotReached();
+        uint256 outcomeLimit = uint256(1) << controller.getNumOutcomes(questionId);
+        if (answer == 0 || answer >= outcomeLimit || (answer & (answer - 1)) != 0) {
+            revert Errors.RegistryInvalidAnswer();
+        }
+    }
+
+    function _recordResolution(bytes32 questionId, uint256 answer) private {
+        controller.resolveOutcome(questionId, answer);
+        resolvedAt[questionId] = block.timestamp;
     }
 
     function _quoteSeedCost(

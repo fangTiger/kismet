@@ -85,6 +85,17 @@ contract KismetRouterTest is KismetFixture {
         assertEq(_paid(), paid);
     }
 
+    function test_SetTradeLimitsRejectsZeroMinimumAndSingleLimitAboveCumulativeLimit() public {
+        vm.expectRevert(KismetRouter.InvalidTradeLimits.selector);
+        kismetRouter.setTradeLimits(0, 500e6, 2000e6);
+        vm.expectRevert(KismetRouter.InvalidTradeLimits.selector);
+        kismetRouter.setTradeLimits(1e6, 501e6, 500e6);
+        (uint256 minBuy, uint256 maxBuy, uint256 maxPerMarket) = kismetRouter.tradeLimits();
+        assertEq(minBuy, 1e6);
+        assertEq(maxBuy, 500e6);
+        assertEq(maxPerMarket, 2000e6);
+    }
+
     function test_BuyOnlyAllowsPayerAsReceiver() public {
         vm.expectRevert(KismetRouter.BuyReceiverMustBePayer.selector);
         vm.prank(alice);

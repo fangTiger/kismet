@@ -13,6 +13,10 @@
 
 `FTRouterV2` 和 `FTDisputeRegistry` 的构造函数只接收 V2 Controller 地址。Router 的交易和批量领奖仅校验 V2 登记的市场。争议登记和查询仅校验 V2 题目。Router、Controller、市场工厂和 PowerCurve 通过 V2 接口读取原有的市场配置字段。
 
+`src/ft/FTRouterV2.sol` 仅供上游行为特征测试，不得部署为 Router。发布和演练均使用 `KismetRouter`。Verify 核对 Controller 的 Router 注册地址与 Router 实现的字节码。
+
+普通改判每题最多 3 次。达到上限后，`unresolve` 以 `UnresolveCorrectionLimitReached` 拒绝撤销。终裁角色可在截止后、终裁前调用 `emergencyResolve(questionId, answer, evidenceUri)` 提交单一获胜结果。应急改判保留普通改判次数，重启争议窗口，并发出含依据链接的 `EmergencyResolved`。
+
 ## 构建与测试
 
 ```sh
@@ -54,9 +58,11 @@ cast call 0x3600000000000000000000000000000000000000 \
 | `TREASURY` | 必填，协议费和种子 OT 的接收地址。 |
 | `INTEGRATOR` | 必填，集成费接收地址。 |
 | `BADGE_SIGNER` | 必填，徽章授权的 EIP-712 签名者地址。 |
-| `COLLATERAL` | 默认 Arc USDC `0x3600000000000000000000000000000000000000`。Arc 仅允许该地址，演练时传入 6 位 Mock USDC。 |
-| `DISPUTE_WINDOW` | 争议窗口秒数，发布默认 `86400`。本地独立部署用 `60`。 |
+| `COLLATERAL` | 默认 Arc USDC `0x3600000000000000000000000000000000000000`。Arc 仅允许该地址，本地 Anvil 使用 6 位 Mock USDC。 |
+| `DRILL_DEPLOYMENT` | 默认为 `false`。演练在 Deploy 广播和 `record()` 两步均显式设成 `true`。 |
+| `DISPUTE_WINDOW` | 争议窗口秒数。发布固定 `86400`，演练要求大于零且短于 24 小时，以下示例用 `60`。 |
 | `ADMIN_DELAY` | Controller、Router 的管理员移交延迟秒数，默认 `86400`。Adaptor、Badge 的现有构造函数固定为 `86400`。 |
+| `VERIFY_LOG_BLOCK_SPAN` | 严格核对每次查询覆盖的区块数，默认 `10000`。RPC 限制更低时设置较小的正整数。 |
 | `PROTOCOL_FEE_RATE` | 默认 `10000000000000000`。18 位定点，等于 1%。 |
 | `INTEGRATOR_FEE_BPS` | 默认 `100`，等于 1%。 |
 | `COLLATERAL_SEED_MIN` | 默认 `1000000`，等于 1 USDC。 |
@@ -70,25 +76,33 @@ cast call 0x3600000000000000000000000000000000000000 \
 
 ### 发布命令
 
-在 `contracts/` 执行。广播命令适用于已准备好环境变量的 Arc 测试网发布。重新部署同一链前，先把已有的正式 JSON 和回执归档，并为独立演练保留对应部署记录。
+在 `contracts/` 执行。广播命令适用于已准备好环境变量的 Arc 测试网发布。每次广播后立即运行对应的 `record()`，它使用该链最近一次 Deploy 广播回执，并核对回执里的 Controller 和 Router 地址。重新部署同一模式前，先把该模式的正式 JSON 和回执归档。
 
 ```sh
 forge build --force --sizes --offline
-forge script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --offline \
+DRILL_DEPLOYMENT=false DISPUTE_WINDOW=86400 forge script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --offline \
   --broadcast --slow --with-gas-price 20gwei
-forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
+DRILL_DEPLOYMENT=false forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
+forge script script/Verify.s.sol:Verify --sig 'intermediate()' --rpc-url "$RPC_URL" --offline
+```
+
+`run()` 部署 Registry 库、链接并部署 Controller 实现，并在代理构造时初始化 Controller 和 Router。完成注册、白名单、费率、角色配置后，部署者发起四项管理员移交并撤销临时 `OPERATOR`。`record()` 根据成功回执写入首个区块 `startBlock` 和最后一个区块 `blockNumber`，并核对链上配置。JSON 包含地址、实现、ProxyAdmin、参数和 Market 创建码哈希。发布记录为 `deployments/<chainId>.json`，演练记录为 `deployments/<chainId>.drill.json`。Arc 对应 `deployments/5042002.json` 和 `deployments/5042002.drill.json`。旧记录若缺少 `startBlock`，须从对应的成功回执补上首个区块。广播中断时先检查回执，再使用 Forge 的 `--resume` 继续该部署。
+
+待接受期间，`intermediate()` 输出每个合约的最早可接受时间戳，部署者暂持该合约的 `DEFAULT_ADMIN`。到期后，由 Safe 分别向 JSON 中的 `controller`、`router`、`adaptor`、`badge` 执行零金额的 `acceptDefaultAdminTransfer()`。四项移交完成后，运行默认严格核对。
+
+```sh
 forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
 ```
 
-`run()` 部署 Registry 库、链接并部署 Controller 实现，并在代理构造时初始化 Controller 和 Router。完成注册、白名单、费率、角色配置后，部署者发起四项管理员移交并撤销临时 `OPERATOR`。`record()` 读取成功的广播回执，按实际最后一个部署区块生成 `deployments/<chainId>.json`，同时核对链上配置。JSON 包含地址、实现、ProxyAdmin、参数和 Market 创建码哈希。广播中断时先检查回执，再使用 Forge 的 `--resume` 继续该部署。
+严格核对要求四项移交均已接受，发布争议窗口为 24 小时。Verify 从 `startBlock` 到本次核对区块，按 `VERIFY_LOG_BLOCK_SPAN` 分段查询 Controller、Router、Adaptor、Badge 的 `RoleGranted` 日志。脚本用 `hasRole` 确认每项历史授权是否仍有效。有效授权超出对应合约的预期名单时，报错列出持有者地址、角色哈希和合约地址。 [治理事件](EVENTS.md#权限代理与初始化)
 
-第三方可检出与部署相同的源码提交，使用该提交的 `foundry.toml` 默认配置在 `contracts/` 运行 `forge build --force --offline`。准备目标链的 `deployments/<chainId>.json` 和 RPC 地址后，运行 `forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline`。Verify 从 Controller 指定的 SSTORE2 数据合约读取 Market 创建码，与本地 `out/FTMarketV2.sol/FTMarketV2.json` 中的创建码独立比对 Keccak-256 哈希，同时核对部署记录中的哈希。任一比对不一致都会使核对失败。
+第三方可用相同源码、Solc 版本及 `foundry.toml` 默认配置，在 `contracts/` 运行 `forge build --force --offline` 后执行 Verify。脚本从 Controller 指定的 SSTORE2 数据合约读取 Market 创建码，将其 Keccak-256 哈希分别与本地 `FTMarketV2` 创建码和部署记录比对。
 
-待接受期间，Verify 输出每个合约的最早可接受时间戳，部署者暂持该合约的 `DEFAULT_ADMIN`。到期后，由 Safe 分别向 JSON 中的 `controller`、`router`、`adaptor`、`badge` 执行零金额的 `acceptDefaultAdminTransfer()`。该调用自动移除旧管理员。再次运行 Verify，应看到四项移交均完成，且部署者无协议角色。Verify 核对清单中的已知角色和配置。如需盘点额外治理变更，可从部署区块回放 [治理事件](EVENTS.md#权限代理与初始化)。
+运行码核对覆盖 Controller 和 Router 的代理实现，以及 Adaptor、Badge、DisputeRegistry 和 PowerCurve。Verify 读取产物中的 `deployedBytecode.object`，用部署记录中的 Registry 地址填入 Controller 的库链接占位符。它将链上运行码中 `immutableReferences` 标记的字节清零，检查同一 immutable 的所有副本一致，再对等长字节码比对 Keccak-256，包含编译器元数据。脚本还核对 Router、Adaptor、DisputeRegistry 绑定的 Controller、Adaptor 窗口、PowerCurve 构造参数和 Market 数据合约地址。
 
 ## 编译体积
 
-Foundry 1.5.1、Solc 0.8.30、Cancun，使用 `forge build --force --sizes --offline`。Controller 及其救援实现与 Lens 使用 200 次优化，其余发布产物使用原有的 1,000,000 次优化。测试依赖树可同时生成 `.compact.json` 变体。`Deploy` 显式使用默认 Market 创建码，作为 Controller 实现的构造参数传入，由该实现构造 SSTORE2 数据合约。救援实现沿用现有 SSTORE2 数据，市场工厂逻辑与 Controller 存储布局沿用原有设计。 [Foundry 编译限制](https://getfoundry.sh/config/reference/solidity-compiler/#compilation-restrictions)
+Foundry 1.5.1、Solc 0.8.30、Cancun，使用 `forge build --force --sizes --offline`。Controller 及其救援实现与 Lens 使用 200 次优化，其余发布产物使用原有的 1,000,000 次优化。测试依赖树可同时生成 `.compact.json` 变体。Deploy 和 Verify 均从默认发布产物读取核对所用的字节码。`Deploy` 显式使用默认 Market 创建码，作为 Controller 实现的构造参数传入，由该实现构造 SSTORE2 数据合约。救援实现沿用现有 SSTORE2 数据，市场工厂逻辑与 Controller 存储布局沿用原有设计。 [Foundry 编译限制](https://getfoundry.sh/config/reference/solidity-compiler/#compilation-restrictions)
 
 | 合约 | 运行码 B | Forge 初始化码 B | 运行码余量 B |
 | --- | ---: | ---: | ---: |
@@ -96,8 +110,8 @@ Foundry 1.5.1、Solc 0.8.30、Cancun，使用 `forge build --force --sizes --off
 | ControllerRescueV2 | 18,858 | 19,468 | 5,718 |
 | FTLensV2 | 20,178 | 20,206 | 4,398 |
 | FTMarketV2 | 22,442 | 23,285 | 2,134 |
-| KismetRouter | 18,336 | 18,709 | 6,240 |
-| KismetAdaptor | 13,611 | 14,362 | 10,965 |
+| KismetRouter | 18,355 | 18,728 | 6,221 |
+| KismetAdaptor | 14,047 | 14,805 | 10,529 |
 | KismetBadge | 12,412 | 14,017 | 12,164 |
 | FTDisputeRegistry | 4,761 | 5,019 | 19,815 |
 | PowerCurve | 16,213 | 21,664 | 8,363 |
@@ -113,39 +127,40 @@ Foundry 1.5.1、Solc 0.8.30、Cancun，使用 `forge build --force --sizes --off
 ```sh
 forge test --offline
 forge test --offline --match-contract Market32GasTest -vv
+forge build --offline
 forge coverage --report summary --offline
 ```
 
-Gas 测试通过 Adaptor 开市，每个结果下种 10,000 OT。超时结算后，treasury 在一次 `claim` 中烧毁 32 个结果的种子 OT，测试断言奖池和 USDC 余额归零。测试依赖使用 compact 编译变体，使用 `gasleft()` 计算调用前后差值。发布配置额外在 Anvil 上广播相同场景，以回执 `gasUsed` 计量，包含交易开销和 Gas 退款。
+Gas 测试通过 Adaptor 开市，每个结果下种 10,000 OT。超时结算后，treasury 在一次 `claim` 中烧毁 32 个结果的种子 OT，测试断言奖池和 USDC 余额归零。测试依赖使用 compact 编译变体，使用 `gasleft()` 计算调用前后差值。上一轮发布配置在 Anvil 上广播了相同场景，以回执 `gasUsed` 计量，包含交易开销和 Gas 退款。
 
 | 场景 | Forge 测试调用 Gas | Anvil 发布配置回执 Gas |
 | --- | ---: | ---: |
 | 32 结果经 KismetAdaptor 开市 | 11,786,955 | 12,563,696 |
 | 32 结果全部获胜后一次领取 | 608,248 | 510,514 |
 
-Anvil 的超时结算交易另耗 **104,879 Gas**。开市、超时结算、领奖回执均为成功，领奖后奖池为零。对应交易依次为 `0x55314a9ae5fd32764412cda9d91587eda87664f1e605becf86e0e4bd59ec587e`、`0x8f2c9a72cee94c5279a612651a6fbd0e32178183edacbeaf904214c18aa20e81`、`0xb6335bc68cb040d145cf9cff9f55bef9c4975b3408f3e2aef520813da4ed4798`。
+上一轮 Anvil 的超时结算交易另耗 **104,879 Gas**。开市、超时结算、领奖回执均为成功，领奖后奖池为零。对应交易依次为 `0x55314a9ae5fd32764412cda9d91587eda87664f1e605becf86e0e4bd59ec587e`、`0x8f2c9a72cee94c5279a612651a6fbd0e32178183edacbeaf904214c18aa20e81`、`0xb6335bc68cb040d145cf9cff9f55bef9c4975b3408f3e2aef520813da4ed4798`。
 
-`forge test` 通过 **128/128** 项。覆盖率运行使用 Foundry 默认的覆盖率编译设置，128 项均通过。
+`forge test --offline` 和覆盖率运行均通过 **153/153** 项。覆盖率运行使用 Foundry 默认的覆盖率编译设置，部署测试读取 `forge build` 生成的发布产物。
 
 | 覆盖维度 | 比例 | 覆盖数 / 总数 |
 | --- | ---: | ---: |
-| 行 | 60.97% | 1,556 / 2,552 |
-| 语句 | 57.29% | 1,709 / 2,983 |
-| 分支 | 30.95% | 156 / 504 |
-| 函数 | 65.59% | 263 / 401 |
+| 行 | 62.14% | 1,612 / 2,594 |
+| 语句 | 58.58% | 1,775 / 3,030 |
+| 分支 | 33.20% | 171 / 515 |
+| 函数 | 67.72% | 279 / 412 |
 
 ## 本地 Anvil 演练
 
-以下命令使用 Foundry、Cast、Anvil 和 `jq`。先启动本地独立链，再在 `contracts/` 打开另一个终端执行后续命令。若 31337 已有部署记录，先复制归档并移出该文件，以免混用上次演练的地址。
+以下命令使用 Foundry、Cast、Anvil 和 `jq`。先启动本地独立链，再在 `contracts/` 打开另一个终端执行后续命令。若 31337 已有记录，先归档本地发布与演练的 JSON 和回执。
 
 ```sh
-anvil --host 127.0.0.1 --port 18546 --hardfork cancun
+anvil --host 127.0.0.1 --port 18547 --hardfork cancun
 ```
 
-用 Anvil 公开助记词派生本地账户。序号 0 部署、1 开题与判定、2 接受管理权与终裁、3 交易、4 收协议费、5 收集成费、6 签徽章。
+用 Anvil 公开助记词派生本地账户。序号 0 部署、1 开题与判定、2 模拟 Safe 接受管理权及终裁、3 交易、4 收协议费、5 收集成费、6 签徽章。
 
 ```bash
-export RPC_URL=http://127.0.0.1:18546
+export RPC_URL=http://127.0.0.1:18547
 anvil_words='test test test test test test test test test test test junk'
 export PRIVATE_KEY="$(cast wallet private-key "$anvil_words" 0)"
 export HOT_WALLET_KEY="$(cast wallet private-key "$anvil_words" 1)"
@@ -157,7 +172,6 @@ export DRILL_TRADER="$(cast wallet address --private-key "$TRADER_KEY")"
 export TREASURY="$(cast wallet address --mnemonic "$anvil_words" --mnemonic-index 4)"
 export INTEGRATOR="$(cast wallet address --mnemonic "$anvil_words" --mnemonic-index 5)"
 export BADGE_SIGNER="$(cast wallet address --mnemonic "$anvil_words" --mnemonic-index 6)"
-export DISPUTE_WINDOW=60
 deployer="$(cast wallet address --private-key "$PRIVATE_KEY")"
 
 forge build --force --sizes --offline
@@ -165,9 +179,10 @@ export COLLATERAL="$(forge create test/utils/MockCollateral.sol:MockCollateral -
   --rpc-url "$RPC_URL" --broadcast --unlocked --from "$deployer" --json \
   --constructor-args 'Mock USDC' mUSDC 6 | jq -er '.deployedTo')"
 
-forge script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --offline --broadcast --slow
-forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
-forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
+DRILL_DEPLOYMENT=false DISPUTE_WINDOW=86400 forge script script/Deploy.s.sol:Deploy \
+  --rpc-url "$RPC_URL" --offline --broadcast --slow
+DRILL_DEPLOYMENT=false forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
+forge script script/Verify.s.sol:Verify --sig 'intermediate()' --rpc-url "$RPC_URL" --offline
 
 advance() {
   cast rpc --rpc-url "$RPC_URL" evm_increaseTime "$1" >/dev/null
@@ -180,6 +195,10 @@ for name in controller router adaptor badge; do
     "$target" 'acceptDefaultAdminTransfer()'
 done
 forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
+
+DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60 forge script script/Deploy.s.sol:Deploy \
+  --rpc-url "$RPC_URL" --offline --broadcast --slow
+DRILL_DEPLOYMENT=true forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
 
 for holder in "$HOT_WALLET" "$DRILL_TRADER"; do
   cast send --rpc-url "$RPC_URL" --unlocked --from "$deployer" \
@@ -201,7 +220,7 @@ advance 604800
 script/drill.sh 3
 ```
 
-- 阶段 1 在 `DRILL_START` 前开两个市场，开盘后再次运行阶段 1 完成交易。为两笔开市交易留出充分的上链时间，并从 `CreateNewMarket` 回执核对地址。如果开市实际晚于指定开盘时刻，工厂按实际时刻计算地址，可使用新的 `DRILL_ID` 与开盘时间重新演练。多笔交易广播中断时，检查回执并优先用 `forge script script/Drill.s.sol:Drill --sig 'run(uint8)' 1 --rpc-url "$RPC_URL" --broadcast --slow --resume` 恢复。
+- Drill 只读取 `deployments/<chainId>.drill.json`。阶段 1 在 `DRILL_START` 前开两个市场，开盘后再次运行阶段 1 完成交易。为两笔开市交易留出充分的上链时间，并从 `CreateNewMarket` 回执核对地址。如果开市实际晚于指定开盘时刻，工厂按实际时刻计算地址，可使用新的 `DRILL_ID` 与开盘时间重新演练。多笔交易广播中断时，检查回执并优先用 `forge script script/Drill.s.sol:Drill --sig 'run(uint8)' 1 --rpc-url "$RPC_URL" --broadcast --slow --resume` 恢复。
 - 阶段 2 在截止后判定常规市场，要求演练交易者在两个市场均持有 OT。重跑只读取链上的原判定时间。争议窗口由链上的 `resolvedAt` 起算。
 - 阶段 3 在争议期后终裁和领奖。Safe 部署省略 `FINALISER_KEY`，按脚本输出的地址和 calldata 提交零金额的多签交易，成功后重跑阶段 3 领奖。到截止后 7 天，再运行阶段 3 完成超时结算和领奖。真实网络应等待实际链上时间。
 - 阶段脚本会输出本次广播成功的交易哈希。逐笔回执可在 `broadcast/Drill.s.sol/<chainId>/` 查看。开市、交易、判定、终裁和领奖分别独立广播。
@@ -215,20 +234,22 @@ script/drill.sh 3
 | `DRILL_BUY_BUDGET`、`DRILL_SELL_OT` | 单个市场的买入预算默认 `10000000`（10 USDC），常规市场卖出默认 `1000000000000000000`（1 OT）。 |
 | `DRILL_EVIDENCE_URI` | 判定依据 URI，默认 `urn:kismet:drill`。 |
 
-本地 31337 部署共 **28 笔**成功交易，正式记录的区块号为 **29**。Verify 在接受前报告四项待移交，在接受后报告四项均完成。阶段 2 重跑和模拟由 Safe 终裁均未重复广播。常规领奖到账 **9.154658 USDC**，超时领奖到账 **5.953216 USDC**。主要交易回执如下。
+本地 31337 的发布和演练部署各有 **28 笔**成功交易。发布记录写于区块 **29**，窗口 **86,400 秒**。中间核对列出四项待接受的移交，此时严格核对以 `Controller: DEFAULT_ADMIN transfer not accepted` 失败。模拟 Safe 接受全部四项移交后，严格核对通过。向部署者授予自定义角色会使严格核对失败，撤销后核对恢复通过。
+
+演练记录写于区块 **64**，窗口 **60 秒**。只有发布记录时，Drill 因缺少演练记录失败。发布 JSON 与演练前的副本逐字节一致。三阶段广播完成后，发布严格核对再次通过。常规领奖到账 **9.154658 USDC**，超时领奖到账 **5.953216 USDC**，下表回执状态均为成功。
 
 | 交易 | 区块 | 哈希 |
 | --- | ---: | --- |
-| 常规开市 | 40 | `0x0c27d15158e4a1393a959bcfe55bad788fce0a20a191bd115a9be5f50aa69406` |
-| 超时开市 | 41 | `0xac486d17a01f8023129338e40b00122ef2bfade892c2a3c5dac2b518ff46e2ca` |
-| 常规买入 | 45 | `0xc3be8ce78395421616c02d0cfb018c9e09de67b38374a2ff28f8ca4ed2980c5b` |
-| 常规卖出 | 47 | `0x7f7878d2a4d75b970306aa32541608de22a45dd149f5efa8c4d65b8c01f8d3b3` |
-| 超时市场买入 | 49 | `0xaa27cc90fffef6e08237ab978c83908ce31b81c2939c549d69a3359c39c75f2f` |
-| 判定 | 52 | `0x4563d3c9002b734e54b25e1675355167ee64a41584c0c1af3171afddd887bfbd` |
-| 终裁 | 54 | `0x2abe41411cd56dc33723e50fa6c089b214304a0799efeed455384c7c3b70ebc7` |
-| 常规领奖 | 55 | `0xe628c8654d8d4516275a8285a4cddec6a91d488df1727cc271c1256fb7e7e7d2` |
-| 超时结算 | 57 | `0xd93e97f2bf32eda0b37d9b658cff57d77d6c28008f364c19353b23e644ca445e` |
-| 超时领奖 | 58 | `0xf91c3a8d823b55a5ab7c6b5a938e0288642aabff1d5fe5d21d1ef73d85029871` |
+| 常规开市 | 68 | `0x6446711aa415629696370472cd1b5d7c940bfbf2a3405fd7b0b693e5d8354a4c` |
+| 超时开市 | 69 | `0x70f32258bde28dca92a8afdd0950b1a720a973998e5bc8e477945ae524ce360e` |
+| 常规买入 | 73 | `0x1dda4f125f91fc2dc4de9107acf55be902bcfd1365686a007c3a0e9c6d662c0a` |
+| 常规卖出 | 75 | `0x23ae5088813ae9b83b74c78d4316d69028313095ad1bcc54a22373f2d6653dbd` |
+| 超时市场买入 | 77 | `0x47ce8b1b5ca7631dc281845efec645667d7cfdd46c37399a93ff443d3d78e320` |
+| 判定 | 80 | `0xf530e5e3a545897df82158d87c6a630a00969d298d36bb8e79683d76002e0ee3` |
+| 终裁 | 82 | `0xe73851118318d800eeda15999fdb0eeec2422a12a0987efb5e8c9e0d7becc571` |
+| 常规领奖 | 83 | `0xaca718b3573c4f2368e857593a33f48eb2f0b67e075b97788020ab90aaeaa89d` |
+| 超时结算 | 85 | `0x48ea548bce8ddb46bec2fee3d5f084dffd67307ae38387780552879a25784df6` |
+| 超时领奖 | 86 | `0xaeb41440949a30b164284faea5bfe97469d879bc0ef6069350bd04b763e54677` |
 
 ## 导出 ABI
 
@@ -237,3 +258,15 @@ script/export-abi.sh
 ```
 
 生成的 ABI 在 [abi/](abi/)，事件语义、索引字段和发布地址口径见 [EVENTS.md](EVENTS.md)。
+
+## 应急手册：判定热钱包失陷
+
+判定热钱包（持有 RESOLVER_ROLE）一旦被盗或行为异常，须在 **24 小时内**完成以下步骤（争议窗口与撤销后的超时等待期均为 24 小时）：
+
+1. **撤换判定密钥**：由 Adaptor 的 DEFAULT_ADMIN（Safe 多签）对失陷地址执行 `revokeRole(RESOLVER_ROLE, 失陷地址)`，并向新热钱包授予 `RESOLVER_ROLE`。
+2. **纠正答案**：对被篡改的题目，由 FINALISER_ROLE（Safe 多签）调用 `emergencyResolve(questionId, 正确答案, 依据链接)`。应急改判不计入改判次数，并重新开始 24 小时争议窗口；对已被撤销、处于未判定状态的题目，应急判定同样可阻止超时结算。
+3. **按正常流程终裁**：应急改判满 24 小时后，由 FINALISER 调用 `finalise`。
+4. **必要时暂停交易**：GUARDIAN 可暂停买卖与领奖（判定、终裁不受暂停影响），待处置完成后由 UNPAUSER 恢复。
+5. **最后手段**：若 Adaptor 本身存在缺陷导致题目无法处理，由 ProxyAdmin owner（Safe 多签）升级 Controller 实现进行救援（见升级救援演练测试）。
+
+监控建议：链下服务订阅 `Resolved`、`EmergencyResolved`、Controller 的 `Unresolve`、`RoleGranted`/`RoleRevoked` 事件，对同一题目的异常改判与撤销立即告警。

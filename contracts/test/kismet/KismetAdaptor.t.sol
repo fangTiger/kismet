@@ -314,9 +314,77 @@ contract KismetAdaptorResolutionTest is KismetAdaptorTestBase {
         _resolve(market, YES);
         assertEq(adaptor.correctionCount(questionId), 3);
         assertEq(adaptor.resolvedAt(questionId), end + 1);
+        assertEq(controller.getOutcomeAnswer(questionId), YES);
+    }
+
+    function test_Correction_ExhaustionBlocksRevocationAndTimeout() public {
+        _exhaustCorrections();
+
+        vm.expectRevert(KismetAdaptor.UnresolveCorrectionLimitReached.selector);
         _unresolve();
-        _expectResolveRevert(KismetAdaptor.CorrectionLimitReached.selector, NO);
-        assertEq(controller.getOutcomeAnswer(questionId), 0);
+        assertEq(controller.getOutcomeAnswer(questionId), NO);
+        assertEq(adaptor.lastUnresolvedAt(questionId), 0);
+
+        vm.warp(end + TIMEOUT_PERIOD + DISPUTE_WINDOW);
+        vm.expectRevert(KismetAdaptor.AlreadyResolved.selector);
+        _settleTimeout(questionId);
+        assertFalse(controller.isFinalised(questionId));
+    }
+
+    function test_EmergencyResolve_ResetsWindowWithoutUsingCorrectionsAndEmitsEvidence() public {
+        _exhaustCorrections();
+        uint256 emergencyTime = end + DISPUTE_WINDOW;
+        vm.warp(emergencyTime);
+        string memory evidence = "ipfs://emergency-evidence";
+        vm.expectEmit(true, false, false, true, address(adaptor));
+        emit KismetAdaptor.EmergencyResolved(questionId, YES, evidence);
+        vm.prank(finaliser);
+        adaptor.emergencyResolve(questionId, YES, evidence);
+        assertEq(controller.getOutcomeAnswer(questionId), YES);
+        assertEq(adaptor.resolvedAt(questionId), emergencyTime);
+        assertEq(adaptor.correctionCount(questionId), 3);
+
+        vm.warp(emergencyTime + DISPUTE_WINDOW - 1);
+        _expectFinaliseRevert(KismetAdaptor.DisputeWindowOpen.selector);
+        vm.warp(emergencyTime + DISPUTE_WINDOW);
+        _finalise(market, YES);
+        assertTrue(controller.isFinalised(questionId));
+    }
+
+    function test_EmergencyResolve_RejectsNonFinaliser() public {
+        _resolveAtEnd();
+        _expectUnauthorized(creator, adaptor.FINALISER_ROLE());
+        adaptor.emergencyResolve(questionId, NO, "");
+    }
+
+    function test_EmergencyResolve_PreservesRemainingCorrectionsAtDeadline() public {
+        _resolveAtEnd();
+        _resolve(market, NO);
+        vm.prank(finaliser);
+        adaptor.emergencyResolve(questionId, YES, "ipfs://emergency-evidence");
+
+        assertEq(controller.getOutcomeAnswer(questionId), YES);
+        assertEq(adaptor.correctionCount(questionId), 1);
+    }
+
+    function test_EmergencyResolve_RejectsBeforeDeadline() public {
+        vm.warp(end - 1);
+        _expectEmergencyResolveRevert(KismetAdaptor.DeadlineNotReached.selector, YES);
+    }
+
+    function test_EmergencyResolve_RejectsAfterFinalisation() public {
+        _resolveAtEnd();
+        vm.warp(end + DISPUTE_WINDOW);
+        _finalise(market, YES);
+        _expectEmergencyResolveRevert(Errors.RegistryAlreadyFinalised.selector, NO);
+    }
+
+    function test_EmergencyResolve_RejectsEmptyMultipleAndOutOfRangeAnswers() public {
+        _resolveAtEnd();
+        _expectEmergencyResolveRevert(Errors.RegistryInvalidAnswer.selector, 0);
+        _expectEmergencyResolveRevert(Errors.RegistryInvalidAnswer.selector, YES | NO);
+        _expectEmergencyResolveRevert(Errors.RegistryInvalidAnswer.selector, 1 << 2);
+        assertEq(controller.getOutcomeAnswer(questionId), YES);
     }
 
     function test_Correction_BlocksFinalisationLaterInSameBlock() public {
@@ -382,25 +450,64 @@ contract KismetAdaptorResolutionTest is KismetAdaptorTestBase {
         assertEq(controller.getOutcomeAnswer(questionId), YES | NO);
         assertEq(adaptor.resolvedAt(questionId), end + TIMEOUT_PERIOD);
         assertEq(adaptor.correctionCount(questionId), 0);
+        assertEq(adaptor.lastUnresolvedAt(questionId), 0);
     }
 
-    function test_Timeout_RejectsResolvedQuestionAndWorksAfterRevocationAtLimit() public {
-        _resolveAtEnd();
-        _resolve(market, NO);
+    function test_Timeout_RejectsResolvedQuestionAndWaitsAfterRevocationBelowLimit() public {
+        uint256 revokedAt = end + TIMEOUT_PERIOD;
+        vm.warp(revokedAt);
         _resolve(market, YES);
         _resolve(market, NO);
-        vm.warp(end + TIMEOUT_PERIOD);
+        _resolve(market, YES);
         vm.expectRevert(KismetAdaptor.AlreadyResolved.selector);
         _settleTimeout(questionId);
         assertFalse(controller.isFinalised(questionId));
 
         _unresolve();
+        assertEq(adaptor.lastUnresolvedAt(questionId), revokedAt);
+        vm.expectRevert(KismetAdaptor.TimeoutNotReached.selector);
+        _settleTimeout(questionId);
+        vm.warp(revokedAt + DISPUTE_WINDOW - 1);
+        vm.expectRevert(KismetAdaptor.TimeoutNotReached.selector);
+        _settleTimeout(questionId);
+
+        vm.warp(revokedAt + DISPUTE_WINDOW);
         _settleTimeout(questionId);
         assertTrue(controller.isFinalised(questionId));
         assertEq(controller.getOutcomeAnswer(questionId), YES | NO);
-        assertEq(adaptor.correctionCount(questionId), 3);
+        assertEq(adaptor.correctionCount(questionId), 2);
         vm.expectRevert(KismetAdaptor.AlreadyResolved.selector);
         _settleTimeout(questionId);
+    }
+
+    function test_Timeout_ResolverRotationAllowsNewResolutionDuringRevocationWindow() public {
+        uint256 revokedAt = end + TIMEOUT_PERIOD;
+        vm.warp(revokedAt);
+        _resolve(market, YES);
+        _unresolve();
+
+        bytes32 role = adaptor.RESOLVER_ROLE();
+        address replacement = makeAddr("replacement resolver");
+        adaptor.revokeRole(role, creator);
+        adaptor.grantRole(role, replacement);
+        _expectUnauthorized(creator, role);
+        adaptor.resolve(questionId, NO, "");
+
+        uint256 resolvedAgainAt = revokedAt + DISPUTE_WINDOW - 1;
+        vm.warp(resolvedAgainAt);
+        vm.prank(replacement);
+        adaptor.resolve(questionId, NO, "urn:kismet:replacement");
+        assertEq(adaptor.correctionCount(questionId), 1);
+        assertEq(adaptor.resolvedAt(questionId), resolvedAgainAt);
+
+        vm.expectRevert(KismetAdaptor.AlreadyResolved.selector);
+        _settleTimeout(questionId);
+        vm.warp(resolvedAgainAt + DISPUTE_WINDOW - 1);
+        _expectFinaliseRevert(KismetAdaptor.DisputeWindowOpen.selector);
+        vm.warp(resolvedAgainAt + DISPUTE_WINDOW);
+        _finalise(market, NO);
+        assertTrue(controller.isFinalised(questionId));
+        assertEq(controller.getOutcomeAnswer(questionId), NO);
     }
 
     function test_Timeout_UsesAllThirtyTwoOutcomes() public {
@@ -554,6 +661,19 @@ contract KismetAdaptorResolutionTest is KismetAdaptorTestBase {
     function _resolveAtEnd() private {
         vm.warp(end);
         _resolve(market, YES);
+    }
+
+    function _exhaustCorrections() private {
+        _resolveAtEnd();
+        _resolve(market, NO);
+        _resolve(market, YES);
+        _resolve(market, NO);
+    }
+
+    function _expectEmergencyResolveRevert(bytes4 errorSelector, uint256 answer) private {
+        vm.expectRevert(errorSelector);
+        vm.prank(finaliser);
+        adaptor.emergencyResolve(questionId, answer, "");
     }
 
     function _expectResolveRevert(bytes4 errorSelector, uint256 answer) private {
