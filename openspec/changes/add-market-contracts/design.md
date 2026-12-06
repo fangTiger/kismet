@@ -41,7 +41,7 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 
 ### D2：Controller 增加 Adaptor 与 Router 注册
 - 在 ERC-7201 存储结构体末尾追加 `adaptor`、`router` 字段（核对存储布局）；`adaptor` 只能设置一次（设置后不可更改，与 D3"Adaptor 不可更换"一致），`router` 可由 DEFAULT_ADMIN 更换；`deployMarket` / `seedLiquidity` 仅允许 `adaptor` 调用；Market 交易函数仅允许 `router` 调用。
-- 仅删除手动终裁路径（`flag` / `unflag` / `finaliseManually`）及 flag 相关状态检查。**保留 `OPERATOR_ROLE`**，它仍负责 `setWhitelistedCurve`（开市前必须把 PowerCurve 加入白名单）与 `setFeeRateOverride`，由高权限持有方持有。理由：手动路径能绕过截止检查与 24h 窗口；应急手段见 Risks（改判、暂停、升级 Controller）。
+- 仅删除手动终裁路径的入口函数（`flag` / `unflag` / `finaliseManually`）；`QuestionV2` 库内与 flag 相关的状态字段和检查保留不动——入口删除后 flag 永远无法被设置，这些检查不可达，保留可最小化对已审计库的改动。**保留 `OPERATOR_ROLE`**，它仍负责 `setWhitelistedCurve`（开市前必须把 PowerCurve 加入白名单）与 `setFeeRateOverride`，由高权限持有方持有。理由：手动路径能绕过截止检查与 24h 窗口；应急手段见 Risks（改判、暂停、升级 Controller）。
 - 备选：保留手动路径并把 OPERATOR 交给高权限持有方（被否：仍是窗口旁路，且 flag 会冻结超时结算）。
 
 ### D3：KismetAdaptor 是所有题目的唯一 oracle，只存 `resolvedAt`、改判次数与已用标题集合

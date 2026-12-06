@@ -2,21 +2,21 @@
 
 - [x] 1.1 创建 `contracts/` Foundry 工程，依赖版本与 42 `foundry.lock` 对齐（forge-std、solady、OpenZeppelin 及 upgradeable），配置 remappings 与 `foundry.toml`；`contracts/UPSTREAM.md` 记录 42 上游仓库与提交哈希
 - [x] 1.2 按 design D1 清单复制 42 V2 源码到 `contracts/src/ft/`（只含 PowerMath.sol 与 RedeemMath，不含 V2 版本；保留 Multicallbackable.sol 及其 GPL-2.0-or-later 头），保留逐文件许可头，修改文件标注"Modified by Kismet"；确认不含 V1、ClockCurve、UMA/Cournot adaptor、AncillaryData、ActionFromInitiator
-- [ ] 1.3 切除 V1 依赖：删除 `FTRouterV2`、`FTDisputeRegistry` 的 V1 构造参数、导入与分支（不使用占位地址），`forge build` 通过；补测试覆盖去 V1 后的交易、批量领奖、争议登记与查询
+- [x] 1.3 切除 V1 依赖：删除 `FTRouterV2`、`FTDisputeRegistry` 的 V1 构造参数、导入与分支（不使用占位地址），`forge build` 通过；补测试覆盖去 V1 后的交易、批量领奖、争议登记与查询
 - [x] 1.4 添加 `contracts/LICENSE`（GPL-3.0-or-later）与 `contracts/README.md`（来源、修改说明、构建与测试命令）
 - [ ] 1.5 Arc 测试网环境实测脚本：瞬态存储（`ReentrancyGuardTransient`）、USDC ERC-20 转账、`maxFeePerGas ≥ 20 Gwei` 发送；结论写入 README（不支持瞬态存储则改用普通存储锁）
 
 ## 2. 42 原有行为的特征测试（改代码前）
 
-- [ ] 2.1 测试夹具：以代理部署 Controller V2（链接 Registry 库）、PowerCurve、Router V2（去 V1 后）、6 位小数 Mock USDC，提供开市、买、卖、判定、终裁、领奖辅助函数
-- [ ] 2.2 特征测试：买入边际价格随供应上升、卖出回款与赎回税、手续费基数（买入：协议费基于曲线成本，集成费基于成本 + 协议费；卖出：协议费基于扣税回款，集成费基于扣协议费后回款）、奖池减少 = 用户净回款 + 集成费 + 协议费、种子单计收协议费；买入与卖出的非 tick 整数倍数量均 revert；协议费率默认值与 OPERATOR 覆盖；按 42 公式与 Integrator 库期望值断言取整
-- [ ] 2.3 特征测试：获胜供应为 0 时领奖转入 treasury；滚动兑付（领取额 = 剩余奖池 × 获胜 OT ÷ 剩余获胜供应，向下取整，如 10 单位分给 4 名等额持有者为 2/2/3/3）、非获胜 OT 领取为 0、重复领取 revert、最后领取者拿走余数
-- [ ] 2.4 Fuzz 差分：同一买入/卖出序列（不含领奖）在 6 位与 18 位抵押品下价值差仅为取整级别且方向有利于奖池；领奖取整单独以滚动兑付公式断言
+- [x] 2.1 测试夹具：以代理部署 Controller V2（链接 Registry 库）、PowerCurve、Router V2（去 V1 后）、6 位小数 Mock USDC，提供开市、买、卖、判定、终裁、领奖辅助函数
+- [x] 2.2 特征测试：买入边际价格随供应上升、卖出回款与赎回税、手续费基数（买入：协议费基于曲线成本，集成费基于成本 + 协议费；卖出：协议费基于扣税回款，集成费基于扣协议费后回款）、奖池减少 = 用户净回款 + 集成费 + 协议费、种子单计收协议费；买入与卖出的非 tick 整数倍数量均 revert；协议费率默认值与 OPERATOR 覆盖；按 42 公式与 Integrator 库期望值断言取整
+- [x] 2.3 特征测试：获胜供应为 0 时领奖转入 treasury；滚动兑付（领取额 = 剩余奖池 × 获胜 OT ÷ 剩余获胜供应，向下取整，如 10 单位分给 4 名等额持有者为 2/2/3/3）、非获胜 OT 领取为 0、重复领取 revert、最后领取者拿走余数
+- [x] 2.4 Fuzz 差分：同一买入/卖出序列（不含领奖）在 6 位与 18 位抵押品下价值差仅为取整级别且方向有利于奖池；领奖取整单独以滚动兑付公式断言
 
 ## 3. Controller 与 Market 修改
 
 - [ ] 3.1 Controller：ERC-7201 结构体末尾追加 `adaptor`（一次性设置）、`router`（DEFAULT_ADMIN 可更换）字段与设置函数，补"重复设置 adaptor revert"测试；`deployMarket` / `seedLiquidity` 仅允许 adaptor；生成存储布局快照并与原版比对
-- [ ] 3.2 Controller：确认 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator 且创建者恒为 Adaptor（Adaptor 无对应入口），补测试；仅删除手动终裁路径（flag / unflag / finaliseManually 及 flag 状态检查），保留 OPERATOR_ROLE 的 `setWhitelistedCurve` 与 `setFeeRateOverride`；确认 ABI 中无手动终裁函数
+- [ ] 3.2 Controller：确认 `modifyTimestampEnd` / `addOutcomes` 为 onlyCreator 且创建者恒为 Adaptor（Adaptor 无对应入口），补测试；仅删除手动终裁入口函数（flag / unflag / finaliseManually），QuestionV2 内 flag 检查保留（不可达），保留 OPERATOR_ROLE 的 `setWhitelistedCurve` 与 `setFeeRateOverride`；确认 ABI 中无手动终裁函数
 - [ ] 3.3 Market：买入与卖出函数仅允许已注册 router；赎回在烧毁 OT 前检查回款 > 0；`seed`、`claim`、OT 转账不变；首版拒绝嵌套抵押
 - [ ] 3.4 测试：绕过 Adaptor 开市被拒、绕过 Router 交易被拒、直接领奖成功、手动终裁函数不存在、零回款赎回 revert 且 OT 不变
 

@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma solidity ^0.8.29;
+
+import {Test} from "forge-std/Test.sol";
+import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {FTControllerV2} from "@ft/src/controllerv2/FTControllerV2.sol";
+import {MarketParams, QuestionParams} from "@ft/src/controllerv2/ControllerStorage.sol";
+import {FTMarketV2} from "@ft/src/FTMarketV2.sol";
+import {FTRouterV2} from "@ft/src/FTRouterV2.sol";
+import {PowerCurve} from "@ft/src/curves/PowerCurve.sol";
+import {FTDisputeRegistry} from "@ft/src/adaptors/FTDisputeRegistry.sol";
+import {Call, Result} from "@ft/src/router/Multicallbackable.sol";
+import {SwapParams} from "@ft/lib/Market.sol";
+import {MockCollateral} from "./MockCollateral.sol";
+
+abstract contract V2Fixture is Test {
+    uint80 internal constant DEFAULT_FEE = 0.01 ether;
+    uint256 internal constant INTEGRATOR_BPS = 100;
+    uint256 internal constant MARKET_DURATION = 10 days;
+    uint256 internal constant DEFAULT_SEED = 100 ether;
+    uint256 internal constant YES = 1;
+    uint256 internal constant NO = 2;
+
+    address internal immutable treasury = makeAddr("treasury");
+    address internal immutable operator = makeAddr("operator");
+    address internal immutable oracle = makeAddr("oracle");
+    address internal immutable creator = makeAddr("creator");
+    address internal immutable integrator = makeAddr("integrator");
+    address internal immutable alice = makeAddr("alice");
+    address internal immutable bob = makeAddr("bob");
+
+    FTControllerV2 internal controller;
+    FTRouterV2 internal router;
+    PowerCurve internal curve;
+    FTDisputeRegistry internal disputes;
+    MockCollateral internal usdc;
+    MockCollateral internal collateral18;
+
+    function setUp() public virtual {
+        vm.warp(1_800_000_000);
+        controller = FTControllerV2(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new FTControllerV2()),
+                    address(this),
+                    abi.encodeCall(FTControllerV2.initialize, (address(this), treasury, DEFAULT_FEE, 1 days))
+                )
+            )
+        );
+
+        // 参数来自 42 上游 deployments/56-core.json 的 PowerCurve[0]，按构造函数顺序排列。
+        curve = new PowerCurve(
+            750_000_000_000_000_000,
+            2_000_000_000_000_000_000_000_000,
+            8_888_888_888_888_888_888,
+            0.5 ether,
+            5 ether,
+            56_700_000_000_000_000,
+            1.59 ether,
+            0.01 ether
+        );
+        controller.grantRole(keccak256("OPERATOR_ROLE"), operator);
+        vm.prank(operator);
+        controller.setWhitelistedCurve(address(curve), true);
+
+        router = FTRouterV2(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(new FTRouterV2(address(controller))),
+                    address(this),
+                    abi.encodeCall(FTRouterV2.initialize, ())
+                )
+            )
+        );
+        disputes = new FTDisputeRegistry(address(controller));
+
+        usdc = new MockCollateral("Mock USDC", "mUSDC", 6);
+        collateral18 = new MockCollateral("Mock 18 Decimal Collateral", "mCOL", 18);
+        _configureCollateral(usdc);
+        _configureCollateral(collateral18);
+    }
+
+    function _configureCollateral(MockCollateral asset) private {
+        // 允许使用极小种子构造恰好 10 个最小单位的奖池。
+        controller.setWhitelistedCollateral(address(asset), true, 0);
+        asset.mint(creator, 1_000_000 * 10 ** uint256(asset.decimals()));
+        vm.prank(creator);
+        assertTrue(asset.approve(address(controller), type(uint256).max));
+    }
+
+    function _openMarket(MockCollateral asset, string memory title, uint256 seed) internal returns (FTMarketV2 market) {
+        string[] memory names = new string[](2);
+        names[0] = "Yes";
+        names[1] = "No";
+        QuestionParams memory question = QuestionParams({
+            timestampEnd: uint96(block.timestamp + MARKET_DURATION),
+            title: title,
+            ancillaryData: "",
+            imageUri: "",
+            outcomeNames: names,
+            outcomeImageUris: new string[](2)
+        });
+        MarketParams memory params = MarketParams({
+            parentTokenId: 0, collateral: address(asset), curve: address(curve), timestampStart: uint96(block.timestamp)
+        });
+
+        vm.prank(creator);
+        (, address deployed) = controller.deployMarket(question, params, oracle, seed);
+
+        market = FTMarketV2(deployed);
+    }
+
+    function _fundTrader(MockCollateral asset, FTMarketV2 market, address trader) internal {
+        asset.mint(trader, 1_000_000 * 10 ** uint256(asset.decimals()));
+        vm.startPrank(trader);
+        assertTrue(asset.approve(address(router), type(uint256).max));
+        assertTrue(market.setOperator(address(router), true));
+        vm.stopPrank();
+    }
+
+    function _buyOt(FTMarketV2 market, address trader, uint256 tokenId, uint256 otAmount, uint256 maxCost) internal {
+        _swap(market, trader, tokenId, SwapParams(true, otAmount, false, maxCost), "");
+    }
+
+    function _buyWithCollateral(
+        FTMarketV2 market,
+        address trader,
+        uint256 tokenId,
+        uint256 budget,
+        uint256 minOt,
+        bytes memory guess
+    ) internal {
+        _swap(market, trader, tokenId, SwapParams(true, budget, true, minOt), guess);
+    }
+
+    function _sellOt(FTMarketV2 market, address trader, uint256 tokenId, uint256 otAmount, uint256 minProceeds)
+        internal
+    {
+        _swap(market, trader, tokenId, SwapParams(false, otAmount, true, minProceeds), "");
+    }
+
+    function _sellForCollateral(
+        FTMarketV2 market,
+        address trader,
+        uint256 tokenId,
+        uint256 targetProceeds,
+        uint256 maxOt,
+        bytes memory guess
+    ) internal {
+        _swap(market, trader, tokenId, SwapParams(false, targetProceeds, false, maxOt), guess);
+    }
+
+    function _swap(FTMarketV2 market, address trader, uint256 tokenId, SwapParams memory params, bytes memory guess)
+        internal
+    {
+        vm.prank(trader);
+        router.swap(address(market), trader, tokenId, params, "", guess, integrator, INTEGRATOR_BPS);
+    }
+
+    function _resolve(FTMarketV2 market, uint256 answer) internal {
+        bytes32 questionId = market.questionId();
+        vm.prank(oracle);
+        controller.resolveOutcome(questionId, answer);
+    }
+
+    function _finalise(FTMarketV2 market, uint256 answer) internal {
+        bytes32 questionId = market.questionId();
+        vm.prank(oracle);
+        controller.finaliseOutcome(questionId, answer);
+    }
+
+    function _claim(FTMarketV2 market, address holder, uint256 tokenId, uint256 amount) internal returns (uint256) {
+        uint256[] memory tokenIds = new uint256[](1);
+        tokenIds[0] = tokenId;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = amount;
+
+        vm.prank(holder);
+        return market.claim(holder, tokenIds, amounts);
+    }
+
+    function _multicall(address trader, Call[] memory calls) internal returns (Result[] memory) {
+        vm.prank(trader);
+        return router.multicall(calls);
+    }
+}
