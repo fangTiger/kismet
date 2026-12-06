@@ -172,7 +172,7 @@ Arc 测试网合约（Foundry，GPL-3.0，kismet-contracts）   常驻 worker + 
 | 名称联想 | 文案约束；主网前复议 |
 
 ## 11. 待核实事项
-- Arc 测试网是否部署 Safe 多签（否则暂用冷钱包）。
+- ~~Arc 测试网是否部署 Safe 多签~~ → **已核实（2026-12-07）**：Arc 测试网已部署 Safe v1.4.1（SafeProxyFactory `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`、Safe singleton `0x41675C099F32341bf84BFc5382aF534df5C7461a`），发布部署强制使用至少 2 签门槛的 Safe。
 - 价格区间市场的价格来源：Pyth（测试网需 API 权限）或 Chainlink（主网 Data Streams）；第一版价格区间题由管理员按公开行情判定并附截图依据。
 - 瞬态存储在 Arc 上的支持情况（W1 实测）。
 - 域名 kismet.fun / kismet.trade 与 X 账号可注册性（用户自行确认并注册）。
