@@ -88,11 +88,15 @@ abstract contract V2Fixture is Test {
             address(
                 new TransparentUpgradeableProxy(
                     address(new FTControllerV2()),
-                    address(this),
+                    _proxyAdminOwner(),
                     abi.encodeCall(FTControllerV2.initialize, (address(this), treasury, DEFAULT_FEE, 1 days))
                 )
             )
         );
+    }
+
+    function _proxyAdminOwner() internal view virtual returns (address) {
+        return address(this);
     }
 
     function _configureCollateral(MockCollateral asset) private {

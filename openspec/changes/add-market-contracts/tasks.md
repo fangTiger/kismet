@@ -40,19 +40,19 @@
 
 ## 6. 治理、暂停与 ERC-20 路径（protocol-governance）
 
-- [ ] 6.1 角色：CREATOR、RESOLVER 给热钱包；FINALISER、GUARDIAN、UNPAUSER、OPERATOR、DEFAULT_ADMIN、ProxyAdmin owner 给高权限持有方；treasury 与集成方地址由高权限持有方持有；Router 限额、集成方、Badge 签名者、router 注册仅 DEFAULT_ADMIN 可调；adaptor 注册一次性设置
-- [ ] 6.2 确认实现合约无 `receive` 与 payable `fallback`（Transparent 代理转发 fallback 除外）
-- [ ] 6.3 测试：热钱包无法终裁、无法调整限额；拉黑矩阵（Mock USDC 支持黑名单）按实际资金流向断言：本笔交易需要向或从被拉黑地址转账的路径整体原子回滚（如默认费率下 treasury/集成方被拉黑时买入与卖出、付款人被拉黑时买入、卖出收款人被拉黑时卖出、领奖接收方被拉黑时领奖、无获胜供应且 treasury 被拉黑时领奖）；不涉及被拉黑地址转账的路径不受影响（如费用为 0、卖出收款人为他人、集成方被拉黑时直接领奖）；向市场、Controller 代理、Router 代理、Adaptor、Badge、DisputeRegistry 发送原生代币被拒（SSTORE2 数据合约除外）；暂停后买/卖/领奖被拒、UNPAUSER 恢复后成功；暂停期间终裁与超时结算成功；实现合约不可被初始化
-- [ ] 6.4 演练测试：模拟 Adaptor 缺陷导致题目卡死，高权限持有方经 ProxyAdmin 升级 Controller 实现修复该题，其余市场状态与资金不变
+- [x] 6.1 角色：CREATOR、RESOLVER 给热钱包；FINALISER、GUARDIAN、UNPAUSER、OPERATOR、DEFAULT_ADMIN、ProxyAdmin owner 给高权限持有方；treasury 与集成方地址由高权限持有方持有；Router 限额、集成方、Badge 签名者、router 注册仅 DEFAULT_ADMIN 可调；adaptor 注册一次性设置
+- [x] 6.2 确认实现合约无 `receive` 与 payable `fallback`（Transparent 代理转发 fallback 除外）
+- [x] 6.3 测试：热钱包无法终裁、无法调整限额；拉黑矩阵（Mock USDC 支持黑名单）按实际资金流向断言：本笔交易需要向或从被拉黑地址转账的路径整体原子回滚（如默认费率下 treasury/集成方被拉黑时买入与卖出、付款人被拉黑时买入、卖出收款人被拉黑时卖出、领奖接收方被拉黑时领奖、无获胜供应且 treasury 被拉黑时领奖）；不涉及被拉黑地址转账的路径不受影响（如费用为 0、卖出收款人为他人、集成方被拉黑时直接领奖）；向市场、Controller 代理、Router 代理、Adaptor、Badge、DisputeRegistry 发送原生代币被拒（SSTORE2 数据合约除外）；暂停后买/卖/领奖被拒、UNPAUSER 恢复后成功；暂停期间终裁与超时结算成功；实现合约不可被初始化
+- [x] 6.4 演练测试：模拟 Adaptor 缺陷导致题目卡死，高权限持有方经 ProxyAdmin 升级 Controller 实现修复该题，其余市场状态与资金不变
 
 ## 7. 逐市场偿付不变量
 
-- [ ] 7.1 不变量测试：处理器随机执行买入、卖出、判定、改判、终裁、超时结算、领奖、暂停/恢复；断言每个市场 `USDC 余额 ≥ totalMarketCap`、终裁后领奖总额 ≤ 奖池、全部领取后 `totalMarketCap == 0`（无外部转入时余额归零）
+- [x] 7.1 不变量测试：处理器随机执行买入、卖出、判定、改判、终裁、超时结算、领奖、暂停/恢复；断言每个市场 `USDC 余额 ≥ totalMarketCap`、终裁后领奖总额 ≤ 奖池、全部领取后 `totalMarketCap == 0`（无外部转入时余额归零）
 
 ## 8. KismetBadge（tester-badge）
 
-- [ ] 8.1 实现 ERC-721 + ERC-5192（`locked` 恒 true、`Locked` 事件、`supportsInterface`）、转账与授权转账 revert、不存在 tokenId 查询 revert；EIP-712 领取（地址、类型、过期，域含 chainId 与合约地址），每地址每类型一枚，签名者可治理更换
-- [ ] 8.2 测试：有效签名成功；冒用、过期、篡改签名被拒；重复领取被拒；转账被拒；接口探测 0xb45a3c0e 返回 true
+- [x] 8.1 实现 ERC-721 + ERC-5192（`locked` 恒 true、`Locked` 事件、`supportsInterface`）、转账与授权转账 revert、不存在 tokenId 查询 revert；EIP-712 领取（地址、类型、过期，域含 chainId 与合约地址），每地址每类型一枚，签名者可治理更换
+- [x] 8.2 测试：有效签名成功；冒用、过期、篡改签名被拒；重复领取被拒；转账被拒；接口探测 0xb45a3c0e 返回 true
 
 ## 9. 部署、核对与交付物
 

@@ -41,7 +41,7 @@ abstract contract KismetFixture is V2Fixture {
             address(
                 new TransparentUpgradeableProxy(
                     address(new KismetRouter(address(controller))),
-                    address(this),
+                    _proxyAdminOwner(),
                     abi.encodeCall(KismetRouter.initialize, (address(this), integrator, 1 days))
                 )
             )
@@ -96,7 +96,7 @@ abstract contract KismetFixture is V2Fixture {
         adaptor.resolve(questionId, answer, "");
     }
 
-    function _finalise(FTMarketV2 market, uint256 answer) internal override {
+    function _finalise(FTMarketV2 market, uint256 answer) internal virtual override {
         bytes32 questionId = market.questionId();
         assertEq(controller.getOutcomeAnswer(questionId), answer);
         vm.prank(finaliser);
