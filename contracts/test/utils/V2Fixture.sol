@@ -39,8 +39,7 @@ abstract contract V2Fixture is Test {
     function setUp() public virtual {
         vm.warp(1_800_000_000);
         controller = _deployController();
-        // 复用原创建者作为注册 Adaptor，以保留原有资金流与断言。
-        controller.setAdaptor(creator);
+        _registerAdaptor();
 
         // 参数来自 42 上游 deployments/56-core.json 的 PowerCurve[0]，按构造函数顺序排列。
         curve = new PowerCurve(
@@ -75,6 +74,11 @@ abstract contract V2Fixture is Test {
         _configureCollateral(collateral18);
     }
 
+    function _registerAdaptor() internal virtual {
+        // 特征测试继续用原创建者作为 Adaptor，保留 42 的原有资金流。
+        controller.setAdaptor(creator);
+    }
+
     function _deployController() internal returns (FTControllerV2) {
         return FTControllerV2(
             address(
@@ -95,7 +99,11 @@ abstract contract V2Fixture is Test {
         assertTrue(asset.approve(address(controller), type(uint256).max));
     }
 
-    function _openMarket(MockCollateral asset, string memory title, uint256 seed) internal returns (FTMarketV2 market) {
+    function _openMarket(MockCollateral asset, string memory title, uint256 seed)
+        internal
+        virtual
+        returns (FTMarketV2 market)
+    {
         (QuestionParams memory question, MarketParams memory params) = _marketParams(address(asset), title);
 
         vm.prank(creator);
@@ -172,13 +180,13 @@ abstract contract V2Fixture is Test {
         router.swap(address(market), trader, tokenId, params, "", guess, integrator, INTEGRATOR_BPS);
     }
 
-    function _resolve(FTMarketV2 market, uint256 answer) internal {
+    function _resolve(FTMarketV2 market, uint256 answer) internal virtual {
         bytes32 questionId = market.questionId();
         vm.prank(oracle);
         controller.resolveOutcome(questionId, answer);
     }
 
-    function _finalise(FTMarketV2 market, uint256 answer) internal {
+    function _finalise(FTMarketV2 market, uint256 answer) internal virtual {
         bytes32 questionId = market.questionId();
         vm.prank(oracle);
         controller.finaliseOutcome(questionId, answer);

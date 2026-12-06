@@ -22,13 +22,13 @@
 
 ## 4. KismetAdaptor（market-resolution）
 
-- [ ] 4.1 开市：仅 CREATOR；oracle 固定为自身；结果数 2~32；以 `keccak256(标题)` 去重（独立于 questionId）；经工厂 seed 下种子（≥ `collateralSeedMin`），种子 OT 归 treasury；不提供修改截止与增加结果的入口
-- [ ] 4.2 判定：仅 RESOLVER；`block.timestamp ≥ timestampEnd`；每次判定重置 `resolvedAt`；首次之后的每次判定（直接改判或撤销后再判定）计数，上限 3 次；事件带依据链接
-- [ ] 4.3 撤销：仅 RESOLVER，终裁前
-- [ ] 4.4 终裁：仅 FINALISER；`block.timestamp ≥ resolvedAt + DISPUTE_WINDOW`（immutable，发布部署 24h）
-- [ ] 4.5 超时结算：任何人；`timestampEnd + 7 days` 后且题目未判定（含撤销后）；同一交易以当前全部结果位掩码判定并终裁
-- [ ] 4.6 争议登记：接入去 V1 的 `FTDisputeRegistry`（仅已判定未终裁可登记）
-- [ ] 4.7 测试：截止前 1 秒判定被拒/截止时刻成功；窗口差 1 秒被拒/整点成功；改判重置计时；第 4 次改判被拒；撤销后再判定计入次数；同块改判先于终裁时终裁 revert；超时差 1 秒被拒/7 天成功/已判定时被拒/撤销后成功；超时结算中 treasury 种子 OT 参与分配、手续费不退；争议登记窗口内成功、窗口满未终裁时仍可登记且不阻止终裁、未判定时被拒；直接调 Controller 判定被拒
+- [x] 4.1 开市：仅 CREATOR；oracle 固定为自身；结果数 2~32；以 `keccak256(标题)` 去重（独立于 questionId）；经工厂 seed 下种子（≥ `collateralSeedMin`），种子 OT 归 treasury；不提供修改截止与增加结果的入口
+- [x] 4.2 判定：仅 RESOLVER；`block.timestamp ≥ timestampEnd`；每次判定重置 `resolvedAt`；首次之后的每次判定（直接改判或撤销后再判定）计数，上限 3 次；事件带依据链接
+- [x] 4.3 撤销：仅 RESOLVER，终裁前
+- [x] 4.4 终裁：仅 FINALISER；`block.timestamp ≥ resolvedAt + DISPUTE_WINDOW`（immutable，发布部署 24h）
+- [x] 4.5 超时结算：任何人；`timestampEnd + 7 days` 后且题目未判定（含撤销后）；同一交易以当前全部结果位掩码判定并终裁
+- [x] 4.6 争议登记：接入去 V1 的 `FTDisputeRegistry`（仅已判定未终裁可登记）
+- [x] 4.7 测试：截止前 1 秒判定被拒/截止时刻成功；窗口差 1 秒被拒/整点成功；改判重置计时；第 4 次改判被拒；撤销后再判定计入次数；同块改判先于终裁时终裁 revert；超时差 1 秒被拒/7 天成功/已判定时被拒/撤销后成功；超时结算中 treasury 种子 OT 参与分配、手续费不退；争议登记窗口内成功、窗口满未终裁时仍可登记且不阻止终裁、未判定时被拒；直接调 Controller 判定被拒
 
 ## 5. KismetRouter（trade-limits）
 
