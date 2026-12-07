@@ -13,9 +13,9 @@
 ## 3. 索引器（chain-indexer）
 
 - [ ] 3.1 两阶段分段拉取、事务内游标推进、首次从 startBlock、主备 RPC 与重试
-- [ ] 3.2 事件映射：持仓仅由 Transfer、奖池、KismetBuy/Sell 成交、领奖人关联、判定/撤销/应急改判/超时、争议、徽章、治理事件
+- [ ] 3.2 事件映射：持仓仅由 Transfer、市场相关的 Arc USDC ERC-20 Transfer（含无获胜供应时转入 treasury）、奖池、KismetBuy/Sell 成交、领奖人关联、判定/撤销/应急改判/超时、争议、徽章、治理事件
 - [ ] 3.3 价格点按供应量计算；派生表可全量重建
-- [ ] 3.4 回执即时入库接口：租约锁内推进有序索引到回执区块，超限入队（202），调度处理队列；校验 Kismet 交易、限流
+- [ ] 3.4 回执即时入库接口（200 返回已索引区块；超时或锁占用 202 入队；按交易哈希查询处理状态接口）：租约锁内推进有序索引到回执区块，超限入队（202），调度处理队列；校验 Kismet 交易、限流
 - [ ] 3.5 测试：同段新市场种子日志、重复处理幂等、中断续传、领奖归属、撤销判定、价格点与链上一致；anvil 集成测试（本地部署 + MockUSDC 跑完整市场生命周期后核对派生数据）
 
 ## 4. 运营服务（market-operations）
@@ -24,7 +24,7 @@
 - [ ] 4.2 开市（提前量、精确授权、回执解析、余额不足告警）
 - [ ] 4.3 即时判定提交（校验、二次确认、改判/撤销限制）与审计
 - [ ] 4.4 超时结算自动化
-- [ ] 4.5 Safe MultiSend 终裁交易导出（operation=DELEGATECALL、nonce 失效重生成、命令模板）；扩展 `contracts/script/safe-exec.sh` 的 operation 参数（仅对 MultiSendCallOnly 允许 DELEGATECALL）并补测试
+- [ ] 4.5 Safe MultiSend 终裁交易导出（排除撤销与未满窗口、每批 ≤10、以 Safe 为 from 逐笔模拟、operation=DELEGATECALL、nonce 失效重生成、命令模板）；扩展 `contracts/script/safe-exec.sh` 的 operation 参数（仅对 MultiSendCallOnly 允许 DELEGATECALL）并补测试
 - [ ] 4.6 后台 ERC-4361 登录、会话、白名单、审计
 - [ ] 4.7 测试：开市、余额不足、并发发送串行、（发送地址, nonce）唯一与替换归并、断线重发同一交易、判定、超时结算、终裁交易可被 safe-exec.sh 执行（anvil 2/3 Safe 夹具）、非白名单拒绝
 
@@ -37,6 +37,7 @@
 
 ## 6. 积分（points-engine）
 
+- [ ] 6.0 总分公式、整数取整与配置快照
 - [ ] 6.1 周窗口、索引水位检查、调度内补跑所有未结算周、幂等结算、规则版本
 - [ ] 6.2 交易量分（FIFO 10 分钟配对、部分配对、先抵消后封顶）
 - [ ] 6.3 持有分（FIFO 批次、成本-时间积分、区间截至 min(卖出, timestampEnd)、1 小时下限、转入成本 0、上限、仅正常终裁市场）
@@ -47,7 +48,7 @@
 
 - [ ] 7.1 资格规则与签名签发（15 分钟有效期、限流、已领取不签发）；anvil 上 KismetBadge 验证签名可领取
 - [ ] 7.2 用户签名消息校验（用途、chainId、nonce 一次性、过期）与限流、地区拦截
-- [ ] 7.3 邀请码生成与绑定（无交易记录、一次、不自邀）、条款同意记录
+- [ ] 7.3 邀请码生成与绑定（无交易记录、一次、不自邀、索引滞后 ≥30 分钟时 409、事后发现绑定前已有交易则作废）、条款同意记录（签名绑定条款版本与内容哈希）
 - [ ] 7.4 测试：重放拒绝、抢注拒绝、限流
 
 ## 8. 读 API（read-api）
@@ -60,7 +61,7 @@
 
 ## 9. 部署与上线
 
-- [ ] 9.1 主持人：Vercel 项目关联、经 Marketplace 开通 Neon（含 Preview 分支）、环境变量（发布热钱包仅 Production；演练热钱包与 Circle 测试凭据仅 Preview）、`vercel.ts` Schedules
+- [ ] 9.1 主持人：Vercel 项目关联、经 Marketplace 开通 Neon（含 Preview 分支）、环境变量（发布热钱包仅 Production；演练热钱包、演练徽章签名者与 Circle 测试凭据仅 `staging` 分支）、`vercel.ts` Schedules（Production 每 15 分钟、staging 每 30 分钟）
 - [ ] 9.1a 主持人：生成演练热钱包与演练徽章签名者；用演练合约 DEFAULT_ADMIN 授予演练热钱包演练 Adaptor 的 CREATOR/RESOLVER、撤销发布热钱包在演练合约上的这两个角色、对演练 Badge 调用 `setSigner` 设为演练签名者；链上核对；Vercel 环境变量限定到 `staging` 分支
 - [ ] 9.2 Preview：演练部署完整运行（开市、交易、判定、终裁导出与执行、超时结算），验证索引回补与读 API；实测 Neon 一周计算时用量
 - [ ] 9.3 确认 Safe 已接受四项管理员移交（add-market-contracts 9.6）后，Production 启用运营交易；观察一周

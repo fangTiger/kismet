@@ -20,7 +20,7 @@
 - **不用会话级 advisory lock**（Neon PgBouncer 为 transaction 模式）：任务互斥用租约表 `job_lock(name, holder, locked_until)`（条件 UPDATE 抢锁，超时可接管）；关键写入段内用 `pg_try_advisory_xact_lock`。
 
 ### D3：调度（零成本）
-- Vercel Schedules（Hobby，每 15 分钟，存在抖动、可能重叠或重复投递、失败不自动重试）触发 `/api/cron/tick`，鉴权使用 Vercel 调度请求凭据（如 `CRON_SECRET` Bearer，以官方文档为准），按顺序执行：索引（含待处理回执队列）→ 运营（开市、超时结算、终裁交易准备）→ 监控 → 积分（结算所有已满足水位条件的未结算周）；每步有时间预算（总时长 < 270 秒），超时安全退出保存进度。
+- Vercel Schedules（Hobby，每计费周期 5,000 次调用上限、存在抖动、可能重叠或重复投递、失败不自动重试）：Production 每 15 分钟（约 2,880 次/月），`staging` 每 30 分钟（约 1,440 次/月），合计约 4,320 次/月在额度内；无演练活动时可停用 staging 调度。调度触发 `/api/cron/tick`，鉴权使用 Vercel 调度请求凭据（如 `CRON_SECRET` Bearer，以官方文档为准），按顺序执行：索引（含待处理回执队列）→ 运营（开市、超时结算、终裁交易准备）→ 监控 → 积分（结算所有已满足水位条件的未结算周）；每步有时间预算（总时长 < 270 秒），超时安全退出保存进度。
 - 新鲜度补偿：前端交易确认后调用"回执入库"接口（在租约锁内把有序索引推进到该区块，超限则入队）；前端关键数值直接读链（经服务端 RPC 代理以减少 429）。
 - Neon Free 自动休眠可在两次调度之间生效；读接口靠 CDN 缓存与内存限流尽量不唤醒数据库；**计算时用量需在 Preview 运行一周实测**，接近免费额度时降低调度频率或调整缓存。
 
@@ -63,7 +63,7 @@
 
 ## Migration Plan
 
-开通 Neon → 迁移 → Preview（演练部署、只读）验证索引回补与读 API → 确认 Safe 已接受管理员移交 → Production 启用运营交易。回滚：撤回部署；派生数据可重建。
+开通 Neon → 迁移 → `staging` Preview（演练部署、演练热钱包）完整验证运营与读 API → 确认 Safe 已接受管理员移交 → Production 启用运营交易。回滚：撤回部署；派生数据可重建。
 
 ## Open Questions
 

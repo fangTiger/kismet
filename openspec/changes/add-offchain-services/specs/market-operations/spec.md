@@ -29,7 +29,7 @@
 - **THEN** 下一次调度时提交 settleTimeout，市场进入超时结算状态
 
 ### Requirement: Safe 终裁交易准备
-系统 SHALL 把所有争议窗口已满、未终裁的市场的 `finalise(questionId)` 合并为一笔 Safe 交易（经 MultiSendCallOnly v1.4.1），Safe 交易的 operation 为 DELEGATECALL（1）、目标为 MultiSendCallOnly，按当前 Safe nonce 生成 safeTxHash 与 calldata，在后台展示并提供 `safe-exec.sh` 命令模板（`safe-exec.sh` 需扩展 operation 参数，且仅允许对 MultiSendCallOnly 使用 DELEGATECALL）；Safe nonce 变化或市场集合变化时 MUST 重新生成；服务端 MUST NOT 持有任何 Safe owner 私钥。
+系统 SHALL 把争议窗口已满、当前处于已判定状态且未终裁的市场（排除已撤销判定的市场）的 `finalise(questionId)` 合并为 Safe 交易（经 MultiSendCallOnly v1.4.1），每批最多 10 个市场（配置项），打包前对每笔 `finalise` 以 Safe 地址为 from 做 eth_call 模拟，失败的市场排除并告警，Safe 交易的 operation 为 DELEGATECALL（1）、目标为 MultiSendCallOnly，按当前 Safe nonce 生成 safeTxHash 与 calldata，在后台展示并提供 `safe-exec.sh` 命令模板（`safe-exec.sh` 需扩展 operation 参数，且仅允许对 MultiSendCallOnly 使用 DELEGATECALL）；Safe nonce 变化或市场集合变化时 MUST 重新生成；服务端 MUST NOT 持有任何 Safe owner 私钥。
 
 #### Scenario: nonce 变化后重新生成
 - **WHEN** Safe 执行了其他交易使 nonce 改变

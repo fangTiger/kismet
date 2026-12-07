@@ -33,7 +33,7 @@
 
 - 新增代码：仓库根 `package.json`（pnpm workspace）、`apps/web`、`packages/kismet-sdk`、数据库迁移（Drizzle）。
 - 外部依赖（零成本）：Vercel Hobby 项目（Next.js 16、Vercel Schedules 每 15 分钟、Fluid Compute）、Neon Free（经 Vercel Marketplace 开通）、Arc 测试网 RPC（主备）；可选 Telegram Bot。
-- 环境：Production 对接发布部署（`deployments/5042002.json`）与主库；Preview 对接演练部署（`5042002.drill.json`）与 Neon 分支库、不下发热钱包私钥。热钱包运营在 Production 启用前，必须确认 Safe 已接受四项管理员移交（add-market-contracts 9.6）。
+- 环境：Production 对接发布部署（`deployments/5042002.json`）与主库；固定的 `staging` 分支 Preview 对接演练部署（`5042002.drill.json`）、其专属 Neon 分支库与演练热钱包/演练徽章签名者，可完整运行运营；其他 Preview 部署只读、无私钥。热钱包运营在 Production 启用前，必须确认 Safe 已接受四项管理员移交（add-market-contracts 9.6）。
 - 机密：热钱包私钥（CREATOR/RESOLVER）、徽章签名者私钥以 Vercel 加密环境变量保存，仅服务端读取；Safe owner 私钥不进入服务端。
 - 依赖 add-market-contracts 的合约地址、ABI（`contracts/abi/`）与事件清单（`contracts/EVENTS.md`）。
 - 为 add-web-app 提供读 API 与 `kismet-sdk`。
