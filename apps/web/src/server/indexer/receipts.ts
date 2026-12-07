@@ -8,7 +8,7 @@ import { IndexerRpcError } from './indexer';
 
 const DEFAULT_MAX_BLOCK_DISTANCE = 5_000n;
 const LEASE_TTL_MS = 30_000;
-const DEFAULT_SCHEDULER_BUDGET_MS = 60_000;
+export const DEFAULT_SCHEDULER_BUDGET_MS = 60_000;
 export const DEFAULT_RECEIPT_BUDGET_MS = 10_000;
 export const RECEIPT_VALIDATION_BUDGET_MS = 25_000;
 

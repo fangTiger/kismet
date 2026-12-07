@@ -3,7 +3,7 @@ import { POST as nonceRoute } from '../../app/api/admin/auth/nonce/route';
 import { mnemonicToAccount } from 'viem/accounts';
 import { createSiweMessage, parseSiweMessage } from 'viem/siwe';
 import type { Address } from 'viem';
-import { auditLog } from '../db/schema';
+import { auditLog, rateLimitCounters } from '../db/schema';
 import { createTestDb } from '../db/testing';
 import { createAdminAuth } from './auth';
 
@@ -79,6 +79,37 @@ describe('后台 SIWE 与会话', () => {
     expect(response.status).toBe(401);
     expect(work).not.toHaveBeenCalled();
   });
+
+  it.each(['nonce', 'login'] as const)(
+    '按 IP 在数据库计数，SIWE %s 超限时在解析前返回 429',
+    async (endpoint) => {
+      vi.stubEnv('VERCEL', '1');
+      try {
+        const { auth } = setup();
+        function attempt(ip: string) {
+          const req = request(`auth/${endpoint}`, {});
+          req.headers.set('x-vercel-forwarded-for', ip);
+          return auth[endpoint](req);
+        }
+        for (let i = 0; i < 30; i++) {
+          expect((await attempt('192.0.2.1')).status).toBe(400);
+        }
+        expect((await attempt('192.0.2.1')).status).toBe(429);
+        expect((await attempt('192.0.2.2')).status).toBe(400);
+        expect(await fixture.db.select().from(rateLimitCounters)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              scope: `admin:${chainId}:${endpoint}:ip`,
+              subject: '192.0.2.1',
+              count: 30,
+            }),
+          ]),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 
   it('拒绝非白名单地址申请挑战或使用已签发会话', async () => {
     const { auth, challenge, login } = setup();

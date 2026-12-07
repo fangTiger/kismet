@@ -1,5 +1,16 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { and, asc, eq, gt, inArray, lt, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   createArcTestnet,
   ftControllerV2Abi,
@@ -27,14 +38,15 @@ import {
 import type { Database } from '../db/client';
 import { tryAdvisoryXactLock } from '../db/locks';
 import {
-  alerts,
   curveSnapshots,
   governanceEvents,
   indexCursor,
   markets,
+  questions,
   rawEvents,
   usdcFlows,
 } from '../db/schema';
+import { createAlertSink, type AlertSink } from '../monitoring/alerts';
 import { invalidatePredatingInvitations } from '../points/invitations';
 import {
   compareEvents,
@@ -114,6 +126,30 @@ function cursorState(connection: Database, chainId: number) {
     .where(eq(indexCursor.chainId, chainId));
 }
 
+/** 活跃市场均需检查。终裁或超时后在索引确认奖池结清时退出。 */
+export function selectUnsettledMarkets(db: Database, chainId: number) {
+  return db
+    .select({ market: markets.market, collateral: markets.collateral })
+    .from(markets)
+    .leftJoin(
+      questions,
+      and(
+        eq(questions.chainId, markets.chainId),
+        eq(questions.questionId, markets.questionId),
+      ),
+    )
+    .where(
+      and(
+        eq(markets.chainId, chainId),
+        or(
+          isNull(questions.status),
+          inArray(questions.status, ['unresolved', 'resolved']),
+          gt(markets.totalMarketCap, 0n),
+        ),
+      ),
+    );
+}
+
 async function withDeadline<T>(
   deadline: number | undefined,
   work: () => Promise<T>,
@@ -175,26 +211,17 @@ export function createIndexer({
     }
   }
 
-  async function recordAlert(
+  function recordAlert(
     type: string,
     details: Record<string, unknown>,
     now = new Date(),
   ) {
-    await db
-      .insert(alerts)
-      .values({
-        level: 'warning',
-        type,
-        subject: controller,
-        details,
-        firstSeenAt: now,
-        lastSeenAt: now,
-        count: 1,
-      })
-      .onConflictDoUpdate({
-        target: [alerts.type, alerts.subject],
-        set: { details, lastSeenAt: now, count: sql`${alerts.count} + 1` },
-      });
+    return createAlertSink(db, { now: () => now })({
+      level: 'warning',
+      type,
+      subject: controller,
+      details,
+    });
   }
 
   function recordRpcFailure(error: IndexerRpcError) {
@@ -774,12 +801,15 @@ export function createIndexer({
     });
   }
 
-  /** 对应监控组的对账入口，所有链上读取固定在同一个已提交水位。 */
-  async function reconcileCollateral(market: Address) {
-    const cursor = await getCursor();
-    if (!cursor) return undefined;
+  /** 所有链上读取固定在同一个已提交水位。 */
+  async function reconcileCollateral(
+    market: Address,
+    snapshot?: { blockNumber: bigint; deadline?: number },
+  ) {
+    const blockNumber =
+      snapshot?.blockNumber ?? (await getCursor())?.blockNumber;
+    if (blockNumber === undefined) return undefined;
     const address = lower(market);
-    const blockNumber = cursor.blockNumber;
     const [flow] = await db
       .select({
         total: sql<string>`coalesce(sum(case when ${usdcFlows.kind} = 'external' then ${usdcFlows.amount}
@@ -790,26 +820,33 @@ export function createIndexer({
         and(
           eq(usdcFlows.chainId, chainId),
           eq(usdcFlows.market, address),
+          inArray(usdcFlows.kind, ['external', 'skim']),
           lte(usdcFlows.blockNumber, blockNumber),
         ),
       );
     const [balance, pool] = await Promise.all([
-      rpcCall('核对市场 USDC 余额', () =>
-        rpc.readContract({
-          address: collateral,
-          abi: erc20Abi,
-          functionName: 'balanceOf',
-          args: [address],
-          blockNumber,
-        }),
+      rpcCall(
+        '核对市场 USDC 余额',
+        () =>
+          rpc.readContract({
+            address: collateral,
+            abi: erc20Abi,
+            functionName: 'balanceOf',
+            args: [address],
+            blockNumber,
+          }),
+        snapshot?.deadline,
       ),
-      rpcCall('核对市场奖池', () =>
-        rpc.readContract({
-          address,
-          abi: ftMarketV2Abi,
-          functionName: 'totalMarketCap',
-          blockNumber,
-        }),
+      rpcCall(
+        '核对市场奖池',
+        () =>
+          rpc.readContract({
+            address,
+            abi: ftMarketV2Abi,
+            functionName: 'totalMarketCap',
+            blockNumber,
+          }),
+        snapshot?.deadline,
       ),
     ]);
     const externalNet = BigInt(flow.total);
@@ -822,6 +859,68 @@ export function createIndexer({
     };
   }
 
+  async function reconcileOutstandingCollateral({
+    deadline,
+    report = createAlertSink(db),
+  }: { deadline?: number; report?: AlertSink } = {}) {
+    const snapshot = await db.transaction(
+      async (tx) => {
+        const cursor = await getCursor(tx);
+        if (!cursor) return undefined;
+        return {
+          blockNumber: cursor.blockNumber,
+          unsettled: (await selectUnsettledMarkets(tx, chainId)).filter(
+            ({ collateral: token }) => lower(token) === collateral,
+          ),
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    if (!snapshot) return;
+    const { blockNumber, unsettled } = snapshot;
+
+    // RPC 在事务之外执行，每个市场的两次链读使用同一游标区块。
+    const marketConcurrency = Math.max(1, Math.floor(readConcurrency / 2));
+    for (const batch of batches(unsettled, marketConcurrency)) {
+      await Promise.all(
+        batch.map(async ({ market }) => {
+          const details = { market, blockNumber: blockNumber.toString() };
+          const result = await reconcileCollateral(market, {
+            blockNumber,
+            deadline,
+          }).catch(async (error: unknown) => {
+            if (
+              !(error instanceof IndexerRpcError) &&
+              !(error instanceof IndexBudgetExceeded)
+            )
+              throw error;
+            await report({
+              level: 'warning',
+              type: 'collateral-reconciliation-unknown',
+              subject: market,
+              details: { ...details, message: '市场 USDC 对账状态未知' },
+            });
+          });
+          if (result?.matches === false) {
+            const { balance, pool, externalNet } = result;
+            await report({
+              level: 'warning',
+              type: 'collateral-reconciliation-mismatch',
+              subject: market,
+              details: {
+                ...details,
+                balance: balance.toString(),
+                totalMarketCap: pool.toString(),
+                externalNet: externalNet.toString(),
+                difference: (balance - pool - externalNet).toString(),
+              },
+            });
+          }
+        }),
+      );
+    }
+  }
+
   return {
     deployment,
     getCursor,
@@ -832,6 +931,7 @@ export function createIndexer({
     advance,
     rebuild,
     reconcileCollateral,
+    reconcileOutstandingCollateral,
   };
 }
 

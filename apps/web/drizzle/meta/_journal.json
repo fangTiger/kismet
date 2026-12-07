@@ -15,6 +15,13 @@
       "when": 1796627260322,
       "tag": "0001_operations_monitoring",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796633498819,
+      "tag": "0002_external_nonce",
+      "breakpoints": true
     }
   ]
 }

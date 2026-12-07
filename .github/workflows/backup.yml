@@ -66,7 +66,7 @@ jobs:
           fi
           printf '%s\n' "$client_dir" >> "$GITHUB_PATH"
 
-      - name: 导出并加密
+      - name: 导出并加密业务数据和运营发送记录
         shell: bash
         env:
           BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}

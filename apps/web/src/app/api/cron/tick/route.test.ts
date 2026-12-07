@@ -59,6 +59,19 @@ it('普通 Preview 即使请求 staging lane 也无权执行', async () => {
   expect(withDb).not.toHaveBeenCalled();
 });
 
+it('索引租约占用的跳过原因由调度响应返回', async () => {
+  vi.stubEnv('VERCEL_ENV', 'production');
+  const result = {
+    status: 'success',
+    lastSuccessfulScheduleAt: '2026-08-10T10:00:00.000Z',
+    skipped: [{ step: 'index', reason: 'lease-occupied' }],
+  };
+  vi.mocked(withDb).mockResolvedValue(result);
+  const response = await GET(request('', secret));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(result);
+});
+
 it('调度契约声明 lane 和空响应 204', () => {
   const operation = createOpenApiDocument().paths?.['/api/cron/tick']?.get;
   expect(operation?.parameters).toEqual(

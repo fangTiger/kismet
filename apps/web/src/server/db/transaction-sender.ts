@@ -104,6 +104,9 @@ export function createDbTransactionSenderPersistence(
       status: row.status,
       attempts: rows.map(({ attempt }) => decodeAttempt(attempt)),
       ...(row.receipt === null ? {} : { receipt: decodeReceipt(row.receipt) }),
+      ...(row.externalNonceObservedAt === null
+        ? {}
+        : { externalNonceObservedAt: Number(row.externalNonceObservedAt) }),
     };
   }
 
@@ -145,14 +148,31 @@ export function createDbTransactionSenderPersistence(
       const from = record.from.toLowerCase() as Address;
       const nonce = BigInt(record.nonce);
       const receipt = encodeReceipt(record.receipt);
+      const externalNonceObservedAt =
+        record.externalNonceObservedAt === undefined
+          ? null
+          : BigInt(record.externalNonceObservedAt);
       if (insert) {
         await tx
           .insert(pendingTx)
-          .values({ businessKey, chainId, from, nonce, status, receipt });
+          .values({
+            businessKey,
+            chainId,
+            from,
+            nonce,
+            status,
+            receipt,
+            externalNonceObservedAt,
+          });
       } else {
         const [updated] = await tx
           .update(pendingTx)
-          .set({ status, receipt, updatedAt: sql`clock_timestamp()` })
+          .set({
+            status,
+            receipt,
+            externalNonceObservedAt,
+            updatedAt: sql`clock_timestamp()`,
+          })
           .where(
             and(
               eq(pendingTx.businessKey, businessKey),

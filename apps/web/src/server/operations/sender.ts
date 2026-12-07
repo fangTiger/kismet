@@ -1,6 +1,8 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   TransactionNonceReservedError,
+  type PendingTransaction,
+  type TransactionSendOptions,
   type TransactionSender,
   type TransactionSenderLock,
   type TransactionSenderRequest,
@@ -12,6 +14,31 @@ import type { AlertInput } from '../monitoring/alerts';
 import { OperationError } from './errors';
 
 export type ReportAlert = (input: AlertInput) => Promise<void>;
+
+export const reportExternalNonce =
+  (report: ReportAlert) =>
+  async ({
+    businessKey,
+    chainId,
+    from,
+    nonce,
+    attempts,
+  }: PendingTransaction) => {
+    await report({
+      level: 'critical',
+      type: 'transaction-nonce-superseded-external',
+      subject: `${chainId}:${from.toLowerCase()}:${nonce}`,
+      details: {
+        businessKey,
+        chainId,
+        from,
+        nonce,
+        hashes: attempts.map(({ hash }) => hash),
+        message: '热钱包 nonce 已被库外交易消耗，请人工核查链上交易及运营操作',
+      },
+      once: true,
+    });
+  };
 
 export function createOperationsSender(
   db: Database,
@@ -67,7 +94,15 @@ export function createOperationsSender(
     let failure: { error: unknown } | undefined;
     for (const { key } of rows) {
       try {
-        await sender.resume(key);
+        const record = await sender.resume(key);
+        if (
+          record?.status === 'pending' &&
+          record.externalNonceObservedAt !== undefined
+        )
+          throw new OperationError(
+            409,
+            '正在核对热钱包 nonce 占用，请稍后再试',
+          );
       } catch (error) {
         failure ??= { error };
       }
@@ -82,6 +117,8 @@ export function createOperationsSender(
     withWalletLock,
     verifyLease: (tx: DatabaseTransaction) => verifyLease(tx, address),
     resumePending: () => withWalletLock(resumePending),
+    waitForReceipt: (key: string, timeoutMs: number) =>
+      sender.waitForReceipt(key, timeoutMs),
     get: (key: string) => store.findByBusinessKey(key),
     // 保留已回退的 nonce、回执和替换链，释放超时结算的业务键以便重试。
     archiveReverted: (key: string, archiveKey: string) =>
@@ -104,11 +141,15 @@ export function createOperationsSender(
             throw new OperationError(409, '待归档的回退交易已变化');
         }),
       ),
-    send: (key: string, request: TransactionSenderRequest) =>
+    send: (
+      key: string,
+      request: TransactionSenderRequest,
+      options?: TransactionSendOptions,
+    ) =>
       withWalletLock(async () => {
         await resumePending();
         try {
-          return await sender.send(key, request);
+          return await sender.send(key, request, options);
         } catch (error) {
           if (error instanceof TransactionNonceReservedError)
             return reportNonce(error);

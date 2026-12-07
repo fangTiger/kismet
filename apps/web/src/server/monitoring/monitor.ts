@@ -1,14 +1,9 @@
-import { and, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, lte, sql } from 'drizzle-orm';
 import { ftMarketV2Abi } from 'kismet-sdk';
 import { erc20Abi, type Address } from 'viem';
 import type { Database } from '../db/client';
-import {
-  indexCursor,
-  markets,
-  pendingTx,
-  questions,
-  transactionAttempts,
-} from '../db/schema';
+import { indexCursor, pendingTx, transactionAttempts } from '../db/schema';
+import { selectUnsettledMarkets } from '../indexer/indexer';
 import { createAlertSink, type AlertSink } from './alerts';
 import { readSnapshot, type MonitorRpc } from './chain';
 import { checkGovernanceState, checkIndexedChanges } from './governance';
@@ -55,27 +50,7 @@ export async function checkSolvency({
   rpc: Pick<MonitorRpc, 'multicall'>;
   report: AlertSink;
 }) {
-  // 活跃市场全部检查。终裁或超时市场在索引确认奖池结清后退出。
-  const monitored = await db
-    .select({ market: markets.market, collateral: markets.collateral })
-    .from(markets)
-    .leftJoin(
-      questions,
-      and(
-        eq(questions.chainId, markets.chainId),
-        eq(questions.questionId, markets.questionId),
-      ),
-    )
-    .where(
-      and(
-        eq(markets.chainId, chainId),
-        or(
-          isNull(questions.status),
-          inArray(questions.status, ['unresolved', 'resolved']),
-          gt(markets.totalMarketCap, 0n),
-        ),
-      ),
-    );
+  const monitored = await selectUnsettledMarkets(db, chainId);
   if (!monitored.length) return;
 
   const calls = monitored.flatMap(({ market, collateral }) => [

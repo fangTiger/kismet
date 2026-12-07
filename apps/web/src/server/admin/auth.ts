@@ -12,7 +12,9 @@ import {
 import { createSiweMessage, parseSiweMessage } from 'viem/siwe';
 import type { z } from 'zod';
 import { contractJson } from '../api/http';
+import { requestIp } from '../api/memory';
 import type { Database } from '../db/client';
+import { takeRateLimit } from '../db/rate-limit';
 import { adminSessions, auditLog, nonces } from '../db/schema';
 
 const challengeLifetimeMs = 5 * 60_000;
@@ -21,6 +23,7 @@ const cookieName = '__Host-kismet_admin';
 const noncePurpose = 'admin.siwe';
 const tokenPattern = /^[0-9a-f]{64}$/;
 const noncePattern = /^[0-9a-f]{32}$/;
+const siweIpLimit = 30;
 
 interface AdminAuthOptions {
   uri: string;
@@ -136,6 +139,28 @@ export function createAdminAuth(
     return adminError(403, '此地址无后台权限');
   }
 
+  function withSiweRateLimit(
+    request: Request,
+    scope: 'nonce' | 'login',
+    action: (db: Database) => Promise<Response>,
+  ) {
+    const rejected = checkOrigin(request);
+    if (rejected) return Promise.resolve(rejected);
+    return run(() =>
+      useDb(async (db) => {
+        const allowed = await takeRateLimit(
+          db,
+          `admin:${chainId}:${scope}:ip`,
+          requestIp(request),
+          now(),
+          siweIpLimit,
+        );
+        if (!allowed) return adminError(429, '请求过于频繁');
+        return action(db);
+      }),
+    );
+  }
+
   function requireSession(
     request: Request,
     action: (context: AdminContext, hash: Hash) => Promise<Response>,
@@ -170,9 +195,7 @@ export function createAdminAuth(
 
   return {
     nonce(request: Request) {
-      return run(async () => {
-        const rejected = checkOrigin(request);
-        if (rejected) return rejected;
+      return withSiweRateLimit(request, 'nonce', async (db) => {
         const input = adminEndpoints.nonce.body.safeParse(
           await readBody(request),
         );
@@ -185,24 +208,22 @@ export function createAdminAuth(
         const createdAt = now();
         const expiresAt = new Date(createdAt.getTime() + challengeLifetimeMs);
         const message = messageFor(address, nonce, createdAt, expiresAt);
-        await useDb((db) =>
-          db.transaction(async (tx) => {
-            await tx.insert(nonces).values({
-              nonce,
-              chainId,
-              purpose: noncePurpose,
-              address,
-              createdAt,
-              expiresAt,
-            });
-            await tx.insert(auditLog).values({
-              chainId,
-              action: 'admin.nonce',
-              params: { address },
-              createdAt,
-            });
-          }),
-        );
+        await db.transaction(async (tx) => {
+          await tx.insert(nonces).values({
+            nonce,
+            chainId,
+            purpose: noncePurpose,
+            address,
+            createdAt,
+            expiresAt,
+          });
+          await tx.insert(auditLog).values({
+            chainId,
+            action: 'admin.nonce',
+            params: { address },
+            createdAt,
+          });
+        });
         return adminJson(adminEndpoints.nonce.response, {
           message,
           nonce,
@@ -214,9 +235,7 @@ export function createAdminAuth(
     },
 
     login(request: Request) {
-      return run(async () => {
-        const rejected = checkOrigin(request);
-        if (rejected) return rejected;
+      return withSiweRateLimit(request, 'login', async (db) => {
         const input = adminEndpoints.login.body.safeParse(
           await readBody(request),
         );
@@ -234,70 +253,68 @@ export function createAdminAuth(
         const actor = parsed.address.toLowerCase() as Address;
         if (!allowed.has(actor)) return forbidden();
 
-        return useDb(async (db) => {
-          const challengeCriteria = [
-            eq(nonces.nonce, nonce),
-            eq(nonces.chainId, chainId),
-            eq(nonces.purpose, noncePurpose),
-            eq(nonces.address, actor),
-            isNull(nonces.consumedAt),
-          ];
-          const [challenge] = await db
-            .select()
-            .from(nonces)
-            .where(and(...challengeCriteria, gt(nonces.expiresAt, now())));
-          // 使用服务端原始字段重建报文，逐字验证域、URI、链和两个时间字段。
-          if (
-            !challenge ||
-            challenge.createdAt > now() ||
-            message !==
-              messageFor(actor, nonce, challenge.createdAt, challenge.expiresAt)
-          )
-            return invalidLogin();
+        const challengeCriteria = [
+          eq(nonces.nonce, nonce),
+          eq(nonces.chainId, chainId),
+          eq(nonces.purpose, noncePurpose),
+          eq(nonces.address, actor),
+          isNull(nonces.consumedAt),
+        ];
+        const [challenge] = await db
+          .select()
+          .from(nonces)
+          .where(and(...challengeCriteria, gt(nonces.expiresAt, now())));
+        // 使用服务端原始字段重建报文，逐字验证域、URI、链和两个时间字段。
+        if (
+          !challenge ||
+          challenge.createdAt > now() ||
+          message !==
+            messageFor(actor, nonce, challenge.createdAt, challenge.expiresAt)
+        )
+          return invalidLogin();
 
-          const signer = await recoverMessageAddress({
-            message,
-            signature,
-          }).catch(() => undefined);
-          if (signer?.toLowerCase() !== actor) return invalidLogin();
-          const code = await getCode(actor);
-          if (code && code !== '0x') return forbidden();
+        const signer = await recoverMessageAddress({
+          message,
+          signature,
+        }).catch(() => undefined);
+        if (signer?.toLowerCase() !== actor) return invalidLogin();
+        const code = await getCode(actor);
+        if (code && code !== '0x') return forbidden();
 
-          const token = randomBytes(32).toString('hex');
-          const createdAt = now();
-          const expiresAt = new Date(createdAt.getTime() + sessionLifetimeMs);
-          const accepted = await db.transaction(async (tx) => {
-            // 原子消耗 nonce，阻止每个并发请求分别完成登录。
-            const [consumed] = await tx
-              .update(nonces)
-              .set({ consumedAt: createdAt })
-              .where(and(...challengeCriteria, gt(nonces.expiresAt, createdAt)))
-              .returning({ nonce: nonces.nonce });
-            if (!consumed) return false;
-            await tx.insert(adminSessions).values({
-              tokenHash: tokenHash(token),
-              chainId,
-              address: actor,
-              createdAt,
-              expiresAt,
-            });
-            await tx.insert(auditLog).values({
-              chainId,
-              actor,
-              action: 'admin.login',
-              params: {},
-              createdAt,
-            });
-            return true;
+        const token = randomBytes(32).toString('hex');
+        const createdAt = now();
+        const expiresAt = new Date(createdAt.getTime() + sessionLifetimeMs);
+        const accepted = await db.transaction(async (tx) => {
+          // 原子消耗 nonce，阻止每个并发请求分别完成登录。
+          const [consumed] = await tx
+            .update(nonces)
+            .set({ consumedAt: createdAt })
+            .where(and(...challengeCriteria, gt(nonces.expiresAt, createdAt)))
+            .returning({ nonce: nonces.nonce });
+          if (!consumed) return false;
+          await tx.insert(adminSessions).values({
+            tokenHash: tokenHash(token),
+            chainId,
+            address: actor,
+            createdAt,
+            expiresAt,
           });
-          if (!accepted) return invalidLogin();
-          return adminJson(
-            adminEndpoints.login.response,
-            { address: actor, expiresAt },
-            200,
-            sessionCookie(token, sessionLifetimeMs / 1000),
-          );
+          await tx.insert(auditLog).values({
+            chainId,
+            actor,
+            action: 'admin.login',
+            params: {},
+            createdAt,
+          });
+          return true;
         });
+        if (!accepted) return invalidLogin();
+        return adminJson(
+          adminEndpoints.login.response,
+          { address: actor, expiresAt },
+          200,
+          sessionCookie(token, sessionLifetimeMs / 1000),
+        );
       });
     },
 

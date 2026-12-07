@@ -174,6 +174,7 @@ it('并发流程在同一发送地址串行，每笔新发送前恢复全部未�
       ...createDbTransactionSenderPersistence(db, chainId),
       sender: {
         address: actor,
+        waitForReceipt: async () => undefined,
         resume: async (key) => {
           events.push(key);
           return undefined;
@@ -262,6 +263,7 @@ it('判定交易回退后可重新预览发送，同时回放旧确认返回原�
     resumePending: async () => {},
     verifyLease: async () => {},
     archiveReverted: async () => {},
+    waitForReceipt: async () => undefined,
     get: async (key: string) => records.get(key),
     send: vi.fn(async (key: string) => {
       const record = {
@@ -357,6 +359,7 @@ it('超时交易回退后可释放业务键并保留原 nonce 和完整替换链
       ...persistence,
       sender: {
         address: actor,
+        waitForReceipt: async () => undefined,
         resume: async () => undefined,
         send: async () => {
           throw new Error('本测试不广播');

@@ -76,6 +76,8 @@ export function createAlertSink(
                 firstSeenAt: sql`least(${alerts.firstSeenAt}, ${timestamp.toISOString()}::timestamptz)`,
                 lastSeenAt: sql`greatest(${alerts.lastSeenAt}, ${timestamp.toISOString()}::timestamptz)`,
                 count: sql`${alerts.count} + 1`,
+                acknowledgedAt: null,
+                acknowledgedBy: null,
               },
             })
       ).returning({ id: alerts.id });

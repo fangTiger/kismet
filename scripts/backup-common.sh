@@ -11,6 +11,8 @@ backup_tables=(
   public.xp_week_snapshot
   public.xp_week_result
   public.alert
+  public.pending_tx
+  public.transaction_attempt
 )
 
 backup_source_prefix='-- kismet-backup-source '

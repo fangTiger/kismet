@@ -26,6 +26,7 @@ import {
   expect,
   inject,
   it,
+  vi,
 } from 'vitest';
 import {
   createTransactionSender,
@@ -72,6 +73,9 @@ describe('服务端交易发送器（anvil）', () => {
   let faults: Fault[];
   let disconnectAfterForward: boolean;
   let beforeBroadcast: (raw: Hex) => Promise<void>;
+  let readFailures: number;
+  let staleLatestReads: number;
+  let hideReceipts: boolean;
   let rawRequests: Hex[];
   let nonceTags: unknown[];
   let records: Map<string, PendingTransaction>;
@@ -84,6 +88,38 @@ describe('服务端交易发送器（anvil）', () => {
     for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString('utf8');
     const rpc: RpcRequest = JSON.parse(body);
+    if (request.url === '/unavailable') {
+      response.writeHead(429).end('Too Many Requests');
+      return;
+    }
+    if (hideReceipts && rpc.method === 'eth_getTransactionReceipt') {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(
+        JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: null }),
+      );
+      return;
+    }
+    if (readFailures > 0 && rpc.method === 'eth_chainId') {
+      readFailures--;
+      response.writeHead(429).end('Too Many Requests');
+      return;
+    }
+    if (
+      staleLatestReads > 0 &&
+      rpc.method === 'eth_getTransactionCount' &&
+      rpc.params[1] === 'latest'
+    ) {
+      staleLatestReads--;
+      response.setHeader('Content-Type', 'application/json');
+      response.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: toHex(initialNonce),
+        }),
+      );
+      return;
+    }
     if (rpc.method === 'eth_getTransactionCount') nonceTags.push(rpc.params[1]);
     const isBroadcast = rpc.method === 'eth_sendRawTransaction';
     if (isBroadcast) {
@@ -180,6 +216,9 @@ describe('服务端交易发送器（anvil）', () => {
     faults = [];
     disconnectAfterForward = false;
     beforeBroadcast = async () => {};
+    readFailures = 0;
+    staleLatestReads = 0;
+    hideReceipts = false;
     rawRequests = [];
     nonceTags = [];
     records = new Map();
@@ -335,6 +374,117 @@ describe('服务端交易发送器（anvil）', () => {
     expect(new Set(rawRequests).size).toBe(1);
     expect(rawRequests).toHaveLength(3);
     await assertMined([record!.attempts[0].hash]);
+  });
+
+  it('主 RPC 读取和广播发生瞬时故障时切换备用 RPC，且仅发送已持久化的原始交易', async () => {
+    readFailures = 1;
+    faults = ['rate'];
+    const sender = createSender({ fallbackRpcUrl: upstream, maxRetries: 0 });
+
+    const record = await sender.send('open:备用节点', transfer);
+
+    expect(record.status).toBe('confirmed');
+    expect(record.attempts).toHaveLength(1);
+    expect(rawRequests).toEqual([record.attempts[0].rawTransaction]);
+    await assertMined([record.attempts[0].hash]);
+  });
+
+  it('主 RPC 暂未返回收据时以备用 RPC 查到的真实回执为准', async () => {
+    const sender = createSender({
+      fallbackRpcUrl: upstream,
+      externalNonceConfirmationMs: 0,
+    });
+    const record = await sender.send('open:主节点收据滞后', transfer, {
+      deferReceipt: true,
+    });
+    hideReceipts = true;
+
+    expect(await sender.resume(record.businessKey)).toMatchObject({
+      status: 'confirmed',
+      receipt: { transactionHash: record.attempts[0].hash },
+    });
+    expect(rawRequests).toHaveLength(1);
+  });
+
+  it('备用 RPC 无法核实缺失回执时只保留待定及已消耗 nonce 的签名保护', async () => {
+    const sender = createSender({
+      fallbackRpcUrl: `${rpcUrl}/unavailable`,
+      externalNonceConfirmationMs: 0,
+      maxRetries: 0,
+    });
+    const record = await sender.send('open:备用节点不可用', transfer, {
+      deferReceipt: true,
+    });
+    hideReceipts = true;
+
+    await expect(sender.resume(record.businessKey)).rejects.toMatchObject({
+      kind: 'transient',
+    });
+    expect(records.get(record.businessKey)).toMatchObject({
+      status: 'pending',
+      externalNonceObservedAt: expect.any(Number),
+    });
+    expect(rawRequests).toHaveLength(1);
+  });
+
+  it('库外交易消耗 nonce 并经过确认期后保留完整替换链，后续业务使用下一 nonce', async () => {
+    await anvil.setAutomine(false);
+    const sender = createSender({
+      replacementAfterMs: 0,
+      externalNonceConfirmationMs: 120_000,
+    });
+    const key = 'open:库外占用';
+    await sender.send(key, transfer);
+    const replacement = await sender.resume(key);
+    expect(replacement?.attempts).toHaveLength(2);
+    const outside = await account.signTransaction({
+      ...transfer,
+      value: 2n,
+      chainId: foundry.id,
+      nonce: initialNonce,
+      gas: 21_000n,
+      maxFeePerGas: parseGwei('100'),
+      maxPriorityFeePerGas: parseGwei('10'),
+      type: 'eip1559',
+    });
+    const externalHash = await chain.sendRawTransaction({
+      serializedTransaction: outside,
+    });
+    await anvil.mine({ blocks: 1 });
+
+    const observed = await sender.resume(key);
+    expect(observed).toMatchObject({
+      status: 'pending',
+      externalNonceObservedAt: expect.any(Number),
+    });
+    expect(rawRequests).toHaveLength(2);
+
+    const now = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(observed!.externalNonceObservedAt! + 1_000);
+    try {
+      staleLatestReads = 1;
+      expect(await sender.resume(key)).toEqual(observed);
+      expect(rawRequests).toHaveLength(2);
+      now.mockReturnValue(observed!.externalNonceObservedAt! + 120_000);
+      const restarted = createSender({
+        replacementAfterMs: 0,
+        externalNonceConfirmationMs: 120_000,
+      });
+      const terminal = await restarted.resume(key);
+      expect(terminal?.status).toBe('superseded_external');
+      expect(terminal?.attempts.map(({ hash }) => hash)).toEqual(
+        replacement!.attempts.map(({ hash }) => hash),
+      );
+      expect(await restarted.send(key, transfer)).toEqual(terminal);
+      const next = await restarted.send('open:后续', transfer);
+      expect(next.nonce).toBe(initialNonce + 1);
+      expect(rawRequests).toHaveLength(3);
+      await anvil.mine({ blocks: 1 });
+      await assertMined([externalHash, next.attempts[0].hash]);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('持久化但尚未广播的记录占用 nonce，恢复后其他业务才可发送', async () => {

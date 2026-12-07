@@ -12,9 +12,12 @@ import {
   auditLog,
   indexCursor,
   invitations,
+  nonces,
+  rateLimitCounters,
   termsConsents,
   trades,
 } from '../db/schema';
+import { getInvites } from '../read/users';
 import { createUserWriteHandlers } from './write-handlers';
 
 const deployment = getDeployment('release');
@@ -26,7 +29,9 @@ const bob = privateKeyToAccount(
 );
 const now = new Date('2026-11-20T12:00:00Z');
 const contentHash = `0x${'ab'.repeat(32)}` as Hash;
+const otherHash = `0x${'cd'.repeat(32)}` as Hash;
 const controller = deployment.addresses.controller.toLowerCase() as Address;
+const terms = { purpose: 'terms_consent', version: 'v1', contentHash } as const;
 
 function post(body: unknown, headers?: Record<string, string>) {
   return new Request('https://kismet.example/api/user', {
@@ -36,14 +41,16 @@ function post(body: unknown, headers?: Record<string, string>) {
   });
 }
 
-async function fixture() {
+async function fixture({ ipLimit = 20, addressLimit = 10 } = {}) {
   const { db, close } = await createTestDb();
   let clock = now;
   let headBlock = 9020n;
+  let officialTerms: { version?: string; contentHash?: string } = terms;
   const handlers = createUserWriteHandlers((task) => task(db), {
     chainId: deployment.chainId,
     controller,
     now: () => clock,
+    currentTerms: () => officialTerms,
     headBlock: async () => headBlock,
     verifyMessage: async ({ address, message, signature }) =>
       isAddressEqual(
@@ -56,8 +63,8 @@ async function fixture() {
       signature: '0x01',
     }),
     restrictedCountries: ['US'],
-    ipLimit: 20,
-    addressLimit: 10,
+    ipLimit,
+    addressLimit,
   });
   async function setCursor(ageSeconds: number) {
     const blockTimestamp = BigInt(clock.getTime() / 1_000 - ageSeconds);
@@ -115,10 +122,11 @@ async function fixture() {
     setHead: (height: bigint) => {
       headBlock = height;
     },
+    setTerms: (version?: string, hash?: string) => {
+      officialTerms = { version, contentHash: hash };
+    },
   };
 }
-
-const terms = { purpose: 'terms_consent', version: 'v1', contentHash } as const;
 
 describe('用户写接口', () => {
   it('并发提交同一 nonce 时只消费一次，并将同意和审计记入同一事务', async () => {
@@ -142,7 +150,7 @@ describe('用户写接口', () => {
     }
   });
 
-  it('拒绝不同签名人、链、用途、条款内容以及过期的签名', async () => {
+  it('拒绝不同签名人、链、用途以及过期的签名', async () => {
     const f = await fixture();
     try {
       const wrongSigner = await f.sign(alice, terms, bob);
@@ -162,15 +170,91 @@ describe('用户写接口', () => {
       expect((await f.handlers.generateInviteCode(post(signed))).status).toBe(
         409,
       );
-      expect(
-        (
-          await f.handlers.acceptTerms(
-            post({ ...body, contentHash: `0x${'cd'.repeat(32)}` }),
-          )
-        ).status,
-      ).toBe(409);
       f.moveTime(5 * 60_000);
       expect((await f.handlers.acceptTerms(post(body))).status).toBe(409);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it.each([
+    { version: 'v2', contentHash },
+    { version: terms.version, contentHash: otherHash },
+  ])(
+    '拒绝非当前条款的签名和 nonce，且不写入同意记录 %o',
+    async (unofficial) => {
+      const f = await fixture();
+      try {
+        f.setTerms(unofficial.version, unofficial.contentHash);
+        const signed = await f.sign(alice, { ...terms, ...unofficial });
+        f.setTerms(terms.version, contentHash);
+
+        const result = await f.handlers.acceptTerms(
+          post({ ...signed, ...unofficial }),
+        );
+        expect(result.status).toBe(400);
+        expect(await result.json()).toMatchObject({ error: 'invalid_terms' });
+        expect(await f.db.select().from(termsConsents)).toEqual([]);
+        const challenge = await f.handlers.nonce(
+          post({ address: alice.address, ...terms, ...unofficial }),
+        );
+        expect(challenge.status).toBe(400);
+        expect(await f.db.select().from(nonces)).toHaveLength(1);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it('官方条款缺少版本或哈希时拒绝签发挑战和记录同意', async () => {
+    const f = await fixture();
+    try {
+      const signed = await f.sign(alice, terms);
+      f.setTerms(terms.version);
+      expect(
+        (await f.handlers.acceptTerms(post({ ...signed, ...terms }))).status,
+      ).toBe(503);
+      expect(
+        (await f.handlers.nonce(post({ address: alice.address, ...terms })))
+          .status,
+      ).toBe(503);
+      expect(await f.db.select().from(termsConsents)).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('接受当前官方签名并修复旧流程留下的错误哈希，重复同意保持原时间', async () => {
+    const f = await fixture();
+    try {
+      await f.db.insert(termsConsents).values({
+        chainId: deployment.chainId,
+        address: alice.address.toLowerCase() as Address,
+        version: terms.version,
+        contentHash: otherHash,
+        signature: '0x01',
+        acceptedAt: new Date(now.getTime() - 1000),
+      });
+      const signed = await f.sign(alice, terms);
+      const result = await f.handlers.acceptTerms(
+        post({ ...signed, ...terms }),
+      );
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({
+        version: terms.version,
+        contentHash,
+        acceptedAt: now.toISOString(),
+      });
+      expect(await f.db.select().from(termsConsents)).toMatchObject([
+        { contentHash, signature: signed.signature, acceptedAt: now },
+      ]);
+      f.moveTime(1000);
+      const repeat = await f.sign(alice, terms);
+      const same = await f.handlers.acceptTerms(post({ ...repeat, ...terms }));
+      expect(same.status).toBe(200);
+      expect(await same.json()).toMatchObject({
+        acceptedAt: now.toISOString(),
+      });
     } finally {
       await f.close();
     }
@@ -220,6 +304,8 @@ describe('用户写接口', () => {
     try {
       const code = await f.inviteCode();
       await f.setCursor(1_800);
+      const inviter = alice.address.toLowerCase() as Address;
+      const beforeBinding = await getInvites(f.db, deployment.chainId, inviter);
       const signed = await f.sign(bob, { purpose: 'invite_bind', code });
       const res = await f.handlers.bindInvite(post({ ...signed, code }));
       expect(res.status).toBe(409);
@@ -232,6 +318,9 @@ describe('用户写接口', () => {
       expect((await f.db.select().from(invitations))[0].bindingBlock).toBe(
         9040n,
       );
+      const afterBinding = await getInvites(f.db, deployment.chainId, inviter);
+      expect(afterBinding.invited).toBe(beforeBinding.invited + 1);
+      expect(afterBinding.validInvitees).toBe(beforeBinding.validInvitees + 1);
       const again = await f.sign(bob, { purpose: 'invite_bind', code });
       expect(
         (await f.handlers.bindInvite(post({ ...again, code }))).status,
@@ -241,21 +330,59 @@ describe('用户写接口', () => {
     }
   });
 
-  it('按受信国家头返回 451，在数据库中独立累加 IP 和地址计数', async () => {
-    const f = await fixture();
+  it('普通 nonce 按 IP 限流，不因他人提供地址消耗地址配额，并按受信国家头拦截', async () => {
+    const f = await fixture({ ipLimit: 3, addressLimit: 1 });
     try {
       const body = { address: alice.address, purpose: 'invite_code' };
       const blocked = await f.handlers.nonce(
         post(body, { 'x-vercel-ip-country': 'US' }),
       );
       expect(blocked.status).toBe(451);
-      for (let i = 0; i < 10; ++i)
+      for (let i = 0; i < 3; ++i)
         expect((await f.handlers.nonce(post(body))).status).toBe(200);
       expect((await f.handlers.nonce(post(body))).status).toBe(429);
-      const other = { ...body, address: bob.address };
-      for (let i = 0; i < 9; ++i)
-        expect((await f.handlers.nonce(post(other))).status).toBe(200);
-      expect((await f.handlers.nonce(post(other))).status).toBe(429);
+      expect(await f.db.select().from(rateLimitCounters)).toEqual([
+        expect.objectContaining({
+          scope: `user:${deployment.chainId}:nonce:ip`,
+          count: 3,
+        }),
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('错误签名消耗 IP 配额，只有验签成功才计入地址配额', async () => {
+    const f = await fixture({ ipLimit: 3, addressLimit: 1 });
+    try {
+      const purpose = { purpose: 'invite_code' };
+      const impostor = await f.sign(alice, purpose, bob);
+      const valid = await f.sign(alice, purpose);
+      const second = await f.sign(alice, purpose);
+      expect((await f.handlers.generateInviteCode(post(impostor))).status).toBe(
+        401,
+      );
+      expect((await f.handlers.generateInviteCode(post(valid))).status).toBe(
+        200,
+      );
+      expect((await f.handlers.generateInviteCode(post(second))).status).toBe(
+        429,
+      );
+      expect((await f.handlers.generateInviteCode(post(impostor))).status).toBe(
+        429,
+      );
+      expect(await f.db.select().from(rateLimitCounters)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: `user:${deployment.chainId}:invite_code:ip`,
+            count: 3,
+          }),
+          expect.objectContaining({
+            scope: `user:${deployment.chainId}:invite_code:address`,
+            count: 1,
+          }),
+        ]),
+      );
     } finally {
       await f.close();
     }

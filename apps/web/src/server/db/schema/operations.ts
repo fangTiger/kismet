@@ -67,6 +67,7 @@ export const pendingTxStatus = pgEnum('pending_tx_status', [
   'pending',
   'confirmed',
   'reverted',
+  'superseded_external',
 ]);
 export const transactionAttemptStatus = pgEnum('transaction_attempt_status', [
   'signed',
@@ -85,6 +86,7 @@ export const pendingTx = pgTable(
     nonce: height('nonce').notNull(),
     status: pendingTxStatus('status').notNull(),
     receipt: jsonb('receipt'),
+    externalNonceObservedAt: height('external_nonce_observed_at'),
     updatedAt: dateTime('updated_at').notNull().defaultNow(),
   },
   (table) => [

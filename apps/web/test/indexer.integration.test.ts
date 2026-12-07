@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   ftControllerV2Abi,
   ftDisputeRegistryAbi,
@@ -10,15 +11,18 @@ import {
 } from 'kismet-sdk';
 import {
   createPublicClient,
+  createTestClient,
   erc20Abi,
   http,
   parseEventLogs,
+  parseGwei,
   type Address,
   type Hash,
 } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import { foundry } from 'viem/chains';
 import { createTransactionSender } from 'kismet-sdk/server';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createTestDb } from '../src/server/db/testing';
 import {
   alerts,
@@ -50,7 +54,10 @@ import {
 } from '../src/server/indexer/receipts';
 import { createAnvilFixture } from './anvil-fixture';
 import { createDbTransactionSenderPersistence } from '../src/server/db/transaction-sender';
-import { createOperationsSender } from '../src/server/operations/sender';
+import {
+  createOperationsSender,
+  reportExternalNonce,
+} from '../src/server/operations/sender';
 import { createMarketOperations } from '../src/server/operations/markets';
 import {
   createQuestionBank,
@@ -608,7 +615,7 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
       },
       report,
     );
-    const ops = createMarketOperations({
+    const operationsOptions = {
       db,
       rpc,
       chainId,
@@ -616,7 +623,8 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
       collateral: config.collateral,
       sender,
       report,
-    });
+    };
+    const ops = createMarketOperations(operationsOptions);
     const time = (await rpc.getBlock()).timestamp;
     const date = (offset: bigint) => new Date(Number(time + offset) * 1000);
     const bank = createQuestionBank({
@@ -725,11 +733,33 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
         confirmation,
       ),
     ).rejects.toMatchObject({ status: 409 });
-    const submitted = await ops.submitResolution(
-      sender.address,
-      input,
-      confirmation,
-    );
+    const anvil = createTestClient({
+      chain: foundry,
+      mode: 'anvil',
+      transport: http(fixture.rpcUrl),
+    });
+    let submitted: Awaited<ReturnType<typeof ops.submitResolution>>;
+    await anvil.setAutomine(false);
+    try {
+      const latest = await rpc.getTransactionCount({ address: sender.address });
+      const submission = ops.submitResolution(
+        sender.address,
+        input,
+        confirmation,
+      );
+      await vi.waitFor(async () => {
+        const pending = await rpc.getTransactionCount({
+          address: sender.address,
+          blockTag: 'pending',
+        });
+        expect(pending).toBe(latest + 1);
+      });
+      await delay(300);
+      await anvil.mine({ blocks: 1 });
+      submitted = await submission;
+    } finally {
+      await anvil.setAutomine(true);
+    }
     expect(submitted).toMatchObject({
       status: 'confirmed',
       txHash: expect.stringMatching(/^0x/),
@@ -753,6 +783,8 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
           questionId: input.questionId,
           answer: '1',
           evidenceUri: input.evidenceUri,
+          resolvedAt: submitted.resolvedAt,
+          disputeWindowEndsAt: submitted.disputeWindowEndsAt,
         },
       },
     ]);
@@ -769,9 +801,89 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
         .where(eq(auditLog.action, 'market.resolve')),
     ).toEqual([{ txHash: submitted.txHash }]);
 
+    const correction = { ...input, answer: 2n };
+    const correctionPreview = await ops.previewResolution(correction);
+    const getBlock = rpc.getBlock;
+    const temporarilyMissingBlock = vi
+      .spyOn(rpc, 'getBlock')
+      .mockImplementation((args) => {
+        if (args?.blockHash)
+          return Promise.reject(new Error('暂时读不到回执区块'));
+        return getBlock(args);
+      });
+    try {
+      const correcting = await ops.submitResolution(
+        sender.address,
+        correction,
+        correctionPreview.confirmation,
+      );
+      expect(correcting).toMatchObject({
+        status: 'pending',
+        resolvedAt: null,
+        disputeWindowEndsAt: null,
+      });
+      expect(correcting.txHash).toMatch(/^0x/);
+    } finally {
+      temporarilyMissingBlock.mockRestore();
+    }
+    await ops.reconcileResolutionAudits();
+    expect(
+      await ops.submitResolution(
+        sender.address,
+        correction,
+        correctionPreview.confirmation,
+      ),
+    ).toMatchObject({
+      status: 'confirmed',
+      resolvedAt: expect.stringMatching(/^\d+$/),
+      disputeWindowEndsAt: expect.stringMatching(/^\d+$/),
+    });
+
+    const boundedOps = createMarketOperations({
+      ...operationsOptions,
+      resolutionReceiptWaitMs: 25,
+    });
+    const revoke = {
+      action: 'unresolve',
+      questionId: input.questionId,
+    } as const;
+    const revokePreview = await boundedOps.previewResolution(revoke);
+    await anvil.setAutomine(false);
+    try {
+      const pending = await boundedOps.submitResolution(
+        sender.address,
+        revoke,
+        revokePreview.confirmation,
+      );
+      expect(pending).toMatchObject({
+        status: 'pending',
+        resolvedAt: null,
+        disputeWindowEndsAt: null,
+      });
+      expect(pending.txHash).toMatch(/^0x/);
+      await anvil.mine({ blocks: 1 });
+    } finally {
+      await anvil.setAutomine(true);
+    }
+    await sender.resumePending();
+    await boundedOps.reconcileResolutionAudits();
+    const [revoked] = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, 'market.unresolve'));
+    expect(revoked.params).toMatchObject({
+      resolvedAt: null,
+      lastUnresolvedAt: expect.stringMatching(/^\d+$/),
+      disputeWindowEndsAt: expect.stringMatching(/^\d+$/),
+    });
+    expect(
+      BigInt(String(revoked.params.disputeWindowEndsAt)) -
+        BigInt(String(revoked.params.lastUnresolvedAt)),
+    ).toBe(BigInt(config.disputeWindow));
+
     await fixture.moveTime(time + 600n + 7n * 86_400n);
     await indexer.advance(await indexer.getHead());
-    expect(await ops.runTimeoutSettlements()).toBe(1);
+    expect(await ops.runTimeoutSettlements()).toBe(2);
     const answer = await rpc.readContract({
       address: addresses.controller,
       abi: ftControllerV2Abi,
@@ -783,3 +895,94 @@ it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算
     await close();
   }
 }, 50_000);
+
+it('Anvil 库外 nonce 消耗在数据库留下终态及严重告警，后续运营发送继续', async () => {
+  const { db, rpc, close } = await openIndexer();
+  const { chainId } = fixture.deployment;
+  const anvil = createTestClient({
+    chain: foundry,
+    mode: 'anvil',
+    transport: http(fixture.rpcUrl),
+  });
+  try {
+    const account = privateKeyToAccount(fixture.hotWalletPrivateKey);
+    const report = createAlertSink(db, { push: null });
+    const create = (confirmationMs: number) => {
+      const persistence = createDbTransactionSenderPersistence(db, chainId);
+      return createOperationsSender(
+        db,
+        chainId,
+        {
+          ...persistence,
+          sender: createTransactionSender({
+            ...persistence,
+            chainId,
+            privateKey: fixture.hotWalletPrivateKey,
+            rpcUrl: fixture.rpcUrl,
+            externalNonceConfirmationMs: confirmationMs,
+            onExternalNonceSuperseded: reportExternalNonce(report),
+          }),
+        },
+        report,
+      );
+    };
+    const sender = create(60_000);
+    await anvil.setAutomine(false);
+    const original = await sender.send('external-original', {
+      to: sender.address,
+      value: 1n,
+    });
+    const outside = await account.signTransaction({
+      to: sender.address,
+      value: 2n,
+      nonce: original.nonce,
+      chainId,
+      gas: 21_000n,
+      maxFeePerGas: parseGwei('100'),
+      maxPriorityFeePerGas: parseGwei('10'),
+      type: 'eip1559',
+    });
+    await rpc.sendRawTransaction({ serializedTransaction: outside });
+    await anvil.mine({ blocks: 1 });
+    await expect(
+      sender.send('external-next', { to: sender.address }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await sender.get(original.businessKey)).toMatchObject({
+      status: 'pending',
+      externalNonceObservedAt: expect.any(Number),
+    });
+    await anvil.setAutomine(true);
+    const restarted = create(0);
+    const next = await restarted.send('external-next', { to: sender.address });
+    expect(next).toMatchObject({
+      status: 'confirmed',
+      nonce: original.nonce + 1,
+    });
+    expect(await restarted.get(original.businessKey)).toMatchObject({
+      status: 'superseded_external',
+      attempts: original.attempts.map(({ hash, rawTransaction }) => ({
+        hash,
+        rawTransaction,
+      })),
+    });
+    expect(
+      await db
+        .select()
+        .from(alerts)
+        .where(eq(alerts.type, 'transaction-nonce-superseded-external')),
+    ).toMatchObject([
+      {
+        level: 'critical',
+        details: {
+          businessKey: original.businessKey,
+          nonce: original.nonce,
+          hashes: original.attempts.map(({ hash }) => hash),
+        },
+        count: 1,
+      },
+    ]);
+  } finally {
+    await anvil.setAutomine(true);
+    await close();
+  }
+});

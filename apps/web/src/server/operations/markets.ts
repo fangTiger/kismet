@@ -1,10 +1,14 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { and, eq, lte, or, sql } from 'drizzle-orm';
 import {
   resolutionConfirmationSchema,
   resolutionInputSchema,
 } from 'kismet-api';
 import { ftControllerV2Abi, kismetAdaptorAbi } from 'kismet-sdk';
-import type { PendingTransaction } from 'kismet-sdk/server';
+import {
+  TransactionRpcError,
+  type PendingTransaction,
+} from 'kismet-sdk/server';
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -33,6 +37,7 @@ import type { OperationsSender, ReportAlert } from './sender';
 
 const TIMEOUT_SECONDS = 7n * 86_400n;
 const MAX_CORRECTIONS = 3n;
+const MAX_RESOLUTION_RECEIPT_WAIT_MS = 8_000;
 export type ResolutionInput = z.output<typeof resolutionInputSchema>;
 export type ResolutionConfirmation = z.output<
   typeof resolutionConfirmationSchema
@@ -140,6 +145,7 @@ export function createMarketOperations({
   sender,
   report,
   openLeadSeconds = 7_200,
+  resolutionReceiptWaitMs = MAX_RESOLUTION_RECEIPT_WAIT_MS,
 }: {
   db: Database;
   rpc: Pick<PublicClient, 'getBlock' | 'readContract' | 'simulateContract'>;
@@ -149,9 +155,16 @@ export function createMarketOperations({
   sender?: OperationsSender;
   report: ReportAlert;
   openLeadSeconds?: number;
+  resolutionReceiptWaitMs?: number;
 }) {
   if (!Number.isSafeInteger(openLeadSeconds) || openLeadSeconds <= 0)
     throw new RangeError('开市提前量必须为正整数秒');
+  if (
+    !Number.isSafeInteger(resolutionReceiptWaitMs) ||
+    resolutionReceiptWaitMs < 0 ||
+    resolutionReceiptWaitMs > MAX_RESOLUTION_RECEIPT_WAIT_MS
+  )
+    throw new RangeError('判定回执等待时限须为 0 至 8000 毫秒');
   const adaptor = {
     address: addresses.adaptor,
     abi: kismetAdaptorAbi,
@@ -253,8 +266,12 @@ export function createMarketOperations({
   ) {
     if (record.status === 'pending') return false;
     const txHash = transactionHash(record);
-    if (record.status === 'reverted') {
-      await failOpen(question, '开市交易执行失败', txHash);
+    if (record.status !== 'confirmed') {
+      const message =
+        record.status === 'superseded_external'
+          ? '开市交易 nonce 被库外交易占用，请人工核查'
+          : '开市交易执行失败';
+      await failOpen(question, message, txHash);
       return false;
     }
     const created = parseEventLogs({
@@ -311,12 +328,15 @@ export function createMarketOperations({
     const authKey = approvalKey(question.id);
     const existingApproval = await hot.get(authKey);
     if (existingApproval?.status === 'pending') return 'blocked';
-    const balance = await rpc.readContract({
-      ...token,
-      functionName: 'balanceOf',
-      args: [hot.address],
-    });
-    if (balance < question.maxSeedSpend) {
+    const balance =
+      existingApproval?.status === 'superseded_external'
+        ? undefined
+        : await rpc.readContract({
+            ...token,
+            functionName: 'balanceOf',
+            args: [hot.address],
+          });
+    if (balance !== undefined && balance < question.maxSeedSpend) {
       await report({
         level: 'warning',
         type: 'market-open-insufficient-balance',
@@ -343,10 +363,12 @@ export function createMarketOperations({
         }),
       }));
     if (approval.status === 'pending') return 'blocked';
-    if (approval.status === 'reverted') {
+    if (approval.status !== 'confirmed') {
       await failOpen(
         question,
-        '种子款授权交易执行失败',
+        approval.status === 'superseded_external'
+          ? '种子款授权交易 nonce 被库外交易占用，请人工核查'
+          : '种子款授权交易执行失败',
         transactionHash(approval),
       );
       return 'skipped';
@@ -503,6 +525,7 @@ export function createMarketOperations({
         const previous = await hot.get(key);
         if (
           previous?.status === 'confirmed' ||
+          previous?.status === 'superseded_external' ||
           (await hasPendingDecision(questionId)) ||
           !canTimeout(await readState(questionId))
         )
@@ -546,26 +569,92 @@ export function createMarketOperations({
     });
   }
 
+  async function readResolutionReceiptFields(
+    record: PendingTransaction,
+    audit: typeof auditLog.$inferSelect,
+    deadline: number,
+  ) {
+    if (!record.receipt || record.status !== 'confirmed') return undefined;
+    const { resolvedAt, lastUnresolvedAt, disputeWindowEndsAt } = audit.params;
+    if (typeof disputeWindowEndsAt === 'string') {
+      return {
+        resolvedAt: typeof resolvedAt === 'string' ? resolvedAt : null,
+        lastUnresolvedAt:
+          typeof lastUnresolvedAt === 'string' ? lastUnresolvedAt : null,
+        disputeWindowEndsAt,
+      };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return undefined;
+    const timer = new AbortController();
+    try {
+      const block = await Promise.race([
+        rpc
+          .getBlock({ blockHash: record.receipt.blockHash })
+          .catch(() => undefined),
+        delay(remaining, undefined, { signal: timer.signal }),
+      ]);
+      if (!block) return undefined;
+      const timestamp = block.timestamp.toString();
+      return {
+        resolvedAt: audit.action === 'market.resolve' ? timestamp : null,
+        lastUnresolvedAt:
+          audit.action === 'market.unresolve' ? timestamp : null,
+        disputeWindowEndsAt: (
+          block.timestamp + BigInt(String(audit.params.disputeWindowSeconds))
+        ).toString(),
+      };
+    } finally {
+      timer.abort();
+    }
+  }
+
   async function updateResolutionAudit(
     record: PendingTransaction,
-    auditId: number,
+    audit: typeof auditLog.$inferSelect,
+    deadline: number,
   ) {
     const txHash = transactionHash(record);
-    if (txHash)
+    // 运营派生字段写入审计，市场投影仍由索引器按区块顺序更新。
+    const fields = await readResolutionReceiptFields(record, audit, deadline);
+    if (
+      txHash !== audit.txHash ||
+      (fields && typeof audit.params.disputeWindowEndsAt !== 'string')
+    ) {
       await db.transaction(async (tx) => {
         await wallet().verifyLease(tx);
         await tx
           .update(auditLog)
-          .set({ txHash })
-          .where(eq(auditLog.id, auditId));
+          .set({
+            txHash,
+            ...(fields
+              ? {
+                  params: {
+                    ...audit.params,
+                    ...fields,
+                    receiptBlockNumber: record.receipt?.blockNumber.toString(),
+                  },
+                }
+              : {}),
+          })
+          .where(eq(auditLog.id, audit.id));
       });
-    return txHash;
+    }
+    return {
+      status:
+        record.status === 'confirmed' && !fields
+          ? ('pending' as const)
+          : record.status,
+      txHash,
+      resolvedAt: fields?.resolvedAt ?? null,
+      disputeWindowEndsAt: fields?.disputeWindowEndsAt ?? null,
+    };
   }
 
   async function reconcileResolutionAudits() {
     const hot = wallet();
-    await hot.withWalletLock(() =>
-      db.transaction(async (tx) => {
+    await hot.withWalletLock(async () => {
+      await db.transaction(async (tx) => {
         await hot.verifyLease(tx);
         await tx.execute(sql`
         with hashes as (
@@ -581,8 +670,30 @@ export function createMarketOperations({
         update ${auditLog} as audit set tx_hash = hashes.hash
         from hashes where hashes.id = audit.id and audit.tx_hash is distinct from hashes.hash
       `);
-      }),
-    );
+      });
+      const missing = await db
+        .select({ audit: auditLog, key: pendingTx.businessKey })
+        .from(auditLog)
+        .innerJoin(
+          pendingTx,
+          sql`${pendingTx.businessKey} = ${auditLog.params}->>'businessKey'`,
+        )
+        .where(
+          and(
+            eq(auditLog.chainId, chainId),
+            eq(pendingTx.chainId, chainId),
+            eq(pendingTx.status, 'confirmed'),
+            sql`${auditLog.action} in ('market.resolve', 'market.unresolve')`,
+            sql`${auditLog.params}->>'disputeWindowEndsAt' is null`,
+          ),
+        );
+      const deadline = Date.now() + MAX_RESOLUTION_RECEIPT_WAIT_MS;
+      for (const { audit, key } of missing) {
+        if (Date.now() >= deadline) break;
+        const record = await hot.get(key);
+        if (record) await updateResolutionAudit(record, audit, deadline);
+      }
+    });
   }
 
   return {
@@ -671,32 +782,31 @@ export function createMarketOperations({
                   functionName: 'unresolve',
                   args: [input.questionId],
                 });
-          record = await hot.send(String(audit.params.businessKey), {
-            to: adaptor.address,
-            data,
-          });
+          record = await hot.send(
+            String(audit.params.businessKey),
+            {
+              to: adaptor.address,
+              data,
+            },
+            { deferReceipt: true },
+          );
         }
 
         if (!audit) throw new Error('缺少判定审计记录');
-        const txHash = await updateResolutionAudit(record, audit.id);
-        const block =
-          record.receipt && record.status === 'confirmed'
-            ? await rpc.getBlock({ blockHash: record.receipt.blockHash })
-            : undefined;
-        return {
-          status: record.status,
-          txHash,
-          resolvedAt:
-            input.action === 'resolve'
-              ? (block?.timestamp.toString() ?? null)
-              : null,
-          disputeWindowEndsAt: block
-            ? (
-                block.timestamp +
-                BigInt(String(audit.params.disputeWindowSeconds))
-              ).toString()
-            : null,
-        };
+        const deadline = Date.now() + resolutionReceiptWaitMs;
+        if (record.status === 'pending' && resolutionReceiptWaitMs > 0) {
+          try {
+            record =
+              (await hot.waitForReceipt(
+                record.businessKey,
+                Math.max(0, deadline - Date.now()),
+              )) ?? record;
+          } catch (error) {
+            // 广播已获接受时，回执读取异常也留待调度恢复。
+            if (!(error instanceof TransactionRpcError)) throw error;
+          }
+        }
+        return updateResolutionAudit(record, audit, deadline);
       });
     },
   };

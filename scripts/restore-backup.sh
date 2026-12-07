@@ -40,6 +40,7 @@ if ! $confirm_production; then
   fi
 fi
 
+# 发送记录与替换链也使用同一个事务锁定、检查并恢复，避免与运行中的发送器交错。
 table_list=$(IFS=,; printf '%s' "${backup_tables[*]}")
 empty_check=''
 for table in "${backup_tables[@]}"; do

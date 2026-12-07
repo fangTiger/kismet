@@ -16,8 +16,12 @@ export function createArcTestnet({
   fallbackRpcUrl,
   env = typeof process === 'undefined' ? {} : process.env,
 }: ArcTestnetOptions = {}): ArcTestnet {
-  const primary = rpcUrl ?? (env.ARC_TESTNET_RPC_URL || ARC_TESTNET_RPC_URL);
-  const backup = fallbackRpcUrl ?? env.ARC_TESTNET_FALLBACK_RPC_URL;
+  const primary =
+    rpcUrl ??
+    (env.ARC_RPC_URL || env.ARC_TESTNET_RPC_URL || ARC_TESTNET_RPC_URL);
+  const backup =
+    fallbackRpcUrl ??
+    (env.ARC_RPC_FALLBACK_URL || env.ARC_TESTNET_FALLBACK_RPC_URL);
   return defineChain({
     id: ARC_TESTNET_CHAIN_ID,
     name: 'Arc Testnet',

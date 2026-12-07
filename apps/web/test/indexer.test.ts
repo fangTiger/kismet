@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   decodeEventLog,
   encodeAbiParameters,
@@ -563,4 +563,130 @@ describe('链上索引', () => {
       ['indexer-rpc', 'indexer-delay'],
     );
   });
+
+  it('索引 RPC 告警经统一通道合并和推送', async () => {
+    const { rpc, getBlockNumber } = source(open, 1n);
+    const { db } = fixture;
+    const push = vi.fn(async () => new Response(null, { status: 200 }));
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', 'test-token');
+    vi.stubEnv('TELEGRAM_CHAT_ID', 'test-chat');
+    vi.stubGlobal('fetch', push);
+    getBlockNumber.mockRejectedValue(
+      Object.assign(new Error('内部 RPC 凭据不应写入告警'), { status: 429 }),
+    );
+    try {
+      const indexer = createIndexer({ db, rpc, deployment, retryDelayMs: 0 });
+      await expect(indexer.getHead()).rejects.toThrow('索引 RPC');
+      await expect(indexer.getHead()).rejects.toThrow('索引 RPC');
+      expect(await db.select().from(alerts)).toMatchObject([
+        {
+          type: 'indexer-rpc',
+          count: 2,
+          details: { message: '索引 RPC 调用失败：读取链头' },
+        },
+      ]);
+      expect(push).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ['一致', 178n, undefined],
+    ['有差额', 180n, 'collateral-reconciliation-mismatch'],
+    ['RPC 失败', undefined, 'collateral-reconciliation-unknown'],
+  ] as const)(
+    '按同一游标对未结清市场对账：%s',
+    async (_scenario, balance, type) => {
+      const { rpc } = source(
+        [
+          ...open,
+          usdc(2, 0, alice, market, 80n),
+          usdc(3, 0, market, treasury, 2n),
+        ],
+        4n,
+      );
+      const { db } = fixture;
+      const indexer = createIndexer({ db, rpc, deployment });
+      await indexer.advance(3n);
+      const settledMarket = address(30);
+      const settledQuestion = toHex(30, { size: 32 });
+      const [question] = await db.select().from(questions);
+      await db
+        .update(questions)
+        .set({ status: 'finalised' })
+        .where(eq(questions.questionId, questionId));
+      await db
+        .insert(questions)
+        .values({
+          ...question,
+          questionId: settledQuestion,
+          status: 'finalised',
+        });
+      await db.insert(markets).values({
+        chainId,
+        market: settledMarket,
+        questionId: settledQuestion,
+        collateral,
+        curve,
+        timestampStart: 2n,
+        totalMarketCap: 0n,
+      });
+      await db.insert(usdcFlows).values({
+        market,
+        chainId,
+        txHash: toHex(804, { size: 32 }),
+        logIndex: 0,
+        transactionIndex: 0,
+        blockNumber: 4n,
+        blockTimestamp: 40n,
+        from: alice,
+        to: market,
+        amount: 999n,
+        kind: 'external',
+      });
+      const read = vi.mocked(rpc.readContract);
+      read.mockClear();
+      read.mockImplementation(async ({ functionName }) => {
+        if (functionName === 'totalMarketCap') return 100n;
+        if (balance === undefined) throw new Error('模拟 RPC 读取失败');
+        return balance;
+      });
+
+      await indexer.reconcileOutstandingCollateral();
+      expect(read.mock.calls).toEqual([
+        [
+          expect.objectContaining({
+            functionName: 'balanceOf',
+            args: [market],
+            blockNumber: 3n,
+          }),
+        ],
+        [
+          expect.objectContaining({
+            functionName: 'totalMarketCap',
+            address: market,
+            blockNumber: 3n,
+          }),
+        ],
+      ]);
+      expect(await db.select().from(alerts)).toMatchObject(
+        type
+          ? [
+              {
+                type,
+                subject: market,
+                details: {
+                  blockNumber: '3',
+                  ...(balance === undefined
+                    ? {}
+                    : { difference: '2', externalNet: '78' }),
+                },
+              },
+            ]
+          : [],
+      );
+    },
+  );
 });

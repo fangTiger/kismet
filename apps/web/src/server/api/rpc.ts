@@ -1,6 +1,7 @@
 import {
   hexData,
   RPC_CALL_GAS_LIMIT,
+  RPC_MAX_BLOCK_AGE,
   rpcEndpoint,
   rpcErrorSchema,
   rpcResultSchemas,
@@ -108,6 +109,29 @@ export function createRpcHandler({
       const [call, block = 'latest'] = parsed.data.params;
       params = [{ ...call, gas: call.gas ?? defaultCallGas }, block];
     }
+    const block = params[1];
+    if (block?.startsWith('0x')) {
+      let head: bigint;
+      try {
+        head = BigInt(
+          rpcResultSchemas.eth_blockNumber.parse(
+            await send({ method: 'eth_blockNumber', params: [] }),
+          ),
+        );
+      } catch {
+        return rpcError(id, 503, -32000, '链头查询暂时不可用');
+      }
+      const requested = BigInt(block);
+      if (requested > head || head - requested > RPC_MAX_BLOCK_AGE) {
+        return rpcError(
+          id,
+          400,
+          -32602,
+          `区块必须位于链头及之前 ${RPC_MAX_BLOCK_AGE} 块范围内`,
+        );
+      }
+    }
+
     try {
       const key = JSON.stringify([method, params]);
       const entry = cache.get(key);

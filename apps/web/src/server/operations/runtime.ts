@@ -12,7 +12,7 @@ import { createAlertSink } from '../monitoring/alerts';
 import { createMarketOperations } from './markets';
 import { createQuestionBank } from './questions';
 import { exportSafeFinalisations } from './safe';
-import { createOperationsSender } from './sender';
+import { createOperationsSender, reportExternalNonce } from './sender';
 
 export function canWriteOperations(env = process.env) {
   return (
@@ -52,6 +52,11 @@ export function createArcOperations(db: Database) {
             chainId,
             privateKey: key as Hex,
             rpcUrl: rpc.chain.rpcUrls.default.http[0],
+            fallbackRpcUrl: rpc.chain.rpcUrls.default.http[1],
+            externalNonceConfirmationMs: Number(
+              process.env.TX_EXTERNAL_NONCE_CONFIRMATION_MS ?? 120_000,
+            ),
+            onExternalNonceSuperseded: reportExternalNonce(report),
             ...persistence,
           }),
         },
@@ -87,6 +92,9 @@ export function createArcOperations(db: Database) {
     sender,
     report,
     openLeadSeconds: Number(process.env.MARKET_OPEN_LEAD_SECONDS ?? 7_200),
+    resolutionReceiptWaitMs: Number(
+      process.env.RESOLUTION_RECEIPT_WAIT_MS ?? 8_000,
+    ),
   });
 
   return {

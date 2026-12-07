@@ -34,3 +34,18 @@
 #### Scenario: 非法地址
 - **WHEN** 请求的用户地址格式错误
 - **THEN** 返回 400
+
+### Requirement: 只读 RPC 代理的请求边界
+RPC 代理 SHALL 只转发既有白名单内的单条只读 JSON-RPC 请求。区块参数只接受 `latest`、`pending`、`safe`、`finalized` 和 JSON-RPC 十六进制区块号。数字区块必须介于当前链头及其之前 1000 块之间（含端点），读取缓存前也必须校验。`eth_call` 的 `data` 和 `input` 各不得超过 8 KiB，并禁止状态覆盖。
+
+#### Scenario: 区块超出允许范围
+- **WHEN** 数字区块比链头早超过 1000 块，或区块号高于链头
+- **THEN** 代理 SHALL 返回 400，且不转发目标查询
+
+#### Scenario: 链头读取失败
+- **WHEN** 数字区块请求无法取得有效链头
+- **THEN** 代理 SHALL 返回 503，且不转发目标查询
+
+#### Scenario: 禁止的请求形态
+- **WHEN** 请求为批量、包含状态覆盖、使用未允许的方法或区块标签，或 `eth_call` 的 `data` 或 `input` 超出大小限制
+- **THEN** 代理 SHALL 返回 400，且不访问上游

@@ -152,6 +152,7 @@ export const adminEndpoints = {
       expiresAt: timestamp,
       chainId: z.int().positive(),
     }),
+    errors: [400, 403, 429, 503],
   },
   login: {
     path: '/api/admin/auth/login',
@@ -164,6 +165,7 @@ export const adminEndpoints = {
         .transform((value) => value as `0x${string}`),
     }),
     response: z.object({ address, expiresAt: timestamp }),
+    errors: [400, 401, 403, 429, 503],
   },
   logout: {
     path: '/api/admin/auth/logout',
@@ -220,7 +222,7 @@ export const adminEndpoints = {
       confirmation: resolutionConfirmationSchema,
     }),
     response: z.object({
-      status: z.enum(['pending', 'confirmed', 'reverted']),
+      status: z.enum(['pending', 'confirmed', 'reverted', 'superseded_external']),
       txHash: hashSchema.nullable(),
       resolvedAt: uintString.nullable(),
       disputeWindowEndsAt: uintString.nullable(),
@@ -258,14 +260,21 @@ export const adminEndpoints = {
   },
 } as const satisfies Record<string, Endpoint>;
 
+const tickSkipped = z
+  .array(
+    z.object({ step: z.literal('index'), reason: z.literal('lease-occupied') }),
+  )
+  .optional();
 const tickSuccess = z.object({
   status: z.literal('success'),
   lastSuccessfulScheduleAt: timestamp,
+  skipped: tickSkipped,
 });
 const tickBusy = z.object({ status: z.literal('busy') });
 const tickFailed = z.object({
   status: z.literal('failed'),
   failed: z.array(z.string()).min(1),
+  skipped: tickSkipped,
 });
 
 export const cronTickEndpoint = {

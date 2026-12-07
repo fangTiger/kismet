@@ -1,9 +1,8 @@
-import { lt, sql } from 'drizzle-orm';
 import type { Address } from 'viem';
 import { ApiError } from '../api/http';
 import { requestIp } from '../api/memory';
 import type { Database } from '../db/client';
-import { rateLimitCounters } from '../db/schema';
+import { takeRateLimit } from '../db/rate-limit';
 
 export interface WritePolicy {
   restrictedCountries?: readonly string[];
@@ -44,7 +43,6 @@ export function checkWritePolicy(request: Request, policy: WritePolicy = {}) {
     throw new ApiError(403, 'read_only_deployment', '当前部署只开放查询');
 }
 
-/** 按分钟在数据库原子计数，超限时保持计数上限。 */
 export async function limitWrite(
   db: Database,
   chainId: number,
@@ -57,21 +55,6 @@ export async function limitWrite(
   const limit = byIp ? ipLimit : addressLimit;
   const subject = byIp ? requestIp(actor.request) : actor.address.toLowerCase();
   const key = `user:${chainId}:${scope}:${byIp ? 'ip' : 'address'}`;
-  const windowStart = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
-  const expiresAt = new Date(windowStart.getTime() + 120_000);
-  const rows = await db
-    .insert(rateLimitCounters)
-    .values({ scope: key, subject, windowStart, count: 1, expiresAt })
-    .onConflictDoUpdate({
-      target: [
-        rateLimitCounters.scope,
-        rateLimitCounters.subject,
-        rateLimitCounters.windowStart,
-      ],
-      set: { count: sql`${rateLimitCounters.count} + 1` },
-      setWhere: lt(rateLimitCounters.count, limit),
-    })
-    .returning({ count: rateLimitCounters.count });
-  if (rows.length === 0)
+  if (!(await takeRateLimit(db, key, subject, now, limit)))
     throw new ApiError(429, 'rate_limited', '请求过于频繁');
 }

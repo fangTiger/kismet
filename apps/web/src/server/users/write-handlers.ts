@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import { userWriteEndpoints, type UserWriteResponse } from 'kismet-api';
 import type { Address, Hex } from 'viem';
 import type { z } from 'zod';
@@ -15,6 +15,7 @@ import {
   termsConsents,
   trades,
 } from '../db/schema';
+import { readOfficialTerms, type OfficialTerms } from './terms';
 import { checkWritePolicy, limitWrite, type WritePolicy } from './write-policy';
 
 const {
@@ -35,6 +36,7 @@ interface UserWriteOptions extends WritePolicy {
   chainId: number;
   controller: Address;
   now?: () => Date;
+  currentTerms?: () => { version?: string; contentHash?: string };
   headBlock: () => Promise<bigint>;
   verifyMessage: (input: {
     address: Address;
@@ -95,7 +97,18 @@ export function createUserWriteHandlers(
   useDb: UseDb,
   options: UserWriteOptions,
 ) {
-  const { chainId, controller, now = () => new Date() } = options;
+  const { chainId, controller, now = () => new Date(), currentTerms } = options;
+
+  function requireOfficialTerms(input: OfficialTerms) {
+    const official = readOfficialTerms(currentTerms?.());
+    if (!official)
+      throw new ApiError(503, 'terms_unavailable', '官方条款暂未配置');
+    if (
+      input.version !== official.version ||
+      input.contentHash !== official.contentHash
+    )
+      throw new ApiError(400, 'invalid_terms', '条款版本或内容哈希无效');
+  }
 
   async function log(
     db: Database,
@@ -128,14 +141,6 @@ export function createUserWriteHandlers(
         return await useDb(async (db) => {
           const timestamp = now();
           await limitWrite(db, chainId, scope, { request }, timestamp, options);
-          await limitWrite(
-            db,
-            chainId,
-            scope,
-            { address: input.address },
-            timestamp,
-            options,
-          );
           return contractJson(endpoint.response, await action(db, input));
         });
       } catch (error) {
@@ -152,6 +157,7 @@ export function createUserWriteHandlers(
   ) {
     if (input.chainId !== chainId)
       throw new ApiError(400, 'invalid_chain_id', '签名链 ID 无效');
+    if (challenge.purpose === 'terms_consent') requireOfficialTerms(challenge);
     const nonceConditions = [
       eq(nonces.nonce, input.nonce),
       eq(nonces.chainId, chainId),
@@ -180,6 +186,15 @@ export function createUserWriteHandlers(
     )
       throw new ApiError(401, 'invalid_signature', '签名与请求地址不匹配');
 
+    await limitWrite(
+      db,
+      chainId,
+      challenge.purpose,
+      { address: input.address },
+      now(),
+      options,
+    );
+
     return db.transaction(async (tx) => {
       const consumedAt = now();
       const used = await tx
@@ -194,6 +209,7 @@ export function createUserWriteHandlers(
 
   return {
     nonce: route('nonce', requestNonce, async (db, input) => {
+      if (input.purpose === 'terms_consent') requireOfficialTerms(input);
       const nonce = randomBytes(16).toString('hex');
       const createdAt = now();
       const expiresAt = new Date(createdAt.getTime() + nonceLifetimeMs);
@@ -376,6 +392,7 @@ export function createUserWriteHandlers(
         },
         async (tx) => {
           const { version, contentHash } = input;
+          const acceptedAt = now();
           const [inserted] = await tx
             .insert(termsConsents)
             .values({
@@ -384,9 +401,18 @@ export function createUserWriteHandlers(
               version,
               contentHash,
               signature: input.signature,
-              acceptedAt: now(),
+              acceptedAt,
             })
-            .onConflictDoNothing()
+            .onConflictDoUpdate({
+              target: [
+                termsConsents.chainId,
+                termsConsents.address,
+                termsConsents.version,
+              ],
+              // 旧流程允许错误哈希占位。以新收到的官方版本签名修复该记录。
+              set: { contentHash, signature: input.signature, acceptedAt },
+              setWhere: ne(termsConsents.contentHash, contentHash),
+            })
             .returning();
           const consent =
             inserted ??
@@ -422,6 +448,7 @@ export function createUserWriteHandlers(
     ),
 
     claimBadge: route('badge_claim', claimBadge, async (db, { address }) => {
+      await limitWrite(db, chainId, 'badge_claim', { address }, now(), options);
       const result = await options.badgeClaim(db, address);
       await log(db, address, 'user.badge_claim', {
         badgeType: result.badgeType,

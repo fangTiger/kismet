@@ -1,0 +1,174 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { getDeployment } from 'kismet-sdk';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+import { acquireLease, releaseLease } from '../db/locks';
+import { jobLock, scheduleStatus } from '../db/schema';
+import { createTestDb } from '../db/testing';
+import { createArcIndexer } from '../indexer/indexer';
+import { indexLeaseName } from '../indexer/receipts';
+import { runMonitoring } from '../monitoring/monitor';
+import { createPointsEngine } from '../points/engine';
+import { createArcOperations } from './runtime';
+import { runSchedule } from './scheduler';
+
+vi.mock('node:timers/promises', async (original) => ({
+  ...(await original<typeof import('node:timers/promises')>()),
+  setTimeout: vi.fn(),
+}));
+vi.mock('../indexer/indexer', async (original) => ({
+  ...(await original<typeof import('../indexer/indexer')>()),
+  createArcIndexer: vi.fn(),
+}));
+vi.mock('../monitoring/monitor', () => ({ runMonitoring: vi.fn() }));
+vi.mock('../points/engine', () => ({ createPointsEngine: vi.fn() }));
+vi.mock('./runtime', () => ({ createArcOperations: vi.fn() }));
+
+const deployment = getDeployment('release');
+const name = indexLeaseName(deployment);
+const now = new Date('2026-08-10T10:00:00Z');
+const previous = new Date(now.getTime() - 60_000);
+const getHead = vi.fn(async () => 20n);
+const advance = vi.fn(async () => 20n);
+const reconcileOutstandingCollateral = vi.fn(async () => {});
+const runOpenMarkets = vi.fn(async () => {});
+const runTimeoutSettlements = vi.fn(async () => {});
+const reconcileResolutionAudits = vi.fn(async () => {});
+const settlePendingWeeks = vi.fn(async () => []);
+const report = vi.fn(async () => {});
+let fixture: Awaited<ReturnType<typeof createTestDb>>;
+
+beforeAll(async () => {
+  fixture = await createTestDb();
+});
+afterAll(async () => fixture.close());
+
+beforeEach(async () => {
+  const { db } = fixture;
+  await db.delete(jobLock);
+  await db.delete(scheduleStatus);
+  await db.insert(scheduleStatus).values({
+    chainId: deployment.chainId,
+    lastSuccessAt: previous,
+  });
+  expect(await acquireLease(db, name, 'receipt-request', 30_000)).toBe(true);
+  vi.setSystemTime(now);
+  vi.stubEnv('SCHEDULE_INDEX_LEASE_WAIT_MS', undefined);
+  vi.mocked(delay).mockImplementation(async (ms) => {
+    vi.setSystemTime(Date.now() + (ms ?? 0));
+  });
+  vi.mocked(createArcIndexer).mockReturnValue({
+    deployment,
+    getHead,
+    advance,
+    reconcileOutstandingCollateral,
+  } as unknown as ReturnType<typeof createArcIndexer>);
+  vi.mocked(createArcOperations).mockReturnValue({
+    deployment,
+    wallet: deployment.config.hotWallet,
+    report,
+    runOpenMarkets,
+    runTimeoutSettlements,
+    reconcileResolutionAudits,
+  } as unknown as ReturnType<typeof createArcOperations>);
+  vi.mocked(runMonitoring).mockResolvedValue();
+  vi.mocked(createPointsEngine).mockReturnValue({
+    settlePendingWeeks,
+  } as unknown as ReturnType<typeof createPointsEngine>);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
+it('回执释放索引租约后重试成功，监控阶段执行 USDC 对账', async () => {
+  const { db } = fixture;
+  vi.mocked(delay).mockImplementationOnce(async () => {
+    expect(await releaseLease(db, name, 'receipt-request')).toBe(true);
+  });
+  expect(await runSchedule(db)).toMatchObject({ status: 'success' });
+  expect(delay).toHaveBeenCalledExactlyOnceWith(1_000);
+  expect(advance).toHaveBeenCalledExactlyOnceWith(
+    20n,
+    expect.objectContaining({ deadline: now.getTime() + 60_000 }),
+  );
+  expect(reconcileOutstandingCollateral).toHaveBeenCalledOnce();
+  expect(vi.mocked(runMonitoring).mock.invocationCallOrder[0]).toBeLessThan(
+    reconcileOutstandingCollateral.mock.invocationCallOrder[0],
+  );
+  expect(
+    reconcileOutstandingCollateral.mock.invocationCallOrder[0],
+  ).toBeLessThan(settlePendingWeeks.mock.invocationCallOrder[0]);
+  expect(report).not.toHaveBeenCalled();
+});
+
+it('索引租约持续占用时等满配置时间并跳过，后续成功仍更新调度心跳', async () => {
+  const { db } = fixture;
+  vi.stubEnv('SCHEDULE_INDEX_LEASE_WAIT_MS', '10000');
+  const lastSuccessAt = new Date(now.getTime() + 10_000);
+  expect(await runSchedule(db)).toEqual({
+    status: 'success',
+    skipped: [{ step: 'index', reason: 'lease-occupied' }],
+    lastSuccessfulScheduleAt: lastSuccessAt.toISOString(),
+  });
+  expect(delay).toHaveBeenCalledTimes(10);
+  expect(getHead).not.toHaveBeenCalled();
+  expect(runOpenMarkets).toHaveBeenCalledOnce();
+  expect(runTimeoutSettlements).toHaveBeenCalledOnce();
+  expect(reconcileResolutionAudits).toHaveBeenCalledOnce();
+  expect(runMonitoring).toHaveBeenCalledOnce();
+  expect(reconcileOutstandingCollateral).toHaveBeenCalledOnce();
+  expect(settlePendingWeeks).toHaveBeenCalledOnce();
+  expect(report).not.toHaveBeenCalled();
+  expect(await db.select().from(scheduleStatus)).toMatchObject([
+    { lastSuccessAt },
+  ]);
+});
+
+it('索引租约跳过后其他步骤失败时保留之前的调度心跳', async () => {
+  const { db } = fixture;
+  runOpenMarkets.mockRejectedValueOnce(new Error('模拟开市失败'));
+  expect(await runSchedule(db)).toEqual({
+    status: 'failed',
+    failed: ['open-markets'],
+    skipped: [{ step: 'index', reason: 'lease-occupied' }],
+  });
+  expect(delay).toHaveBeenCalledTimes(15);
+  expect(settlePendingWeeks).toHaveBeenCalledOnce();
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      type: 'schedule-step-failed',
+      subject: 'open-markets',
+    }),
+  );
+  expect(await db.select().from(scheduleStatus)).toMatchObject([
+    { lastSuccessAt: previous },
+  ]);
+});
+
+it('获得租约后的索引 RPC 故障仍记为失败并保留调度心跳', async () => {
+  const { db } = fixture;
+  expect(await releaseLease(db, name, 'receipt-request')).toBe(true);
+  getHead.mockRejectedValueOnce(new Error('模拟索引 RPC 故障'));
+  expect(await runSchedule(db)).toEqual({
+    status: 'failed',
+    failed: ['index'],
+  });
+  expect(delay).not.toHaveBeenCalled();
+  expect(settlePendingWeeks).toHaveBeenCalledOnce();
+  expect(report).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: 'schedule-step-failed', subject: 'index' }),
+  );
+  expect(await db.select().from(scheduleStatus)).toMatchObject([
+    { lastSuccessAt: previous },
+  ]);
+});

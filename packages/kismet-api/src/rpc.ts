@@ -4,11 +4,13 @@ import { addressSchema, hashSchema, hexData, type Endpoint } from './common.js';
 export const rpcQuantity = z
   .string()
   .regex(/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/);
+export const RPC_MAX_BLOCK_AGE = 1_000n;
+const RPC_MAX_CALL_DATA_BYTES = 8_192;
 const block = z.union([
-  rpcQuantity,
-  z.enum(['latest', 'pending', 'earliest', 'safe', 'finalized']),
+  rpcQuantity.describe(`仅接受链头及之前 ${RPC_MAX_BLOCK_AGE} 个区块`),
+  z.enum(['latest', 'pending', 'safe', 'finalized']),
 ]);
-const callData = hexData.max(16_386);
+const callData = hexData.max(2 + RPC_MAX_CALL_DATA_BYTES * 2);
 export const RPC_CALL_GAS_LIMIT = 10_000_000n;
 const call = z.strictObject({
   to: addressSchema,

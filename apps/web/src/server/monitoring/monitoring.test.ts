@@ -92,6 +92,27 @@ describe('监控', () => {
     expect(push).toHaveBeenCalledTimes(2);
   });
 
+  it('已确认告警在冷却期内复发时重新待确认且不重复推送', async () => {
+    const push = vi.fn(async () => {});
+    const report = createAlertSink(db, { now: () => now, push });
+    await report(warning);
+    const [alert] = await listAlerts(db);
+    expect(
+      await acknowledgeAlert(db, { id: alert.id, chainId, actor: market }),
+    ).toBe(true);
+    await report(warning);
+    expect(await listAlerts(db, { includeAcknowledged: false })).toMatchObject([
+      {
+        id: alert.id,
+        count: 2,
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+        lastNotifiedAt: now,
+      },
+    ]);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
   it('推送失败保留告警，确认与审计在同一事务内写入', async () => {
     await createAlertSink(db, {
       push: async () => {

@@ -137,10 +137,16 @@ function rpcRequest(method: string, args: unknown[], id = 1) {
 }
 
 describe('只读 RPC 代理', () => {
-  it('拒绝白名单以外的方法、调用状态覆盖与超出预算的 gas', async () => {
+  it('拒绝批量请求、白名单以外的方法、状态覆盖与超出预算的 gas', async () => {
     const send = vi.fn(async () => '0x1234');
     const post = createRpcHandler({ send, rateLimit: () => true });
     for (const request of [
+      new Request('https://api.test/api/rpc', {
+        method: 'POST',
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] },
+        ]),
+      }),
       rpcRequest('eth_sendRawTransaction', ['0x1234']),
       rpcRequest('eth_call', [{ to: controller }, 'latest', {}]),
       rpcRequest('eth_call', [
@@ -151,6 +157,117 @@ describe('只读 RPC 代理', () => {
       expect((await post(request)).status).toBe(400);
     }
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('只接受指定区块标签，无需查询链头', async () => {
+    const send = vi.fn(async () => '0x0');
+    const post = createRpcHandler({ send, rateLimit: () => true });
+    for (const tag of ['latest', 'pending', 'safe', 'finalized']) {
+      expect(
+        (await post(rpcRequest('eth_getBalance', [controller, tag]))).status,
+      ).toBe(200);
+    }
+    expect(
+      (await post(rpcRequest('eth_getBalance', [controller, 'earliest'])))
+        .status,
+    ).toBe(400);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it('按链头校验所有数字区块参数，允许恰好落后 1000 块', async () => {
+    const send = vi.fn(async ({ method }: { method: string }) =>
+      method === 'eth_blockNumber' ? '0x7d0' : '0x00',
+    );
+    const post = createRpcHandler({ send, rateLimit: () => true });
+    expect(
+      (await post(rpcRequest('eth_getCode', [controller, '0x3e8']))).status,
+    ).toBe(200);
+    for (const [method, args] of [
+      ['eth_call', [{ to: controller }, '0x3e7']],
+      ['eth_getBalance', [controller, '0x3e7']],
+      ['eth_getCode', [controller, '0x7d1']],
+      ['eth_getTransactionCount', [controller, '0x3e7']],
+    ] as const) {
+      expect((await post(rpcRequest(method, [...args]))).status).toBe(400);
+    }
+    expect(
+      send.mock.calls.filter(([input]) => input.method !== 'eth_blockNumber'),
+    ).toEqual([[{ method: 'eth_getCode', params: [controller, '0x3e8'] }]]);
+  });
+
+  it('链头推进后拒绝已移出窗口的缓存区块查询', async () => {
+    let head = '0x7d0';
+    const send = vi.fn(async ({ method }: { method: string }) =>
+      method === 'eth_blockNumber' ? head : '0x0',
+    );
+    const post = createRpcHandler({
+      send,
+      now: () => 1_000,
+      rateLimit: () => true,
+    });
+    const params = [controller, '0x3e8'];
+    expect((await post(rpcRequest('eth_getBalance', params))).status).toBe(200);
+    head = '0x7d1';
+    expect((await post(rpcRequest('eth_getBalance', params))).status).toBe(400);
+    expect(
+      send.mock.calls.filter(([input]) => input.method === 'eth_getBalance'),
+    ).toHaveLength(1);
+  });
+
+  it('数字区块缺少可靠链头时返回 503 且不转发查询', async () => {
+    const send = vi.fn(async () => '0x');
+    const post = createRpcHandler({ send, rateLimit: () => true });
+    expect(
+      (await post(rpcRequest('eth_call', [{ to: controller }, '0x1']))).status,
+    ).toBe(503);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      method: 'eth_blockNumber',
+      params: [],
+    });
+  });
+
+  it('链头读取错误不转成合约回滚响应', async () => {
+    const send = vi.fn(async () => {
+      throw new RpcRequestError({
+        body: { method: 'eth_blockNumber' },
+        url: 'https://rpc.example.test',
+        error: { code: 3, message: 'execution reverted' },
+      });
+    });
+    const post = createRpcHandler({ send, rateLimit: () => true });
+    const response = await post(
+      rpcRequest('eth_call', [{ to: controller }, '0x1']),
+    );
+    expect(response.status).toBe(503);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      method: 'eth_blockNumber',
+      params: [],
+    });
+  });
+
+  it('限制 eth_call 的 data 和 input 均至 8 KiB', async () => {
+    const send = vi.fn(async () => '0x');
+    const post = createRpcHandler({ send, rateLimit: () => true });
+    for (const field of ['data', 'input']) {
+      const atLimit = `0x${'ab'.repeat(8_192)}`;
+      expect(
+        (
+          await post(
+            rpcRequest('eth_call', [{ to: controller, [field]: atLimit }]),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await post(
+            rpcRequest('eth_call', [
+              { to: controller, [field]: `${atLimit}00` },
+            ]),
+          )
+        ).status,
+      ).toBe(400);
+    }
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('为省略 gas 的 eth_call 应用默认上限，并使用相同的缓存键', async () => {

@@ -24,6 +24,7 @@ import {
 } from '../db/schema';
 import { holdingKey, readHoldingCosts } from '../points/holdings';
 import { badgeEligibility, configuredBadgeType } from '../users/badge';
+import { readOfficialTerms } from '../users/terms';
 import { marketStatusSql } from './markets';
 
 const otUnit = 10n ** 18n;
@@ -324,11 +325,16 @@ export async function getTerms(
       ),
     )
     .limit(1);
+  const official = readOfficialTerms();
+  const officialHash =
+    official?.version === version ? official.contentHash : undefined;
+  const storedHash = row?.hash.toLowerCase();
   return {
     version,
     accepted:
-      !!row &&
-      (!contentHash || row.hash.toLowerCase() === contentHash.toLowerCase()),
+      storedHash !== undefined &&
+      (!contentHash || storedHash === contentHash.toLowerCase()) &&
+      (!officialHash || storedHash === officialHash),
     contentHash: row?.hash ?? null,
     acceptedAt: row?.at.toISOString() ?? null,
   };

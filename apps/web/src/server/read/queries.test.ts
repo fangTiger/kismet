@@ -1,11 +1,28 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getDeployment, calMarginalPrice, powerCurveParams } from 'kismet-sdk';
-import { pad, toEventSelector, type Address, type Hash } from 'viem';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  getDeployment,
+  calMarginalPrice,
+  ftMarketV2Abi,
+  powerCurveParams,
+} from 'kismet-sdk';
+import {
+  encodeAbiParameters,
+  encodeEventTopics,
+  pad,
+  toEventSelector,
+  zeroAddress,
+  type Address,
+  type Hash,
+  type Hex,
+} from 'viem';
 import { readEndpoints } from 'kismet-api';
 import { createReadHandler } from '../api/read';
 import type { Database } from '../db/client';
 import {
+  badges,
   holdings,
+  invitations,
+  inviteCodes,
   markets,
   outcomes,
   outcomeSupplies,
@@ -14,12 +31,19 @@ import {
   questions,
   rawEvents,
   resolutions,
+  termsConsents,
   trades,
 } from '../db/schema';
 import { createTestDb } from '../db/testing';
 import { marketCreated } from '../indexer/events';
 import { getMarket, getPriceHistory, listMarkets, listTrades } from './markets';
-import { getClaimable } from './users';
+import {
+  getBadge,
+  getClaimable,
+  getHoldings,
+  getInvites,
+  getTerms,
+} from './users';
 
 const deployment = getDeployment('release');
 const { chainId } = deployment;
@@ -137,7 +161,7 @@ describe('读 API 数据查询', () => {
     ]);
     await db.insert(trades).values([
       {
-        ...event(40),
+        ...event(40, current - 100n, 1),
         market: first,
         tokenId: 1n,
         user,
@@ -202,6 +226,23 @@ describe('读 API 数据查询', () => {
         amount: (tokenId + 1n) * unit,
       })),
     );
+    await db.insert(rawEvents).values({
+      ...event(40),
+      address: first,
+      topics: encodeEventTopics({
+        abi: ftMarketV2Abi,
+        eventName: 'Transfer',
+        args: { sender: zeroAddress, receiver: user, id: 1n },
+      }) as readonly Hex[],
+      data: encodeAbiParameters(
+        [{ type: 'address' }, { type: 'uint256' }],
+        [deployment.addresses.router, unit],
+      ),
+    });
+    await db.insert(holdings).values([
+      { chainId, market: first, address: user, tokenId: 1n, amount: unit },
+      { chainId, market: first, address: user, tokenId: 2n, amount: 0n },
+    ]);
     await db.insert(resolutions).values([
       {
         ...event(60),
@@ -374,6 +415,165 @@ describe('读 API 数据查询', () => {
         ],
       },
     ]);
+  });
+
+  it('getHoldings 按市场和结果返回正余额、净成本与边际价格估值', async () => {
+    const positions = await getHoldings(db, deployment, user, now);
+    const marginalPrice = calMarginalPrice(
+      powerCurveParams(deployment.config.curveParams),
+      unit,
+    );
+    expect(readEndpoints.userHoldings.response.parse(positions)).toHaveLength(
+      4,
+    );
+    expect(positions[0]).toEqual({
+      market: first,
+      title: '题目 1',
+      status: 'trading',
+      tokenId: '1',
+      name: '1',
+      amount: unit.toString(),
+      cost: '45',
+      averageCost: '45',
+      marginalPrice: marginalPrice.toString(),
+      estimatedValue: ((marginalPrice * unit) / 10n ** 30n).toString(),
+    });
+    expect(positions.slice(1).every(({ market }) => market === finalised)).toBe(
+      true,
+    );
+  });
+
+  it('getInvites 区分邀请总数、有效邀请数与本人绑定状态', async () => {
+    const valid = address(20);
+    const invalid = address(21);
+    const code = 'invite-test';
+    await db.insert(inviteCodes).values({ chainId, code, owner: user });
+    await db.insert(invitations).values([
+      {
+        chainId,
+        invitee: valid,
+        inviter: user,
+        code,
+        bindingBlock: 8000n,
+        signature: '0x01',
+      },
+      {
+        chainId,
+        invitee: invalid,
+        inviter: user,
+        code,
+        bindingBlock: 8000n,
+        signature: '0x02',
+        invalidatedAt: now,
+      },
+    ]);
+    expect(await getInvites(db, chainId, user)).toEqual({
+      code,
+      bound: false,
+      bindingValid: false,
+      invited: 2,
+      validInvitees: 1,
+      referralXp: '0',
+    });
+    expect(await getInvites(db, chainId, valid)).toMatchObject({
+      code: null,
+      bound: true,
+      bindingValid: true,
+    });
+    expect(await getInvites(db, chainId, invalid)).toMatchObject({
+      bound: true,
+      bindingValid: false,
+    });
+  });
+
+  it('getBadge 按成交判定资格，并区分可领取和已领取', async () => {
+    vi.stubEnv('BADGE_MINIMUM_TRADES', '1');
+    vi.stubEnv('BADGE_TYPE', '7');
+    try {
+      const badge = deployment.addresses.badge.toLowerCase() as Address;
+      expect(await getBadge(db, deployment, address(30))).toEqual({
+        badge,
+        badgeType: '7',
+        eligible: false,
+        claimed: false,
+      });
+      expect(await getBadge(db, deployment, user)).toMatchObject({
+        eligible: true,
+        claimed: false,
+      });
+      await db.insert(badges).values({
+        ...event(80),
+        badge,
+        recipient: user,
+        badgeType: 7n,
+        tokenId: 8n,
+      });
+      expect(await getBadge(db, deployment, user)).toMatchObject({
+        eligible: true,
+        claimed: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('getTerms 在官方条款更新后返回尚未同意新版本', async () => {
+    const version = 'v1';
+    const contentHash = hash(81);
+    await db.insert(termsConsents).values({
+      chainId,
+      address: user,
+      version,
+      contentHash,
+      signature: '0x01',
+      acceptedAt: now,
+    });
+    expect(await getTerms(db, chainId, user, { version, contentHash })).toEqual(
+      {
+        version,
+        accepted: true,
+        contentHash,
+        acceptedAt: now.toISOString(),
+      },
+    );
+    expect(
+      await getTerms(db, chainId, user, {
+        version: 'v2',
+        contentHash: hash(82),
+      }),
+    ).toEqual({
+      version: 'v2',
+      accepted: false,
+      contentHash: null,
+      acceptedAt: null,
+    });
+  });
+
+  it('getTerms 不把旧流程写入的错误哈希视为当前官方条款同意', async () => {
+    const version = 'v3';
+    const storedHash = hash(83);
+    vi.stubEnv('TERMS_VERSION', version);
+    vi.stubEnv('TERMS_CONTENT_HASH', hash(84));
+    try {
+      await db.insert(termsConsents).values({
+        chainId,
+        address: user,
+        version,
+        contentHash: storedHash,
+        signature: '0x01',
+        acceptedAt: now,
+      });
+      expect(await getTerms(db, chainId, user, { version })).toMatchObject({
+        accepted: false,
+      });
+      expect(
+        await getTerms(db, chainId, user, { version, contentHash: storedHash }),
+      ).toMatchObject({
+        accepted: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('从真实查询校验市场响应，拒绝超过页长上限及未知市场', async () => {

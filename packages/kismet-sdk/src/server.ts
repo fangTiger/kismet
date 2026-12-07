@@ -35,9 +35,10 @@ export interface PendingTransaction {
   readonly from: Address;
   readonly nonce: number;
   readonly chainId: number;
-  readonly status: 'pending' | 'confirmed' | 'reverted';
+  readonly status: 'pending' | 'confirmed' | 'reverted' | 'superseded_external';
   readonly attempts: readonly TransactionAttempt[];
   readonly receipt?: TransactionReceipt;
+  readonly externalNonceObservedAt?: number;
 }
 
 /**
@@ -68,10 +69,16 @@ export interface TransactionSenderRequest {
   readonly gas?: bigint;
 }
 
+export interface TransactionSendOptions {
+  /** 用单独的时间预算等候回执时，广播获接受即返回。 */
+  readonly deferReceipt?: boolean;
+}
+
 export interface TransactionSenderOptions {
   readonly privateKey: Hex;
   readonly chainId: number;
   readonly rpcUrl: string;
+  readonly fallbackRpcUrl?: string;
   readonly store: TransactionSenderStore;
   readonly lock: TransactionSenderLock;
   readonly maxPriorityFeePerGas?: bigint;
@@ -81,6 +88,10 @@ export interface TransactionSenderOptions {
   readonly retryDelayMs?: number;
   readonly rpcTimeoutMs?: number;
   readonly replacementAfterMs?: number;
+  readonly externalNonceConfirmationMs?: number;
+  readonly onExternalNonceSuperseded?: (
+    record: PendingTransaction,
+  ) => Promise<void>;
 }
 
 export interface TransactionSender {
@@ -88,22 +99,31 @@ export interface TransactionSender {
   send(
     businessKey: string,
     request: TransactionSenderRequest,
+    options?: TransactionSendOptions,
   ): Promise<PendingTransaction>;
   resume(businessKey: string): Promise<PendingTransaction | undefined>;
+  waitForReceipt(
+    businessKey: string,
+    timeoutMs: number,
+  ): Promise<PendingTransaction | undefined>;
 }
 
 type RpcFailure =
   | 'transient'
   | 'fee-too-low'
   | 'already-known'
+  | 'nonce-too-low'
   | 'receipt-not-found'
+  | 'wrong-chain'
   | 'rejected';
 
 const rpcFailureMessages: Record<RpcFailure, string> = {
   transient: '瞬时故障重试次数已耗尽',
   'fee-too-low': '交易手续费不足',
   'already-known': '原始交易已存在',
+  'nonce-too-low': '交易 nonce 已被链上消耗',
   'receipt-not-found': '未查到交易回执',
+  'wrong-chain': '配置的链 ID 与 RPC 不一致',
   rejected: 'RPC 请求被拒绝',
 };
 
@@ -169,6 +189,9 @@ export function isTransientTransactionRpcError(error: unknown): boolean {
       (entry instanceof TransactionRpcError && entry.kind === 'transient') ||
       transientCodes.has(entry.code) ||
       entry.status === 429 ||
+      (typeof entry.status === 'number' &&
+        entry.status >= 500 &&
+        entry.status <= 599) ||
       entry.name === 'TimeoutError' ||
       entry.name === 'AbortError' ||
       entry.name === 'SocketClosedError' ||
@@ -179,12 +202,19 @@ export function isTransientTransactionRpcError(error: unknown): boolean {
 }
 
 function classifyRpcFailure(error: unknown): RpcFailure {
+  if (error instanceof TransactionRpcError) return error.kind;
   if (error instanceof TransactionReceiptNotFoundError)
     return 'receipt-not-found';
   if (isTransientTransactionRpcError(error)) return 'transient';
   const text = errorChain(error).map(errorText).join('\n');
   if (/\b(?:already known|already imported|known transaction)\b/i.test(text))
     return 'already-known';
+  if (
+    /\b(?:nonce too low|nonce is too low|nonce has already been used)\b/i.test(
+      text,
+    )
+  )
+    return 'nonce-too-low';
   if (
     /\b(?:transaction underpriced|(?:fee cap|max ?fee ?per ?gas) (?:is )?(?:below|less than) (?:the )?(?:block )?base ?fee)\b/i.test(
       text,
@@ -227,6 +257,7 @@ export function createTransactionSender(
   const {
     privateKey,
     rpcUrl,
+    fallbackRpcUrl,
     chainId,
     store,
     lock,
@@ -237,6 +268,8 @@ export function createTransactionSender(
     retryDelayMs = 250,
     rpcTimeoutMs = 10_000,
     replacementAfterMs = 120_000,
+    externalNonceConfirmationMs = 120_000,
+    onExternalNonceSuperseded,
   } = options;
 
   for (const value of [
@@ -245,6 +278,7 @@ export function createTransactionSender(
     retryDelayMs,
     rpcTimeoutMs,
     replacementAfterMs,
+    externalNonceConfirmationMs,
   ]) {
     if (!Number.isSafeInteger(value) || value < 0)
       throw new RangeError('交易发送器的数字配置必须为非负安全整数');
@@ -269,42 +303,90 @@ export function createTransactionSender(
     }
   })();
   const from = account.address;
-  const rpc = createPublicClient({
-    transport: http(rpcUrl, { retryCount: 0, timeout: rpcTimeoutMs }),
-  });
+  const endpoints = [
+    ...new Set([rpcUrl, ...(fallbackRpcUrl ? [fallbackRpcUrl] : [])]),
+  ].map((url) => ({
+    rpc: createPublicClient({
+      transport: http(url, { retryCount: 0, timeout: rpcTimeoutMs }),
+    }),
+    verified: false,
+  }));
+  type Rpc = (typeof endpoints)[number]['rpc'];
 
-  async function retryRpc<T>(
-    call: () => Promise<T>,
-    transactionHash?: Hash,
-  ): Promise<T> {
-    let waitMs = Math.min(retryDelayMs, 2_147_483_647);
-    for (let retry = 0; ; retry++) {
-      try {
-        return await call();
-      } catch (error) {
-        const kind = classifyRpcFailure(error);
-        if (retry >= maxRetries || kind !== 'transient') {
-          // viem 的原始错误可能含 RPC 凭据或已签名的请求体。
-          throw new TransactionRpcError(
-            transactionHash ? 'broadcast' : 'read',
-            kind,
-            transactionHash,
-          );
-        }
-        if (waitMs > 0) await delay(waitMs);
-        waitMs = Math.min(waitMs * 2, 2_147_483_647);
-      }
+  async function invokeRpc<T>(
+    endpoint: (typeof endpoints)[number],
+    call: (rpc: Rpc) => Promise<T>,
+  ) {
+    if (!endpoint.verified) {
+      if ((await endpoint.rpc.getChainId()) !== chainId)
+        throw new TransactionRpcError('read', 'wrong-chain');
+      endpoint.verified = true;
     }
+    return call(endpoint.rpc);
   }
 
-  async function assertRpcChain(): Promise<void> {
-    const connectedChainId = await retryRpc(() => rpc.getChainId());
-    if (chainId !== connectedChainId)
-      throw new Error('交易发送器配置的链 ID 与 RPC 不一致');
+  async function retryRpc<T>(
+    call: (rpc: Rpc) => Promise<T>,
+    {
+      transactionHash,
+      deadline = Infinity,
+      requireAllReceiptMisses = false,
+    }: {
+      transactionHash?: Hash;
+      deadline?: number;
+      requireAllReceiptMisses?: boolean;
+    } = {},
+  ): Promise<T> {
+    let waitMs = Math.min(retryDelayMs, 2_147_483_647);
+    const phase = transactionHash ? 'broadcast' : 'read';
+    for (let retry = 0; retry <= maxRetries && Date.now() < deadline; retry++) {
+      let missingReceipts = 0;
+      for (const [index, endpoint] of endpoints.entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const timer = Number.isFinite(deadline)
+          ? new AbortController()
+          : undefined;
+        try {
+          if (!timer) return await invokeRpc(endpoint, call);
+          return await Promise.race([
+            invokeRpc(endpoint, call),
+            delay(
+              Math.ceil(remaining / (endpoints.length - index)),
+              undefined,
+              { signal: timer.signal },
+            ).then(() => {
+              throw new TransactionRpcError(
+                phase,
+                'transient',
+                transactionHash,
+              );
+            }),
+          ]);
+        } catch (error) {
+          const kind = classifyRpcFailure(error);
+          if (kind === 'receipt-not-found') missingReceipts++;
+          else if (kind !== 'transient')
+            // viem 的原始错误可能含 RPC 凭据或已签名的请求体。
+            throw new TransactionRpcError(phase, kind, transactionHash);
+        } finally {
+          timer?.abort();
+        }
+      }
+      if (
+        missingReceipts > 0 &&
+        (!requireAllReceiptMisses || missingReceipts === endpoints.length)
+      )
+        throw new TransactionRpcError(phase, 'receipt-not-found');
+      if (retry < maxRetries && waitMs > 0 && Date.now() < deadline)
+        await delay(Math.min(waitMs, deadline - Date.now()));
+      waitMs = Math.min(waitMs * 2, 2_147_483_647);
+    }
+    throw new TransactionRpcError(phase, 'transient', transactionHash);
   }
 
   async function getFees(previous?: TransactionFees): Promise<TransactionFees> {
-    const { baseFeePerGas } = await retryRpc(() =>
+    const { baseFeePerGas } = await retryRpc((rpc) =>
       rpc.getBlock({ blockTag: 'latest' }),
     );
     if (baseFeePerGas == null)
@@ -343,17 +425,24 @@ export function createTransactionSender(
 
   async function reconcile(
     record: PendingTransaction,
+    options?: { deadline?: number; requireAllReceiptMisses?: boolean },
   ): Promise<PendingTransaction> {
+    let unknownReceipt: TransactionRpcError | undefined;
     for (const { hash } of record.attempts) {
       let receipt: TransactionReceipt;
       try {
-        receipt = await retryRpc(() => rpc.getTransactionReceipt({ hash }));
+        receipt = await retryRpc(
+          (rpc) => rpc.getTransactionReceipt({ hash }),
+          options,
+        );
       } catch (error) {
-        if (
-          error instanceof TransactionRpcError &&
-          error.kind === 'receipt-not-found'
-        )
-          continue;
+        if (error instanceof TransactionRpcError) {
+          if (error.kind === 'receipt-not-found') continue;
+          if (options?.requireAllReceiptMisses && error.kind === 'transient') {
+            unknownReceipt ??= error;
+            continue;
+          }
+        }
         throw error;
       }
       if (receipt.transactionHash !== hash)
@@ -361,6 +450,9 @@ export function createTransactionSender(
       const status = receipt.status === 'success' ? 'confirmed' : 'reverted';
       const resolved: PendingTransaction = {
         ...record,
+        ...(record.externalNonceObservedAt === undefined
+          ? {}
+          : { externalNonceObservedAt: undefined }),
         status,
         receipt,
         attempts: record.attempts.map((attempt) => ({
@@ -371,20 +463,59 @@ export function createTransactionSender(
       await store.update(resolved);
       return resolved;
     }
+    if (unknownReceipt) throw unknownReceipt;
     return record;
+  }
+
+  async function observeExternalNonce(
+    record: PendingTransaction,
+  ): Promise<PendingTransaction> {
+    const { externalNonceObservedAt } = record;
+    const latestNonce = await retryRpc((rpc) =>
+      rpc.getTransactionCount({ address: from, blockTag: 'latest' }),
+    );
+    // 滞后节点可能返回较旧的 nonce，首次观测后继续保留签名保护。
+    if (latestNonce <= record.nonce) return record;
+
+    const now = Date.now();
+    const observedAt = externalNonceObservedAt ?? now;
+    const observed = { ...record, externalNonceObservedAt: observedAt };
+    if (externalNonceObservedAt === undefined) await store.update(observed);
+    if (now - observedAt < externalNonceConfirmationMs) return observed;
+    // 终态需要所有配置节点都确认各哈希缺少回执，节点故障时保留签名保护。
+    const resolved = await reconcile(observed, {
+      requireAllReceiptMisses: true,
+    });
+    if (resolved.status !== 'pending') return resolved;
+    const superseded: PendingTransaction = {
+      ...observed,
+      status: 'superseded_external',
+    };
+    // 先写入可去重的告警。失败时保留待确认记录，恢复流程会再尝试。
+    await onExternalNonceSuperseded?.(superseded);
+    await store.update(superseded);
+    return superseded;
+  }
+
+  function canBroadcast(record: PendingTransaction) {
+    return (
+      record.status === 'pending' &&
+      record.externalNonceObservedAt === undefined
+    );
   }
 
   async function broadcast(
     record: PendingTransaction,
+    deferReceipt = false,
   ): Promise<PendingTransaction> {
     const active = currentAttempt(record);
     try {
       const hash = await retryRpc(
-        () =>
+        (rpc) =>
           rpc.sendRawTransaction({
             serializedTransaction: active.rawTransaction,
           }),
-        active.hash,
+        { transactionHash: active.hash },
       );
       if (hash !== active.hash)
         throw new Error('RPC 返回的广播交易哈希与本地签名不一致');
@@ -396,6 +527,13 @@ export function createTransactionSender(
         // 广播响应丢失或同 nonce 的旧交易抢先上链时，回执仍可能已经存在。
         const resolved = await reconcile(record);
         if (resolved.status !== 'pending') return resolved;
+        if (
+          error instanceof TransactionRpcError &&
+          error.kind === 'nonce-too-low'
+        ) {
+          const observed = await observeExternalNonce(resolved);
+          if (!canBroadcast(observed)) return observed;
+        }
         throw error;
       }
     }
@@ -412,7 +550,7 @@ export function createTransactionSender(
       ],
     };
     await store.update(sent);
-    return reconcile(sent);
+    return deferReceipt ? sent : reconcile(sent);
   }
 
   return {
@@ -421,6 +559,7 @@ export function createTransactionSender(
     async send(
       businessKey: string,
       request: TransactionSenderRequest,
+      { deferReceipt }: TransactionSendOptions = {},
     ): Promise<PendingTransaction> {
       return lock.withLock(from, async () => {
         const existing = await store.findByBusinessKey(businessKey);
@@ -429,8 +568,7 @@ export function createTransactionSender(
             throw new Error('业务键关联的交易链 ID 不匹配');
           return existing;
         }
-        await assertRpcChain();
-        const nonce = await retryRpc(() =>
+        const nonce = await retryRpc((rpc) =>
           rpc.getTransactionCount({ address: from, blockTag: 'pending' }),
         );
         const reserved = await store.findByNonce(from, nonce);
@@ -444,7 +582,7 @@ export function createTransactionSender(
         const fees = await getFees();
         const gas =
           request.gas ??
-          (await retryRpc(() =>
+          (await retryRpc((rpc) =>
             rpc.estimateGas({ account: from, to, data, value, ...fees }),
           ));
         const attempt = await sign({ to, data, value, nonce, gas }, fees);
@@ -457,22 +595,23 @@ export function createTransactionSender(
           attempts: [attempt],
         };
         await store.insert(record);
-        return broadcast(record);
+        return broadcast(record, deferReceipt);
       });
     },
 
     async resume(businessKey: string): Promise<PendingTransaction | undefined> {
       return lock.withLock(from, async () => {
-        const record = await store.findByBusinessKey(businessKey);
+        let record = await store.findByBusinessKey(businessKey);
         if (!record) return undefined;
         if (record.chainId !== chainId)
           throw new Error('业务键关联的交易链 ID 不匹配');
         if (record.status !== 'pending') return record;
         if (!isAddressEqual(record.from, from))
           throw new Error('待确认交易的发送地址不匹配');
-        await assertRpcChain();
-        const resolved = await reconcile(record);
-        if (resolved.status !== 'pending') return resolved;
+        record = await reconcile(record);
+        if (record.status !== 'pending') return record;
+        record = await observeExternalNonce(record);
+        if (!canBroadcast(record)) return record;
 
         const active = currentAttempt(record);
         const pastDeadline =
@@ -500,6 +639,11 @@ export function createTransactionSender(
         }
         const { to, data, value, gas, accessList } = transaction;
         const fees = await getFees(active);
+        // 提价前重新核对回执与链上 nonce，避免已消耗的 nonce 再签名。
+        record = await reconcile(record);
+        if (record.status !== 'pending') return record;
+        record = await observeExternalNonce(record);
+        if (!canBroadcast(record)) return record;
         const attempt = await sign(
           { to, data, value, gas, accessList, nonce: record.nonce },
           fees,
@@ -511,6 +655,37 @@ export function createTransactionSender(
         };
         await store.update(replacement);
         return broadcast(replacement);
+      });
+    },
+
+    async waitForReceipt(businessKey, timeoutMs) {
+      if (
+        !Number.isSafeInteger(timeoutMs) ||
+        timeoutMs < 0 ||
+        timeoutMs > 2_147_483_647
+      )
+        throw new RangeError('等待回执时限必须为非负整数毫秒数');
+      const deadline = Date.now() + timeoutMs;
+      return lock.withLock(from, async () => {
+        let record = await store.findByBusinessKey(businessKey);
+        if (!record || record.status !== 'pending') return record;
+        if (record.chainId !== chainId || !isAddressEqual(record.from, from))
+          throw new Error('待确认交易的链 ID 或发送地址不匹配');
+        while (Date.now() < deadline) {
+          try {
+            record = await reconcile(record, { deadline });
+            if (record.status !== 'pending') return record;
+          } catch (error) {
+            if (
+              !(error instanceof TransactionRpcError) ||
+              error.kind !== 'transient'
+            )
+              throw error;
+          }
+          const remaining = deadline - Date.now();
+          if (remaining > 0) await delay(Math.min(200, remaining));
+        }
+        return record;
       });
     },
   };

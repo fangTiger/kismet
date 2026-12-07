@@ -29,12 +29,17 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | `BADGE_SIGNER_PRIVATE_KEY` | 是 | 发布签名者 | 独立演练签名者，限本分支 | 留空 |
 | `FINALISER_SAFE_ADDRESS` | 否 | 发布终裁 Safe | 演练终裁 Safe | 可沿用 Preview 配置 |
 | `RESTRICTED_COUNTRIES` | 否 | 逗号分隔国家代码，默认 `US` | 同口径 | 同口径 |
+| `TERMS_VERSION`、`TERMS_CONTENT_HASH` | 否 | 当前官方条款版本及 `0x` 开头的 32 字节内容哈希，缺任一值时拒绝条款同意 | 配置当前演练条款 | 与演练读口径一致 |
 | `ADMIN_SIWE_URI` | 否 | 后台实际访问的 HTTPS URI | 演练后台固定的 HTTPS URI | 留空 |
 | `ADMIN_ALLOWED_ADDRESSES` | 否 | 逗号分隔的运营 EOA 白名单 | 演练 EOA 白名单 | 留空 |
 | `ARC_TESTNET_RPC_URL`、`ARC_TESTNET_FALLBACK_RPC_URL` | 含凭据时是 | 可选主备 RPC，主地址默认 Arc 公共 RPC | 可选独立配额 | 公共 RPC 或单独的读配额 |
+| `ARC_RPC_URL`、`ARC_RPC_FALLBACK_URL` | 含凭据时是 | 可选运营主备 RPC，优先于对应的 `ARC_TESTNET_*` 变量 | 可选演练独立配额 | 留空 |
+| `TX_EXTERNAL_NONCE_CONFIRMATION_MS` | 否 | 外部 nonce 消耗确认期，默认 120000 毫秒 | 可选演练覆盖 | 留空 |
+| `RESOLUTION_RECEIPT_WAIT_MS` | 否 | 判定提交的回执等待预算，默认 8000 毫秒，取值 0 至 8000 | 可选演练覆盖 | 留空 |
 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID` | 是 | 可选，同时设置才推送 | 留空，查演练后台告警 | 留空 |
 | `MARKET_OPEN_LEAD_SECONDS`、`SAFE_FINALISE_BATCH_SIZE` | 否 | 开市提前秒数，默认 7200。单批终裁市场数，默认且最多 10 | 可选演练覆盖 | 留空 |
 | `INDEX_SEGMENT_SIZE`、`INDEX_RECEIPT_MAX_BLOCKS` | 否 | 索引分段默认 500 区块，即时回补上限默认 5000 区块 | 可选演练覆盖 | 按读环境默认值 |
+| `SCHEDULE_INDEX_LEASE_WAIT_MS` | 否 | 调度索引的租约重试预算，默认 15000 毫秒，可配 10000 至 20000 | 可选演练覆盖 | 留空 |
 | `MONITOR_MIN_WALLET_USDC` | 否 | 热钱包告警阈值，默认 `100000000`（100 USDC） | 可选演练阈值 | 留空 |
 | `MONITOR_INDEX_DELAY_MS`、`MONITOR_PENDING_TIMEOUT_MS`、`ALERT_COOLDOWN_MS` | 否 | 分别默认 30 分钟、15 分钟、60 分钟，单位毫秒 | 可选演练阈值 | 留空 |
 | `MONITOR_ROLE_ALLOWLIST`、`MONITOR_EXPECTED_BADGE_SIGNER` | 否 | 可选角色名单覆盖（`[{contract, role, accounts}]`）和预期徽章签名者地址 | 用演练地址 | 留空 |
@@ -43,7 +48,7 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | `VERCEL`、`VERCEL_ENV`、`VERCEL_GIT_COMMIT_REF` | 否 | Vercel 注入，环境为 `production` | Vercel 注入，环境为 `preview`，分支为 `staging` | Vercel 注入，环境为 `preview` |
 | `TRUST_PROXY` | 否 | Vercel 使用平台地址头 | 同左 | 同左 |
 
-本地仅在可信反向代理已清洗转发头时设置 `TRUST_PROXY=true`。Circle App ID 和 API Key 由 [add-web-app](../../openspec/changes/add-web-app/proposal.md) 接入，当前链下服务没有对应环境变量。接入后把演练凭据限定在 `staging`，API Key 存为服务端 Secret。Safe owner 与执行者私钥仅由操作者在本机执行 Safe 交易时注入。
+本地仅在可信反向代理已清洗转发头时设置 `TRUST_PROXY=true`。后台 SIWE 的 nonce 和 login 接口分别按 IP 每分钟最多接受 30 次请求。Circle App ID 和 API Key 由 [add-web-app](../../openspec/changes/add-web-app/proposal.md) 接入，当前链下服务没有对应环境变量。接入后把演练凭据限定在 `staging`，API Key 存为服务端 Secret。Safe owner 与执行者私钥仅由操作者在本机执行 Safe 交易时注入。
 
 | 使用位置 | 名称 | 敏感 | 用途 |
 | --- | --- | --- | --- |
@@ -63,17 +68,19 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 
 Hobby 的触发抖动窗口为 15 分钟。按 31 天估算两条调度共 4464 次，团队每计费周期有 5000 次额度，手动执行和团队其他调度也计入。列表与历史通常在发布约 30 分钟、演练约 45 分钟内追上链头，实际还受索引积压、函数耗时、缓存和 RPC 影响。用 `/api/status` 的 `indexedBlock`、`headBlock`、`indexLagSeconds`、`lastSuccessfulScheduleAt` 判断当前水位。 [Vercel Schedules 限额](https://vercel.com/docs/schedules/limits)
 
-路径调度通过 `Authorization: Bearer <CRON_SECRET>` 鉴权。Production 收到 `lane=staging`、Preview 收到其他 lane 或缺少 lane 时，直接返回空的 204。正确 lane 还要通过鉴权和分支检查。调度依次处理索引及回执队列、开市和结算及判定审计、监控、周 XP。该路由最大执行时长为 300 秒。遇到 202（租约忙）时看下一轮及心跳，遇到 503 时检查失败阶段。 [Vercel 路径调度鉴权](https://vercel.com/docs/schedules/handle-runs#path-targets)
+路径调度通过 `Authorization: Bearer <CRON_SECRET>` 鉴权。Production 收到 `lane=staging`、Preview 收到其他 lane 或缺少 lane 时，直接返回空的 204。正确 lane 还要通过鉴权和分支检查。调度依次处理索引及回执队列、开市和结算及判定审计、监控、周 XP。该路由最大执行时长为 300 秒。遇到 202 时说明整轮调度租约被占用，遇到 503 时检查失败阶段。 [Vercel 路径调度鉴权](https://vercel.com/docs/schedules/handle-runs#path-targets)
 
-交易确认后将哈希提交给 `POST /api/index/receipt`。200 返回已索引区块，刷新支持 `minBlock` 的查询时带上该值。202 表示入队，通过 `GET /api/index/receipt/<hash>` 查询，变为 `indexed` 后刷新。价格、余额、实时持仓和授权额度以链上查询为准，客户端可经 `/api/rpc` 读链。
+索引步骤遇到索引租约占用时，在预算内等待并重试。等待结束仍未取得租约时，该步骤记为跳过，后续步骤继续。除租约占用外，其余步骤均成功就更新 `lastSuccessfulScheduleAt`。索引水位和索引延迟单独反映数据新鲜度。
+
+交易确认后将哈希提交给 `POST /api/index/receipt`。200 返回已索引区块，刷新支持 `minBlock` 的查询时带上该值。202 表示入队，通过 `GET /api/index/receipt/<hash>` 查询，变为 `indexed` 后刷新。价格、余额、实时持仓和授权额度以链上查询为准，客户端可经 `/api/rpc` 读链。代理支持四种区块标签 `latest`、`pending`、`safe`、`finalized`，也接受链头及其之前 1000 块内的十六进制区块号。`eth_call` 的 `data` 和 `input` 各限 8 KiB。
 
 ## 运营与告警
 
 1. **开市。** 使用白名单 EOA 按 SIWE 流程登录，向 `POST /api/admin/questions` 录入题目。核对链上标题唯一、中英标题、2 至 32 个结果、开盘和截止时间、判定依据、统一且为 tick 整数倍的种子 OT 及 USDC 支出上限。设为 `scheduled` 后，下一轮调度在开市提前量内精确授权并创建市场。用题库记录和链上回执核对 `questionId`、市场地址与交易哈希。余额告警时检查原生 Gas 和 ERC-20 USDC，再处理待开市题目。
-2. **判定。** 市场截止后，向 `POST /api/admin/resolutions/preview` 提交题目、获胜结果和证据 URI，核对预览快照。确认后向 `POST /api/admin/resolutions` 发送 `{input, confirmation}`，服务会立即提交交易。改判或撤销同样先重新预览，核对剩余改判次数与争议截止。保存交易哈希、证据和争议窗口截止时间。
+2. **判定。** 市场截止后，向 `POST /api/admin/resolutions/preview` 提交题目、获胜结果和证据 URI，核对预览快照。确认后向 `POST /api/admin/resolutions` 发送 `{input, confirmation}`，服务会立即提交交易并短暂等待回执。确认时立即记录并返回争议窗口截止时间，等待超时则返回 `pending`。改判或撤销同样先重新预览，核对剩余改判次数与争议截止。
 3. **终裁。** 争议窗口结束后，调用 `GET /api/admin/finalisations` 获取 Safe 批次。每笔先以 Safe 地址模拟，成功的市场最多十个。核对每个题目和证据、Safe 地址、nonce、`safeTxHash`，以及 MultiSendCallOnly v1.4.1 目标地址。用导出的 `contracts/script/safe-exec.sh --operation delegatecall` 命令，保留 `--expect-safe-nonce` 和 `--expect-safe-tx-hash`，在本机先追加 `--dry-run` 检查，再由两名 owner 签名并由有 Gas 的执行者执行。nonce 或市场集合变化时用 `?previousSafeTxHash=<旧哈希>` 重新导出和签名。最终核对同一哈希的 `ExecutionSuccess` 与所有市场的 `Finalise` 日志。 [Safe 脚本与管理员移交](../../contracts/README.md#safe-接受-arc-发布版管理员移交)
 4. **超时结算。** 市场截止满 7 天、当前未判定，且撤销判定后的争议窗口也已结束时，调度用热钱包发送 `settleTimeout`。检查回执里的 `TimeoutSettled`、`Finalise` 和市场状态。若仍等待，依次核对链上时间、索引游标、钱包资金、待确认交易及调度告警。
-5. **告警。** 查询 `GET /api/admin/alerts`，按类型和对象查看详情和合并次数。偿付不足时按相同区块核对市场 USDC 余额、`totalMarketCap` 与异常转账，RPC 读取失败按未知状态排查。升级、角色变更和异常改判应核对链上交易及 Safe 批准记录。心跳异常时检查 `/api/status`、Vercel Schedules 执行记录、函数日志、RPC 与 Neon。待确认告警先核对业务键、nonce 和回执，再由发送器继续同一笔交易。处理后调用 `POST /api/admin/alerts/<id>/acknowledge` 留审计。
+5. **告警。** 查询 `GET /api/admin/alerts`，按类型和对象查看详情和合并次数。监控还会按索引游标区块核对未结清市场的 `USDC 余额 − totalMarketCap = 外部转入 − 清扫`，差额告警包含市场和区块，RPC 失败按未知状态排查。升级、角色变更和异常改判应核对链上交易及 Safe 批准记录。心跳异常时检查 `/api/status`、Vercel Schedules 执行记录、函数日志、RPC 与 Neon。待确认交易先核对业务键、nonce 和回执。出现 `superseded_external` 时人工核查钱包的库外交易与相关业务，发送器可继续使用后续 nonce。处理后调用 `POST /api/admin/alerts/<id>/acknowledge` 留审计，同一告警复发时会重新列为未确认。
 
 ### 热钱包失陷
 
@@ -87,7 +94,7 @@ Hobby 的触发抖动窗口为 15 分钟。按 31 天估算两条调度共 4464 
 
 ## 备份与恢复
 
-[备份工作流](../../.github/workflows/backup.yml) 每周一 03:23 UTC 执行，也可在默认分支手动触发。使用与生产服务器同主版本的 `pg_dump` 生成数据 SQL，覆盖 `question_bank`、`invite_code`、`invitation`、`terms_consent`、`audit_log`、`rule_version`、`xp_week_snapshot`、`xp_week_result`、`alert` 及其相关序列。专用角色需要数据库 `CONNECT`、`public` schema 的 `USAGE`、这九张表的 `SELECT`，以及 `alert_id_seq` 和 `audit_log_id_seq` 的 `SELECT`。工作流用固定 SHA-256 校验官方 age v1.4.0 发布包，SQL 直接流入加密进程。仅上传 `.sql.age`，保留 90 天。`admin_session` 和临时运行状态无需恢复。
+[备份工作流](../../.github/workflows/backup.yml) 每周一 03:23 UTC 执行，也可在默认分支手动触发。使用与生产服务器同主版本的 `pg_dump` 生成数据 SQL，覆盖 `question_bank`、`invite_code`、`invitation`、`terms_consent`、`audit_log`、`rule_version`、`xp_week_snapshot`、`xp_week_result`、`alert`、`pending_tx`、`transaction_attempt` 及其相关序列。发送记录保留原始签名交易、哈希、费用、nonce、发送时间和完整替换关系。专用角色需要数据库 `CONNECT`、`public` schema 的 `USAGE`、这十一张表的 `SELECT`，以及 `alert_id_seq` 和 `audit_log_id_seq` 的 `SELECT`。工作流用固定 SHA-256 校验官方 age v1.4.0 发布包，SQL 直接流入加密进程。仅上传 `.sql.age`，保留 90 天。`admin_session` 和临时运行状态无需恢复。
 
 恢复需使用来自可信工作流的制品、Node.js、age ≥ 1.3、与备份兼容的 `psql`，以及本机 `~/.kismet/backup.key`。每次 schema 变更后，将最近一次备份导入一个独立的空 Neon 分支数据库演练。先在 Neon 控制台核对目标主机、分支和库名，再通过本机的秘密管理器注入 `RESTORE_DATABASE_URL`，并将 `RESTORE_PRODUCTION_HOST` 设置为**当前**生产库直连主机名。保管私钥时使用文件权限 0600。从仓库根目录运行：
 
@@ -96,9 +103,9 @@ DATABASE_URL="$RESTORE_DATABASE_URL" pnpm --filter web exec drizzle-kit migrate
 bash scripts/restore-backup.sh /path/to/kismet-production.sql.age
 ```
 
-脚本先完整解密，再在同一数据库事务内锁定并检查目标表为空，然后导入。备份记录来源端点，脚本会拒绝来源端点和当前生产主机，并识别 Neon 直连与连接池主机别名。只有明确批准的生产灾难恢复才可加 `--confirm-production`，且仍须使用已迁移的空目标库。上线前核对九表记录数、邀请和 XP 外键、代表性题目和条款记录、告警确认状态及两个自增序列。恢复库须与在线演练库隔离。
+脚本先完整解密，再在同一数据库事务内锁定并检查目标表为空，然后导入。备份记录来源端点，脚本会拒绝来源端点和当前生产主机，并识别 Neon 直连与连接池主机别名。只有明确批准的生产灾难恢复才可加 `--confirm-production`，且仍须使用已迁移的空目标库。上线前核对十一张表的记录数、邀请和 XP 外键、运营交易替换链、代表性题目和条款记录、告警确认状态及两个自增序列。恢复库须与在线演练库隔离。
 
-索引从部署记录的 `startBlock` 增量回补，直至游标追上链头。已有原始事件和游标时可用 `pnpm --filter web reindex` 重放派生数据。启用热钱包前核对旧库的 `pending_tx`、`transaction_attempt` 与链上交易和 nonce，避免恢复后误发仍未确认的运营交易。
+索引从部署记录的 `startBlock` 增量回补，直至游标追上链头。已有原始事件和游标时可用 `pnpm --filter web reindex` 重放派生数据。启用热钱包前核对恢复后的 `pending_tx`、`transaction_attempt` 与链上交易和 nonce。恢复早期未覆盖发送记录的制品时，须从原库核对并补齐发送记录后再启用热钱包。
 
 ## 部署步骤
 
