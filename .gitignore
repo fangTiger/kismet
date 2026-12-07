@@ -1,6 +1,7 @@
 # 依赖与构建产物
 node_modules/
 .next/
+/apps/web/next-env.d.ts
 out/
 dist/
 build/

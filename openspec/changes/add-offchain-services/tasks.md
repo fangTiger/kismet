@@ -1,9 +1,9 @@
 ## 1. Monorepo 与 SDK
 
-- [ ] 1.1 pnpm workspace、TypeScript、ESLint、Vitest；`apps/web`（Next.js 16）与 `packages/kismet-sdk` 骨架；Node ≥ 22（主持人负责 `pnpm install`）
-- [ ] 1.2 kismet-sdk：Arc 链配置（主备 RPC）；由部署记录与 ABI 生成发布/演练两套类型化地址与 ABI；6/18 位金额、时间、位掩码工具；单元测试
-- [ ] 1.3 kismet-sdk：TS 版 PowerMath（边际价格、买卖报价）并与链上 `simMarginalPrice`/报价对拍（anvil）
-- [ ] 1.4 kismet-sdk：服务端交易签名与发送（签名落库回调、同一原始交易重发、提价替换、费用策略、瞬时错误分类）；anvil 故障注入测试
+- [x] 1.1 pnpm workspace、TypeScript、ESLint、Vitest；`apps/web`（Next.js 16）与 `packages/kismet-sdk` 骨架；Node ≥ 22（主持人负责 `pnpm install`）
+- [x] 1.2 kismet-sdk：Arc 链配置（主备 RPC）；由部署记录与 ABI 生成发布/演练两套类型化地址与 ABI；6/18 位金额、时间、位掩码工具；单元测试
+- [x] 1.3 kismet-sdk：TS 版 PowerMath（边际价格、买卖报价）并与链上 `simMarginalPrice`/报价对拍（anvil）
+- [x] 1.4 kismet-sdk：服务端交易签名与发送（签名落库回调、同一原始交易重发、提价替换、费用策略、瞬时错误分类）；anvil 故障注入测试
 
 ## 2. 数据库
 
