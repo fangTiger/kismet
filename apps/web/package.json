@@ -1,11 +1,14 @@
 {
-  "name": "kismet-web",
+  "name": "web",
   "version": "0.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "next build",
-    "test": "vitest run --passWithNoTests",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "test": "pnpm --filter kismet-sdk build && vitest run --exclude '**/*.integration.test.ts'",
+    "typecheck": "pnpm --filter kismet-sdk build && tsc --noEmit -p tsconfig.json",
+    "test:integration": "pnpm --filter kismet-sdk build && vitest run test/indexer.integration.test.ts",
+    "reindex": "pnpm --filter kismet-sdk build && tsx scripts/reindex.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
