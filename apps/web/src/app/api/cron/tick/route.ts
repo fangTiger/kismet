@@ -9,6 +9,15 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function GET(request: Request) {
+  const environment = process.env.VERCEL_ENV;
+  const stagingLane =
+    new URL(request.url).searchParams.get('lane') === 'staging';
+  if (
+    (environment === 'production' && stagingLane) ||
+    (environment === 'preview' && !stagingLane)
+  )
+    return new Response(null, { status: 204 });
+
   const secret = process.env.CRON_SECRET;
   const authorization = request.headers.get('authorization');
   const digest = (value: string) => createHash('sha256').update(value).digest();

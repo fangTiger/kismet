@@ -15,6 +15,7 @@ const descriptions: Record<number, string> = {
   200: '成功',
   201: '已创建',
   202: '已接受',
+  204: '已跳过调度',
   400: '请求无效',
   401: '需要认证或签名无效',
   403: '权限不足或当前部署只读',
@@ -57,7 +58,9 @@ export function createOpenApiDocument(): ReturnType<
           status,
           {
             description: descriptions[status],
-            content: json(responseByStatus?.[status] ?? response),
+            ...(status !== 204 && {
+              content: json(responseByStatus?.[status] ?? response),
+            }),
           },
         ] as const,
     );

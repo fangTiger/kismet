@@ -271,8 +271,11 @@ const tickFailed = z.object({
 export const cronTickEndpoint = {
   path: '/api/cron/tick',
   method: 'get',
+  query: z.object({
+    lane: z.string().optional().describe('staging 调度使用 staging'),
+  }),
   response: z.discriminatedUnion('status', [tickSuccess, tickBusy, tickFailed]),
-  success: [200, 202],
+  success: [200, 202, 204],
   errors: [401, 403, 503],
   responseByStatus: {
     200: tickSuccess,

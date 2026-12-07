@@ -1,0 +1,83 @@
+name: 生产数据库加密备份
+
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: 安装并校验 age
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=age-v1.4.0-linux-amd64.tar.gz
+          # 摘要来自 FiloSottile/age v1.4.0 官方发布页。
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --output "$archive" "https://github.com/FiloSottile/age/releases/download/v1.4.0/$archive"
+          printf '%s  %s\n' '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd' "$archive" |
+            sha256sum --check --status
+          tar -xzf "$archive" age/age
+          printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: 选择与生产库同主版本的 PostgreSQL 客户端
+        shell: bash
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          source scripts/backup-common.sh
+          backup_endpoint BACKUP_DATABASE_URL direct >/dev/null
+          if ! version=$(psql --dbname="$BACKUP_DATABASE_URL" -XwqAt -c 'SHOW server_version_num' 2>/dev/null) ||
+              [[ ! $version =~ ^[0-9]{6}$ ]]; then
+            printf '%s\n' '无法读取备份数据库版本。请核对直连地址及权限。' >&2
+            exit 1
+          fi
+          major=$((10#$version / 10000))
+          client_dir="/usr/lib/postgresql/$major/bin"
+          if [[ ! -x "$client_dir/pg_dump" ]]; then
+            key="$RUNNER_TEMP/postgresql-archive.asc"
+            curl --proto '=https' --fail --silent --show-error --output "$key" \
+              https://www.postgresql.org/media/keys/ACCC4CF8.asc
+            fingerprint=$(gpg --batch --show-keys --with-colons "$key" |
+              awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }')
+            [[ $fingerprint == B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ]]
+            sudo install -m 0644 "$key" /usr/share/keyrings/kismet-postgresql.asc
+            printf '%s\n' 'deb [signed-by=/usr/share/keyrings/kismet-postgresql.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' |
+              sudo tee /etc/apt/sources.list.d/kismet-postgresql.list >/dev/null
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends "postgresql-client-$major"
+          fi
+          printf '%s\n' "$client_dir" >> "$GITHUB_PATH"
+
+      - name: 导出并加密
+        shell: bash
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+        run: bash scripts/export-backup.sh "$RUNNER_TEMP/kismet-production.sql.age"
+
+      - name: 上传加密制品
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kismet-production-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kismet-production.sql.age
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90

@@ -1,0 +1,70 @@
+import { createOpenApiDocument } from 'kismet-api/openapi';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { withDb } from '../../../../server/db/client';
+import { GET } from './route';
+
+vi.mock('../../../../server/db/client', () => ({ withDb: vi.fn() }));
+
+const secret = 'test-cron-secret';
+
+function request(query: string, token?: string) {
+  return new Request(`https://example.test/api/cron/tick${query}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+}
+
+beforeEach(() => {
+  vi.stubEnv('CRON_SECRET', secret);
+  vi.mocked(withDb).mockResolvedValue({ status: 'busy' });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.clearAllMocks();
+});
+
+it.each([
+  ['production', undefined, '?lane=staging'],
+  ['preview', 'staging', ''],
+  ['preview', 'feature', '?lane=other'],
+])('%s 部署跳过错 lane 的请求', async (environment, branch, query) => {
+  vi.stubEnv('VERCEL_ENV', environment);
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
+  const response = await GET(request(query, secret));
+  expect(response.status).toBe(204);
+  expect(await response.text()).toBe('');
+  expect(withDb).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['production', undefined, ''],
+  ['preview', 'staging', '?lane=staging'],
+])(
+  '%s 部署对正确 lane 仍要求 Bearer 凭据',
+  async (environment, branch, query) => {
+    vi.stubEnv('VERCEL_ENV', environment);
+    vi.stubEnv('VERCEL_GIT_COMMIT_REF', branch);
+    expect((await GET(request(query))).status).toBe(401);
+    expect((await GET(request(query, 'wrong'))).status).toBe(401);
+    expect(withDb).not.toHaveBeenCalled();
+    expect((await GET(request(query, secret))).status).toBe(202);
+    expect(withDb).toHaveBeenCalledOnce();
+  },
+);
+
+it('普通 Preview 即使请求 staging lane 也无权执行', async () => {
+  vi.stubEnv('VERCEL_ENV', 'preview');
+  vi.stubEnv('VERCEL_GIT_COMMIT_REF', 'feature');
+  expect((await GET(request('?lane=staging', secret))).status).toBe(403);
+  expect(withDb).not.toHaveBeenCalled();
+});
+
+it('调度契约声明 lane 和空响应 204', () => {
+  const operation = createOpenApiDocument().paths?.['/api/cron/tick']?.get;
+  expect(operation?.parameters).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'lane', in: 'query' }),
+    ]),
+  );
+  expect(operation?.responses?.['204']).toEqual({ description: '已跳过调度' });
+});
