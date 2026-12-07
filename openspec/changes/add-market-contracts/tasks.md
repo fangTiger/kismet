@@ -4,7 +4,7 @@
 - [x] 1.2 按 design D1 清单复制 42 V2 源码到 `contracts/src/ft/`（只含 PowerMath.sol 与 RedeemMath，不含 V2 版本；保留 Multicallbackable.sol 及其 GPL-2.0-or-later 头），保留逐文件许可头，修改文件标注"Modified by Kismet"；确认不含 V1、ClockCurve、UMA/Cournot adaptor、AncillaryData、ActionFromInitiator
 - [x] 1.3 切除 V1 依赖：删除 `FTRouterV2`、`FTDisputeRegistry` 的 V1 构造参数、导入与分支（不使用占位地址），`forge build` 通过；补测试覆盖去 V1 后的交易、批量领奖、争议登记与查询
 - [x] 1.4 添加 `contracts/LICENSE`（GPL-3.0-or-later）与 `contracts/README.md`（来源、修改说明、构建与测试命令）
-- [ ] 1.5 Arc 测试网环境实测脚本：瞬态存储（`ReentrancyGuardTransient`）、USDC ERC-20 转账、`maxFeePerGas ≥ 20 Gwei` 发送；结论写入 README（不支持瞬态存储则改用普通存储锁）
+- [x] 1.5 Arc 测试网环境实测：瞬态存储和 USDC ERC-20 转账成功，发布部署回执的实际 Gas 单价为 30 gwei。README 已记录交易哈希、Foundry 限制及 Cast 复测命令。
 
 ## 2. 42 原有行为的特征测试（改代码前）
 

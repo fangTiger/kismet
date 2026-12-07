@@ -6,7 +6,7 @@
 
 - `src/ft/` 保存 42 V2 市场、Controller、Router、PowerCurve、争议登记、Lens 和所需依赖。
 - `src/probe/` 保存 Arc 测试网瞬态存储探测合约。
-- `script/` 保存 Foundry 脚本。
+- `script/` 保存 Foundry 部署与核对脚本，以及 Cast 演练和 Safe 执行工具。
 - `lib/` 保存锁定版本的第三方依赖。
 
 ## 与 42 上游的差异
@@ -27,21 +27,95 @@ forge test
 
 ## Arc 测试网探测
 
-设置 `ARC_TESTNET_RPC_URL` 为 Arc 测试网 RPC 地址，并在本地环境设置 `PRIVATE_KEY`。该私钥对应的测试账户需要有足够的测试 USDC 支付 Gas 和转账。将示例收款地址替换成自己控制的另一个测试账户。
+**1.5 项实测结论（2026-12-07，主持人验证）**
 
-```sh
+- Arc 支持 `ReentrancyGuardTransient`。探测合约 `0x903d20e6a7523012f7bd422fd4e8f356d90cea91` 的 `checkTransientStorage()` 调用成功，交易 `0x505ab34bffdaa7c837583bca687aecda2cfe0f34498322568e850f3498a839c7`。
+- Arc USDC 的 ERC-20 转账可通过 `cast send` 执行，成功交易 `0x4a1097d357e3e1dfb0a77599ed989e96d2e3c3a8ba4608965027dd71ba45dacc`。
+- `forge script` 的本地 EVM 模拟在 USDC 的 `transfer` 或 `transferFrom` 访问 Arc 原生预编译 `0x1800000000000000000000000000000000000000` 时以 `StackUnderflow` 回退。开市、买卖和领奖使用 `cast send`。`forge create` 在 Arc RPC 返回 `method not supported (-32601)`，部署单个合约可用 `cast send --create <bytecode>`。
+- Arc 发布部署的本地广播回执记录了 30 gwei 的实际 Gas 单价。以下 Cast 示例沿用 30 gwei，可按 RPC 当前报价调整。
+
+复测时由主持人提供 `ARC_TESTNET_RPC_URL`、有测试 USDC 的 `PRIVATE_KEY` 对应账户，以及自有测试收款地址 `PROBE_RECIPIENT`。
+
+```bash
 cd contracts
-recipient='替换成测试网收款地址'
-forge script script/ArcEnvProbe.s.sol:ArcEnvProbe \
-  --sig 'run(address)' "$recipient" \
-  --rpc-url "$ARC_TESTNET_RPC_URL" --broadcast --slow --with-gas-price 20gwei
-cast call 0x3600000000000000000000000000000000000000 \
-  'balanceOf(address)(uint256)' "$recipient" --rpc-url "$ARC_TESTNET_RPC_URL"
+export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
+usdc=0x3600000000000000000000000000000000000000
+probe_init=$(forge inspect --offline src/probe/ArcTransientStorageProbe.sol:ArcTransientStorageProbe bytecode)
+probe=$(cast send --rpc-url "$RPC_URL" --private-key "$PRIVATE_KEY" --json --create "$probe_init" \
+  | jq -er 'select(.status == "0x1") | .contractAddress')
+cast send --rpc-url "$RPC_URL" --private-key "$PRIVATE_KEY" "$probe" 'checkTransientStorage()'
+cast send --rpc-url "$RPC_URL" --private-key "$PRIVATE_KEY" "$usdc" \
+  'transfer(address,uint256)' "$PROBE_RECIPIENT" 10000
+cast call --rpc-url "$RPC_URL" "$usdc" 'balanceOf(address)(uint256)' "$PROBE_RECIPIENT"
 ```
 
-脚本部署探测合约并调用一次 `checkTransientStorage`，在锁有效期间读取其值。脚本再通过 `0x3600000000000000000000000000000000000000` 的 USDC ERC-20 接口转出 0.01 USDC，读取并检查模拟交易前后的收款余额。广播交易时需用 `--with-gas-price` 将 `maxFeePerGas` 设为至少 20 gwei。链上实测以广播回执及收款地址的链上余额为准。
+### Safe 接受 Arc 发布版管理员移交
 
-结论：待实测
+现有发布记录为 `deployments/5042002.json`，管理方为 2/3 Safe `0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf`。主持人应通过本机环境注入任意两名当前 owner 的私钥，以及能支付 Gas 的执行者私钥。以下示例使用 `SAFE_OWNER_1_PRIVATE_KEY`、`SAFE_OWNER_2_PRIVATE_KEY` 和 `SAFE_EXECUTOR_PRIVATE_KEY`。也可以用第三名 owner 的 `SAFE_OWNER_3_PRIVATE_KEY` 替换其中一位。执行者可以是其中一名 owner。
+
+在 `contracts/` 运行下列命令。第一条链上核对会列出各合约的接受时间。主持人记录的最早操作时间为 **2026-12-08 10:12（北京时间）**，广播前以各合约的链上时间为准。
+
+```bash
+export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
+test "$(cast chain-id --rpc-url "$RPC_URL")" = 5042002
+forge script script/Verify.s.sol:Verify --sig 'intermediate()' --rpc-url "$RPC_URL" --offline
+
+release=deployments/5042002.json
+safe=$(jq -er '.config.highPriv' "$release")
+accept=$(cast calldata 'acceptDefaultAdminTransfer()')
+safe_args=(--rpc-url "$RPC_URL" --safe "$safe" --owner-key SAFE_OWNER_1_PRIVATE_KEY
+  --owner-key SAFE_OWNER_2_PRIVATE_KEY --executor-key SAFE_EXECUTOR_PRIVATE_KEY)
+
+# 可选，预览 Controller 这笔交易的 Safe 哈希与两段签名。
+script/safe-exec.sh "${safe_args[@]}" --to "$(jq -er '.addresses.controller' "$release")" --data "$accept" --dry-run
+
+# 到达各合约的链上接受时间后，依次广播。已接受的合约会跳过。
+(
+  set -e
+  for name in controller router adaptor badge; do
+    target=$(jq -er --arg name "$name" '.addresses[$name]' "$release")
+    admin=$(cast call --rpc-url "$RPC_URL" "$target" 'defaultAdmin()(address)')
+    if [ "$admin" = "$safe" ]; then continue; fi
+    script/safe-exec.sh "${safe_args[@]}" --to "$target" --data "$accept"
+  done
+)
+forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
+```
+
+`safe-exec.sh` 默认发送零金额的 Safe 调用。`--value` 指定 Safe 从自身余额转出的金额，单位是 wei。实发时工具校验外层交易状态和同一 Safe 交易哈希的 `ExecutionSuccess`。如果显示 `ExecutionFailure` 或交易回退，先核对目标、当前权限与 Safe nonce，再重试。
+
+### Arc Cast 演练
+
+演练读取 `deployments/5042002.drill.json`。若该记录尚未准备，由主持人使用[部署变量](#环境变量)配置单独演练部署。在已有演练部署时直接从阶段 1 开始。`Deploy` 脚本用于部署及注册，市场操作走 Cast。
+
+```bash
+# 在 contracts/ 运行。部署前设置 PRIVATE_KEY、HIGH_PRIV、HOT_WALLET、TREASURY、INTEGRATOR 和 BADGE_SIGNER。
+export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
+DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60 forge script script/Deploy.s.sol:Deploy \
+  --rpc-url "$RPC_URL" --offline --broadcast --slow --with-gas-price "$ETH_GAS_PRICE"
+DRILL_DEPLOYMENT=true forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
+
+# 主持人设置 DRILL_ID、DRILL_START、DRILL_END、DRILL_TIMEOUT_END、DRILL_EVIDENCE_URI 及下表中所需私钥变量。
+script/arc-drill.sh 1  # 开盘前，热钱包开两个市场
+script/arc-drill.sh 1  # 开盘后、任一市场截止前，交易者在各市场买卖一笔
+script/arc-drill.sh 2  # 常规市场截止后，热钱包附依据判定
+script/arc-drill.sh 3  # 阶段 2 输出的终裁时间到达后，Safe 终裁并由交易者领奖
+script/arc-drill.sh 3  # 超时市场截止满七天后，结算并领奖
+jq '.markets, .transactions' deployments/5042002.drill-state.json
+```
+
+| 演练变量 | 主持人提供的值 |
+| --- | --- |
+| `RPC_URL` | Arc RPC，由 `ARC_TESTNET_RPC_URL` 传入。 |
+| `DRILL_ID`、`DRILL_START`、`DRILL_END`、`DRILL_TIMEOUT_END` | 唯一演练名称、共同开盘时间、常规市场截止时间及超时市场截止时间。时间均为 Unix 秒，各阶段保持同一组值。 |
+| `DRILL_EVIDENCE_URI` | 阶段 2 所用的判定依据链接。 |
+| `HOT_WALLET_KEY` | 演练部署指定的热钱包私钥。该账户需持有种子 USDC 和 Gas。 |
+| `DRILL_TRADER_PRIVATE_KEY` | 主持人提供的独立测试账户私钥，需持有交易 USDC 和 Gas。变量未设置时，可将主持人已有的独立账户私钥注入该变量。请勿复用 `BADGE_SIGNER_PRIVATE_KEY`、热钱包或部署者，也无需生成或写入 `.env`。 |
+| `SAFE_OWNER_1_PRIVATE_KEY`、`SAFE_OWNER_2_PRIVATE_KEY`、`SAFE_EXECUTOR_PRIVATE_KEY` | 两名 Safe owner 与执行者，阶段 3 使用。可通过 `DRILL_SAFE_OWNER_1_ENV`、`DRILL_SAFE_OWNER_2_ENV` 和 `DRILL_SAFE_EXECUTOR_ENV` 改用其他环境变量名。 |
+| `DRILL_SEED_OT`、`DRILL_SEED_ALLOWANCE` | 可选。每个结果的种子默认 10,000 OT，每个市场的种子支出上限默认 50 USDC（`50000000`）。 |
+| `DRILL_BUY_BUDGET`、`DRILL_SELL_OT` | 可选。每个市场默认用 10 USDC（`10000000`）预算买入，并卖出 1 OT（`1000000000000000000`）。自定义金额用最小单位表示，须满足链上 Router 限额和曲线 tick。 |
+
+阶段 1 需要为开市留出上链时间。中断后以同一参数重跑，脚本读取 `deployments/5042002.drill-state.json`，找回待处理回执并跳过已完成的交易。每条链同一时刻运行一个演练进程。如果进程被强制终止且留下 `.drill-state.json.lock` 目录，确认该进程已退出后，可用 `rmdir` 清除空锁目录再重跑。开启新一轮演练前先归档状态文件，并更换 `DRILL_ID` 与时间。
 
 ## 发布版部署和核对
 
@@ -149,7 +223,21 @@ Gas 测试通过 Adaptor 开市，每个结果下种 10,000 OT。超时结算后
 | 分支 | 33.20% | 171 / 515 |
 | 函数 | 67.72% | 279 / 412 |
 
-## 本地 Anvil 演练
+## 本地 Anvil Cast 演练
+
+在仓库根目录运行下列命令。测试脚本在临时目录启动独立的 Anvil，使用公开测试助记词和 6 位 Mock USDC。默认使用回环端口 `18548`，可设置 `ANVIL_DRILL_PORT`。加上 `KEEP_DRILL_TEST_DIR=1` 可保留部署回执与状态 JSON。
+
+```bash
+bash contracts/test/arc-drill-integration.sh
+```
+
+测试顺序为 `DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60` 部署与记录、Safe 接受四项管理员移交、执行 `arc-drill.sh 1` 开市、推进到共同开盘时刻再执行 `1`、常规截止后执行 `2`、等 60 秒执行 `3`，最后推进到独立的超时截止后满七天再执行 `3`。
+
+本地以独立的 2/3 测试合约复用 Safe v1.4.1 的签名哈希和 ECDSA 排序校验。`--dry-run` 的两段签名分别通过 `cast wallet verify --no-hash`，且不消耗 nonce。测试合约覆盖 `ExecutionFailure` 事件分支，本地也验证了成功的管理员移交与终裁。官方 Safe v1.4.1 的链上执行由主持人在 Arc 验证。官方 Safe 在本工具的零退款配置下遇到目标回退时，外层交易也可能直接回退。
+
+一次本地运行的两个市场各买卖一笔，常规领奖到账 **9.154658 Mock USDC**，超时领奖到账 **5.952337 Mock USDC**。测试在超时边界前一秒确认结算步骤尚未执行，并在边界到达后验证结算与领奖成功。测试还验证了卖出已上链但哈希未写入时按 nonce 恢复、Safe nonce 变化后重新签名，以及全部阶段重跑后状态文件逐字节一致。交易哈希输出到终端，完整记录见测试目录中的 `deployments/31337.drill-state.json`。
+
+## 原 Foundry 脚本的本地 Anvil 演练
 
 以下命令使用 Foundry、Cast、Anvil 和 `jq`。先启动本地独立链，再在 `contracts/` 打开另一个终端执行后续命令。若 31337 已有记录，先归档本地发布与演练的 JSON 和回执。
 

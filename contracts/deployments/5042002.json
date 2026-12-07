@@ -1,0 +1,48 @@
+{
+  "blockNumber": 76005398,
+  "marketCreationCodeHash": "0x56b9671733d7376ea08dfa4b53a9bb2a9483302cbe3b4f7d124bda978c5aecee",
+  "config": {
+    "maxPerMarket": 2000000000,
+    "deployer": "0xC352F55c875e80BDA985844458379f2fd68aE4C4",
+    "hotWallet": "0x72A7f1224CffC04d66E3d0Ce7B8F04e1b762Af8f",
+    "highPriv": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "disputeWindow": 86400,
+    "integrator": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "adminDelay": 86400,
+    "integratorFeeBps": 100,
+    "curveParams": [
+      750000000000000000,
+      "2000000000000000000000000",
+      8888888888888888888,
+      500000000000000000,
+      5000000000000000000,
+      56700000000000000,
+      1590000000000000000,
+      10000000000000000
+    ],
+    "collateral": "0x3600000000000000000000000000000000000000",
+    "maxBuy": 500000000,
+    "minBuy": 1000000,
+    "protocolFeeRate": 10000000000000000,
+    "treasury": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "badgeSigner": "0xF1BA95B3ab4B5747BAbBc03ebE6893A3126FB661",
+    "collateralSeedMin": 1000000
+  },
+  "chainId": 5042002,
+  "startBlock": 76005265,
+  "addresses": {
+    "adaptor": "0xA93b6876824D3641Cfc1D01cEe941B71CD11a0E5",
+    "routerImplementation": "0x01365E85fBa968b8172E9682a1cb31BF6d810238",
+    "badge": "0x30c9cDde0C9244DC868f2F163eAde30EB839Ce31",
+    "registry": "0x90357AfBa2aA745F7594fdAf8e24Fee8057EDAbB",
+    "controller": "0xc35222B43B7b305C877E317119B544fE27aEd095",
+    "marketCodeStore": "0xD8E59BB9B96fEC3F25764D42DFC5F895A6832B98",
+    "disputeRegistry": "0x67Ff5379916BC4972175F25DB1e642eb0cb5BFD0",
+    "lens": "0xf47F30fF748576F775a55641E9a70DBb18A76359",
+    "router": "0x852A285f6BFb3F615Cfa83C49b835c34bb4A11eF",
+    "controllerProxyAdmin": "0xf022bbdf7605f98F07C720cB7bFa7aD7B064563e",
+    "controllerImplementation": "0x083efF7Da852C8Db84F86a530C84ecEbEAd36810",
+    "routerProxyAdmin": "0xD629D9135389C214091895F0e1E351408E122a0c",
+    "curve": "0xB658b30119bf6f4B39699c72a92342690eD61923"
+  }
+}
