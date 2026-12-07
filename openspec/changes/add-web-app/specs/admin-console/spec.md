@@ -15,7 +15,7 @@
 - **THEN** 题目出现在待开市列表，开市后显示市场地址
 
 ### Requirement: 判定与终裁准备
-后台 SHALL 列出待判定（已截止）与待终裁（窗口已满）市场；判定时选择结果、填写依据链接并二次确认回显；待终裁市场显示 Safe 交易数据（目标、calldata、nonce、safeTxHash）并可复制，供 Safe owner 用 `safe-exec.sh` 或 Safe 界面执行。
+后台 SHALL 列出待判定（已截止）与待终裁（窗口已满）市场；判定时选择结果、填写依据链接并二次确认回显；待终裁市场显示 Safe 交易数据（目标 MultiSendCallOnly、value 0、calldata、operation = 1（DELEGATECALL）、safeTxGas/baseGas/gasPrice 均为 0、gasToken 与 refundReceiver 为零地址、nonce、safeTxHash）并可复制，供 Safe owner 用 `safe-exec.sh` 或 Safe 界面执行。
 
 #### Scenario: 提交判定
 - **WHEN** 运营选择结果并确认

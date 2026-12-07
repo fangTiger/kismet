@@ -39,11 +39,11 @@
 ### D7：鉴权与审计
 - 后台：ERC-4361 完整校验、nonce 一次性、HttpOnly/Secure/SameSite=Strict 会话、仅 EOA、可撤销；写操作审计表。
 - 用户写接口：EIP-191 用途绑定消息（用途、地址、chainId、nonce、过期）+ nonce 一次性 + 限流（Postgres 计数，零成本）。
-- 机密：热钱包、徽章签名者私钥、Telegram Token 为 Vercel 敏感环境变量，仅 Production；Preview 不下发热钱包私钥。
+- 机密：发布热钱包与发布徽章签名者私钥、Telegram Token 为 Vercel 敏感环境变量，仅 Production；演练热钱包与演练徽章签名者私钥仅下发给**固定的演练 Preview 分支**（见 D8），其他 Preview 部署不下发任何私钥。
 
 ### D8：环境
 - Production：发布部署 + 主库 + 发布热钱包（仅 Production 下发私钥）。
-- Preview：演练部署 + Neon 分支库 + **独立的演练热钱包**（新生成，由主持人用部署者当前仍持有的演练合约 DEFAULT_ADMIN 授予其演练 Adaptor 的 CREATOR/RESOLVER，并撤销演练合约上发布热钱包的这两个角色），Preview 可完整运行开市、判定与超时结算，与 Production 的 nonce 互不干扰；Preview 使用 Circle 测试环境凭据（与 Production 隔离）。
+- 演练 Preview：只有一个固定 Git 分支（`staging`）的 Preview 部署可写（Vercel 环境变量按分支限定，Neon 为该分支固定的一个分支库），使用演练部署 + **独立的演练热钱包与演练徽章签名者**（新生成，由主持人用部署者当前仍持有的演练合约 DEFAULT_ADMIN 授予其演练 Adaptor 的 CREATOR/RESOLVER，并撤销演练合约上发布热钱包的这两个角色），Preview 可完整运行开市、判定与超时结算，与 Production 的 nonce 互不干扰；演练徽章签名者由部署者对演练 Badge 调用 `setSigner` 设置；该分支使用 Circle 测试环境凭据（与 Production 隔离）。其他功能分支的 Preview 部署只读（无私钥、无调度写操作），避免多个分支驱动同一演练钱包。
 - 由环境变量选择部署记录。
 
 ### D9：积分
@@ -51,7 +51,7 @@
 
 ### D10：可观测性与备份
 - 告警表 + 系统状态接口 + 调度心跳；Vercel 运行日志。
-- 备份：题库、邀请、条款同意、审计等不可重建数据由 GitHub Actions（公开仓库免费）每周导出为 workflow 制品（零成本；注意公开仓库制品可被下载，导出内容不含任何密钥，地址类数据本就公开）；**恢复演练**：每次结构变更后把最近导出恢复到 Neon 分支库并校验；派生数据可由事件重建。
+- 备份：题库（含草稿）、邀请、条款同意、审计等不可重建数据由 GitHub Actions（公开仓库免费）每周导出，**上传前用 age 以用户持有的公钥加密**（私钥不进入 CI 与仓库），以加密制品保存（零成本）；**恢复演练**：每次结构变更后把最近导出恢复到 Neon 分支库并校验；派生数据可由事件重建。
 
 ## Risks / Trade-offs
 

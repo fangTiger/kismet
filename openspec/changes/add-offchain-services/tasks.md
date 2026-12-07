@@ -61,12 +61,12 @@
 ## 9. 部署与上线
 
 - [ ] 9.1 主持人：Vercel 项目关联、经 Marketplace 开通 Neon（含 Preview 分支）、环境变量（发布热钱包仅 Production；演练热钱包与 Circle 测试凭据仅 Preview）、`vercel.ts` Schedules
-- [ ] 9.1a 主持人：生成演练热钱包，用演练合约 DEFAULT_ADMIN 授予其演练 Adaptor 的 CREATOR/RESOLVER，撤销发布热钱包在演练合约上的这两个角色，链上核对
+- [ ] 9.1a 主持人：生成演练热钱包与演练徽章签名者；用演练合约 DEFAULT_ADMIN 授予演练热钱包演练 Adaptor 的 CREATOR/RESOLVER、撤销发布热钱包在演练合约上的这两个角色、对演练 Badge 调用 `setSigner` 设为演练签名者；链上核对；Vercel 环境变量限定到 `staging` 分支
 - [ ] 9.2 Preview：演练部署完整运行（开市、交易、判定、终裁导出与执行、超时结算），验证索引回补与读 API；实测 Neon 一周计算时用量
 - [ ] 9.3 确认 Safe 已接受四项管理员移交（add-market-contracts 9.6）后，Production 启用运营交易；观察一周
 
 ## 10. 收尾
 
 - [ ] 10.1 `apps/web/README.md`：架构、环境变量、调度与新鲜度说明、运维与告警处置、备份
-- [ ] 10.2 GitHub Actions 每周导出不可重建数据（不含密钥）与恢复演练到 Neon 分支库
+- [ ] 10.2 GitHub Actions 每周导出不可重建数据并用 age 公钥加密后上传制品；恢复演练：本地解密并恢复到 Neon 分支库后校验
 - [ ] 10.3 规范与实现逐场景核对
