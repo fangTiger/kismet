@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Address, Hash, TransactionReceipt } from 'viem';
 import { arcReceiptHandlers, createReceiptHandlers } from './receipt-handlers';
 import { acquireLease, releaseLease } from '../db/locks';
-import { rawEvents, receiptQueue } from '../db/schema';
+import { auditLog, rawEvents, receiptQueue } from '../db/schema';
 import { createTestDb } from '../db/testing';
 import {
   indexLeaseName,
@@ -126,7 +126,9 @@ describe('回执即时入库', () => {
 
     const queued = await handlers.get(statusRequest(), hash);
     expect(queued.status).toBe(200);
-    expect(queued.headers.get('Cache-Control')).toBe('no-store');
+    expect(queued.headers.get('Cache-Control')).toBe(
+      'public, s-maxage=5, stale-while-revalidate=5',
+    );
     expect(await queued.json()).toEqual({
       status: 'queued',
       blockNumber: null,
@@ -213,6 +215,22 @@ describe('回执即时入库', () => {
     const tickDeadline = Date.now() + 30_000;
     await processReceiptQueue(context, { deadline: tickDeadline });
     expect(indexer.getHead).toHaveBeenCalledWith(tickDeadline);
+  });
+
+  it('回执写入按链上发件人限流并记审计，受限地区不调用链', async () => {
+    const { context, indexer } = setup(18n);
+    const handlers = createReceiptHandlers((task) => task(context), {
+      writePolicy: { restrictedCountries: ['US'], addressLimit: 1 },
+    });
+    const blocked = postRequest(hash);
+    blocked.headers.set('x-vercel-ip-country', 'US');
+    expect((await handlers.post(blocked)).status).toBe(451);
+    expect(indexer.getReceipt).not.toHaveBeenCalled();
+    expect((await handlers.post(postRequest(hash))).status).toBe(200);
+    expect((await handlers.post(postRequest(hash))).status).toBe(429);
+    expect(await fixture.db.select().from(auditLog)).toMatchObject([
+      { actor: sender, action: 'user.index_receipt', txHash: hash },
+    ]);
   });
 
   it('非 staging 的 Vercel Preview 拒绝回执写入', async () => {

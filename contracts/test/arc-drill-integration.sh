@@ -132,7 +132,7 @@ if bash script/safe-exec.sh "${safe_args[@]}" --to "$COLLATERAL" --data 0xdeadbe
     printf '内层失败时 Safe 工具应返回非零\n' >&2
     exit 1
 fi
-rg -q 'ExecutionFailure' failure.log
+grep -Eq 'ExecutionFailure' failure.log
 [[ $(call "$HIGH_PRIV" 'nonce()(uint256)') == 1 ]]
 
 # 同一笔 Safe 调用在广播前遭到限流，广播后又丢失哈希。
@@ -156,7 +156,7 @@ fi
 double_mint=$(cast calldata 'mint(address,uint256)' "$trader" 2)
 tx=$(bash script/safe-exec.sh "${safe_args[@]}" --to "$COLLATERAL" --data "$double_mint" 2>resume.log)
 [[ $tx =~ ^0x[0-9a-f]{64}$ && $(call "$HIGH_PRIV" 'nonce()(uint256)') == 4 ]]
-rg -q -- "$(cat "$sandbox/resume-faults/mined_hash")" resume.log
+grep -Eq -- "$(cat "$sandbox/resume-faults/mined_hash")" resume.log
 [[ $(call "$COLLATERAL" 'balanceOf(address)(uint256)' "$trader") == 4 ]]
 
 export DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60
@@ -201,7 +201,7 @@ mv interrupted.json "$state"
 bash script/arc-drill.sh 1
 diff <(jq -S . traded.json) <(jq -S . "$state")
 if bash script/arc-drill.sh 2 >early.log 2>&1; then exit 1; fi
-rg -q '截止时间.*尚未到达' early.log
+grep -Eq '截止时间.*尚未到达' early.log
 cmp <(jq -S . traded.json) <(jq -S . "$state")
 
 advance_to "$DRILL_END"
@@ -210,7 +210,7 @@ adaptor=$(jq -er '.addresses.adaptor' deployments/31337.drill.json)
 question=$(jq -er '.markets.normal.questionId' "$state")
 resolved=$(call "$adaptor" 'resolvedAt(bytes32)(uint256)' "$question")
 if bash script/arc-drill.sh 3 >early.log 2>&1; then exit 1; fi
-rg -q '等待争议窗口结束' early.log
+grep -Eq '等待争议窗口结束' early.log
 jq -e '.transactions | has("normal_finalise") | not' "$state"
 advance_to "$((resolved + 60))"
 
@@ -321,9 +321,9 @@ batch_hash=$(call "$HIGH_PRIV" \
     "$multisend" 0 "$batch" 1 0 0 0 "$zero" "$zero" "$safe_nonce")
 batch_args=("${safe_args[@]}" --to "$multisend" --data "$batch" --operation delegatecall)
 if bash script/safe-exec.sh "${batch_args[@]}" --expect-safe-nonce "$((safe_nonce - 1))" >stale.log 2>&1; then exit 1; fi
-rg -q 'Safe nonce 已变更' stale.log
+grep -Eq 'Safe nonce 已变更' stale.log
 if bash script/safe-exec.sh "${batch_args[@]}" --expect-safe-tx-hash "$zero_word" >stale.log 2>&1; then exit 1; fi
-rg -q 'Safe 交易哈希与导出不一致' stale.log
+grep -Eq 'Safe 交易哈希与导出不一致' stale.log
 [[ $(call "$HIGH_PRIV" 'nonce()(uint256)') == "$safe_nonce" ]]
 jq -n --arg rpcUrl "$RPC_URL" --arg safe "$HIGH_PRIV" --arg adaptor "$adaptor" --arg controller "$controller" \
     --arg data "$batch" --arg safeTxHash "$batch_hash" --arg nonce "$safe_nonce" \

@@ -35,6 +35,7 @@ import {
   rawEvents,
   usdcFlows,
 } from '../db/schema';
+import { invalidatePredatingInvitations } from '../points/invitations';
 import {
   compareEvents,
   decodeCollateral,
@@ -599,6 +600,7 @@ export function createIndexer({
             const projector = new Projector(tx, deployment);
             await projector.initialize();
             await projector.apply(fresh);
+            await invalidatePredatingInvitations(tx, chainId);
           }
           if (deadline !== undefined && Date.now() >= deadline)
             throw new IndexBudgetExceeded();
@@ -767,6 +769,7 @@ export function createIndexer({
         await projector.apply(events);
         position = upper;
       }
+      await invalidatePredatingInvitations(tx, chainId);
       return cursor.blockNumber;
     });
   }

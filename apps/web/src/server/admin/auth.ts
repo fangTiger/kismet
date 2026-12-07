@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
+import { adminEndpoints, adminErrorSchema } from 'kismet-api';
 import {
   getAddress,
   isAddress,
@@ -9,7 +10,8 @@ import {
   type Hex,
 } from 'viem';
 import { createSiweMessage, parseSiweMessage } from 'viem/siwe';
-import { z } from 'zod';
+import type { z } from 'zod';
+import { contractJson } from '../api/http';
 import type { Database } from '../db/client';
 import { adminSessions, auditLog, nonces } from '../db/schema';
 
@@ -17,17 +19,6 @@ const challengeLifetimeMs = 5 * 60_000;
 const sessionLifetimeMs = 8 * 60 * 60_000;
 const cookieName = '__Host-kismet_admin';
 const noncePurpose = 'admin.siwe';
-const bodyAddress = z.object({
-  address: z.string().refine((value) => isAddress(value)),
-});
-const bodyLogin = z.object({
-  message: z.string().min(1).max(4096),
-  signature: z.custom<Hex>(
-    (value) =>
-      typeof value === 'string' &&
-      /^0x(?:[0-9a-fA-F]{128}|[0-9a-fA-F]{130})$/.test(value),
-  ),
-});
 const tokenPattern = /^[0-9a-f]{64}$/;
 const noncePattern = /^[0-9a-f]{32}$/;
 
@@ -48,22 +39,22 @@ export interface AdminContext {
 type UseDb = <T>(task: (db: Database) => Promise<T>) => Promise<T>;
 type AdminAction = (context: AdminContext) => Promise<Response>;
 
-export function adminJson(body: object, status = 200, cookie?: string) {
-  const headers = new Headers({
-    'Cache-Control': 'no-store',
-    'Content-Type': 'application/json; charset=utf-8',
-  });
-  if (cookie !== undefined) headers.set('Set-Cookie', cookie);
-  return new Response(
-    JSON.stringify(body, (_, value: unknown) =>
-      typeof value === 'bigint' ? value.toString() : value,
-    ),
-    { status, headers },
+export function adminJson(
+  schema: z.ZodType,
+  body: object,
+  status = 200,
+  cookie?: string,
+) {
+  return contractJson(
+    schema,
+    body,
+    status,
+    cookie === undefined ? undefined : { 'Set-Cookie': cookie },
   );
 }
 
 export function adminError(status: number, message: string) {
-  return adminJson({ error: message }, status);
+  return adminJson(adminErrorSchema, { error: message }, status);
 }
 
 async function readBody(request: Request) {
@@ -182,8 +173,11 @@ export function createAdminAuth(
       return run(async () => {
         const rejected = checkOrigin(request);
         if (rejected) return rejected;
-        const input = bodyAddress.safeParse(await readBody(request));
-        if (!input.success) return adminError(400, '后台地址无效');
+        const input = adminEndpoints.nonce.body.safeParse(
+          await readBody(request),
+        );
+        if (!input.success || !isAddress(input.data.address))
+          return adminError(400, '后台地址无效');
         const address = input.data.address.toLowerCase() as Address;
         if (!allowed.has(address)) return forbidden();
 
@@ -209,7 +203,7 @@ export function createAdminAuth(
             });
           }),
         );
-        return adminJson({
+        return adminJson(adminEndpoints.nonce.response, {
           message,
           nonce,
           issuedAt: createdAt,
@@ -223,7 +217,9 @@ export function createAdminAuth(
       return run(async () => {
         const rejected = checkOrigin(request);
         if (rejected) return rejected;
-        const input = bodyLogin.safeParse(await readBody(request));
+        const input = adminEndpoints.login.body.safeParse(
+          await readBody(request),
+        );
         if (!input.success) return adminError(400, '请提供 SIWE 报文和签名');
         const { message, signature } = input.data;
         const parsed = parseSiweMessage(message);
@@ -296,6 +292,7 @@ export function createAdminAuth(
           });
           if (!accepted) return invalidLogin();
           return adminJson(
+            adminEndpoints.login.response,
             { address: actor, expiresAt },
             200,
             sessionCookie(token, sessionLifetimeMs / 1000),
@@ -327,7 +324,12 @@ export function createAdminAuth(
               createdAt: revokedAt,
             });
         });
-        return adminJson({ revoked: true }, 200, sessionCookie('', 0));
+        return adminJson(
+          adminEndpoints.logout.response,
+          { revoked: true },
+          200,
+          sessionCookie('', 0),
+        );
       });
     },
 

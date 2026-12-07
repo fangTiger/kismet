@@ -1,4 +1,8 @@
 import { and, eq, lte, or, sql } from 'drizzle-orm';
+import {
+  resolutionConfirmationSchema,
+  resolutionInputSchema,
+} from 'kismet-api';
 import { ftControllerV2Abi, kismetAdaptorAbi } from 'kismet-sdk';
 import type { PendingTransaction } from 'kismet-sdk/server';
 import {
@@ -7,7 +11,6 @@ import {
   encodeFunctionData,
   erc20Abi,
   isAddressEqual,
-  isHash,
   keccak256,
   parseEventLogs,
   stringToHex,
@@ -15,7 +18,7 @@ import {
   type Hash,
   type PublicClient,
 } from 'viem';
-import { z } from 'zod';
+import type { z } from 'zod';
 import type { Database } from '../db/client';
 import {
   auditLog,
@@ -25,32 +28,11 @@ import {
   transactionAttempts,
 } from '../db/schema';
 import { OperationError } from './errors';
-import {
-  approvalKey,
-  openKey,
-  uintAmount,
-  type BankQuestion,
-} from './questions';
+import { approvalKey, openKey, type BankQuestion } from './questions';
 import type { OperationsSender, ReportAlert } from './sender';
 
 const TIMEOUT_SECONDS = 7n * 86_400n;
 const MAX_CORRECTIONS = 3n;
-const questionIdSchema = z
-  .string()
-  .refine(isHash)
-  .transform((value) => value.toLowerCase() as Hash);
-export const resolutionInputSchema = z.discriminatedUnion('action', [
-  z.object({
-    action: z.literal('resolve'),
-    questionId: questionIdSchema,
-    answer: uintAmount,
-    evidenceUri: z.string().trim().min(1).max(4096),
-  }),
-  z.object({ action: z.literal('unresolve'), questionId: questionIdSchema }),
-]);
-export const resolutionConfirmationSchema = z.object({
-  fingerprint: questionIdSchema,
-});
 export type ResolutionInput = z.output<typeof resolutionInputSchema>;
 export type ResolutionConfirmation = z.output<
   typeof resolutionConfirmationSchema

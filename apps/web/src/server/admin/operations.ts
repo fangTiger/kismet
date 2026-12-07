@@ -1,12 +1,6 @@
-import { isHash, type Hash } from 'viem';
-import { z } from 'zod';
+import { adminEndpoints } from 'kismet-api';
 import type { Database } from '../db/client';
 import { OperationError } from '../operations/errors';
-import {
-  resolutionConfirmationSchema,
-  resolutionInputSchema,
-} from '../operations/markets';
-import { questionInputSchema } from '../operations/questions';
 import { createArcOperations } from '../operations/runtime';
 import {
   adminError,
@@ -15,15 +9,6 @@ import {
   type createAdminAuth,
 } from './auth';
 import { withAdmin } from './runtime';
-
-const submitResolutionSchema = z.object({
-  input: resolutionInputSchema,
-  confirmation: resolutionConfirmationSchema,
-});
-const questionIdSchema = z.uuid();
-const safeHashSchema = z
-  .custom<Hash>((value) => typeof value === 'string' && isHash(value))
-  .optional();
 
 type Operations = Pick<
   ReturnType<typeof createArcOperations>,
@@ -62,48 +47,65 @@ export function createAdminOperationHandlers(
   return {
     listQuestions(request: Request) {
       return execute(request, async ({ db }) =>
-        adminJson({ items: await loadOperations(db).listQuestions() }),
+        adminJson(adminEndpoints.questions.response, {
+          items: await loadOperations(db).listQuestions(),
+        }),
       );
     },
 
     getQuestion(request: Request, id: string) {
       return execute(request, async ({ db }) => {
-        if (!questionIdSchema.safeParse(id).success)
+        if (!adminEndpoints.question.params.safeParse({ id }).success)
           return adminError(400, '题库编号无效');
         const item = await loadOperations(db).getQuestion(id);
-        return item ? adminJson(item) : adminError(404, '题目不存在');
+        return item
+          ? adminJson(adminEndpoints.question.response, item)
+          : adminError(404, '题目不存在');
       });
     },
 
     saveQuestion(request: Request, id?: string) {
       return execute(request, async ({ db, actor }) => {
-        if (id !== undefined && !questionIdSchema.safeParse(id).success)
+        if (
+          id !== undefined &&
+          !adminEndpoints.question.params.safeParse({ id }).success
+        )
           return adminError(400, '题库编号无效');
-        const input = questionInputSchema.safeParse(await readBody(request));
+        const endpoint =
+          id === undefined
+            ? adminEndpoints.createQuestion
+            : adminEndpoints.updateQuestion;
+        const input = endpoint.body.safeParse(await readBody(request));
         if (!input.success) return adminError(400, '题库参数无效');
         const item = await loadOperations(db).saveQuestion(
           actor,
           input.data,
           id,
         );
-        return adminJson(item, id === undefined ? 201 : 200);
+        return adminJson(endpoint.response, item, id === undefined ? 201 : 200);
       });
     },
 
     deleteQuestion(request: Request, id: string) {
       return execute(request, async ({ db, actor }) => {
-        if (!questionIdSchema.safeParse(id).success)
+        if (!adminEndpoints.question.params.safeParse({ id }).success)
           return adminError(400, '题库编号无效');
         await loadOperations(db).deleteQuestion(actor, id);
-        return adminJson({ id, deleted: true });
+        return adminJson(adminEndpoints.deleteQuestion.response, {
+          id,
+          deleted: true,
+        });
       });
     },
 
     previewResolution(request: Request) {
       return execute(request, async ({ db }) => {
-        const input = resolutionInputSchema.safeParse(await readBody(request));
+        const input = adminEndpoints.previewResolution.body.safeParse(
+          await readBody(request),
+        );
         if (!input.success) return adminError(400, '判定参数无效');
         return adminJson(
+          adminEndpoints.previewResolution.response,
           await loadOperations(db).previewResolution(input.data),
         );
       });
@@ -111,13 +113,14 @@ export function createAdminOperationHandlers(
 
     submitResolution(request: Request) {
       return execute(request, async ({ db, actor }) => {
-        const parsed = submitResolutionSchema.safeParse(
+        const parsed = adminEndpoints.submitResolution.body.safeParse(
           await readBody(request),
         );
         if (!parsed.success)
           return adminError(400, '判定提交需要参数及预览确认');
         const { input, confirmation } = parsed.data;
         return adminJson(
+          adminEndpoints.submitResolution.response,
           await loadOperations(db).submitResolution(actor, input, confirmation),
         );
       });
@@ -128,10 +131,15 @@ export function createAdminOperationHandlers(
         const previous = new URL(request.url).searchParams.get(
           'previousSafeTxHash',
         );
-        const hash = safeHashSchema.safeParse(previous ?? undefined);
-        if (!hash.success) return adminError(400, '上一个 Safe 交易哈希无效');
+        const query = adminEndpoints.finalisations.query.safeParse({
+          previousSafeTxHash: previous ?? undefined,
+        });
+        if (!query.success) return adminError(400, '上一个 Safe 交易哈希无效');
         return adminJson(
-          await loadOperations(db).exportFinalisations(hash.data),
+          adminEndpoints.finalisations.response,
+          await loadOperations(db).exportFinalisations(
+            query.data.previousSafeTxHash,
+          ),
         );
       });
     },

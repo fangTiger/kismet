@@ -17,6 +17,8 @@ import {
   claims,
   governanceEvents,
   holdings,
+  invitations,
+  inviteCodes,
   markets,
   outcomeSupplies,
   pricePoints,
@@ -283,6 +285,17 @@ describe('链上索引', () => {
     ];
     const { rpc, getLogs } = source(events, 2n);
     const { db } = fixture;
+    await db
+      .insert(inviteCodes)
+      .values({ chainId, code: 'invite', owner: recipient });
+    await db.insert(invitations).values({
+      chainId,
+      code: 'invite',
+      invitee: alice,
+      inviter: recipient,
+      bindingBlock: 2n,
+      signature: '0x01',
+    });
     const indexer = createIndexer({ db, rpc, deployment });
     await Promise.all([indexer.advance(2n), indexer.advance(2n)]);
     expect(getLogs.mock.calls[0][0]).toMatchObject({
@@ -304,6 +317,9 @@ describe('链上索引', () => {
     expect(await db.select().from(holdings)).toHaveLength(2);
     expect(await db.select().from(trades)).toMatchObject([
       { user: alice, collateralAmount: 23n, blockTimestamp: 20n },
+    ]);
+    expect(await db.select().from(invitations)).toMatchObject([
+      { invitee: alice, invalidatedAt: expect.any(Date) },
     ]);
     expect(await db.select().from(pricePoints)).toEqual(
       expect.arrayContaining([

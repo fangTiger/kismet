@@ -7,11 +7,16 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./openapi": {
+      "types": "./dist/openapi.d.ts",
+      "import": "./dist/openapi.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "openapi": "tsc -p tsconfig.json && node --input-type=module -e 'import { createOpenApiDocument } from \"./dist/openapi.js\"; console.log(JSON.stringify(createOpenApiDocument(), null, 2));'"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^8.0.0",

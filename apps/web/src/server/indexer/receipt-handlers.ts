@@ -1,6 +1,15 @@
-import { isHash, type Hash } from 'viem';
-import { z } from 'zod';
+import { receiptEndpoints } from 'kismet-api';
+import type { Address, Hash } from 'viem';
+import { ApiError, apiErrorResponse, contractJson } from '../api/http';
+import { MemoryTokenBucket, requestIp } from '../api/memory';
 import { withDb } from '../db/client';
+import { auditLog } from '../db/schema';
+import {
+  checkWritePolicy,
+  limitWrite,
+  writeDeploymentEnabled,
+  type WritePolicy,
+} from '../users/write-policy';
 import { createArcIndexer, IndexerRpcError } from './indexer';
 import {
   DEFAULT_RECEIPT_BUDGET_MS,
@@ -10,46 +19,34 @@ import {
   type ReceiptContext,
 } from './receipts';
 
-const hashSchema = z
-  .string()
-  .refine(isHash)
-  .transform((hash) => hash.toLowerCase() as Hash);
-const submitSchema = z.object({ txHash: hashSchema });
-
 type UseReceiptContext = <T>(
   task: (context: ReceiptContext) => Promise<T>,
 ) => Promise<T>;
 
 export interface ReceiptRouteOptions {
-  /** 供通用用户接口接入 IP 限流。 */
   readonly rateLimit?: (
     request: Request,
     input: { method: 'POST' | 'GET'; txHash: Hash },
   ) => Promise<boolean>;
   readonly budgetMs?: number;
-  readonly canSubmit?: () => boolean;
-}
-
-function json(body: object, status = 200) {
-  return Response.json(body, {
-    status,
-    headers: { 'Cache-Control': 'no-store' },
-  });
+  readonly writePolicy?: WritePolicy;
+  readonly readLimiter?: MemoryTokenBucket;
 }
 
 function invalidHash() {
-  return json(
-    { error: 'invalid_transaction_hash', message: '交易哈希无效' },
-    400,
-  );
+  return new ApiError(400, 'invalid_transaction_hash', '交易哈希无效');
 }
 
 function rateLimited() {
-  return json({ error: 'rate_limited', message: '请求过于频繁' }, 429);
+  return new ApiError(429, 'rate_limited', '请求过于频繁');
 }
 
-function rpcUnavailable() {
-  return json({ error: 'rpc_unavailable', message: '链上查询暂时不可用' }, 503);
+function receiptErrorResponse(error: unknown) {
+  return apiErrorResponse(
+    error instanceof IndexerRpcError
+      ? new ApiError(503, 'rpc_unavailable', '链上查询暂时不可用')
+      : error,
+  );
 }
 
 export function createReceiptHandlers(
@@ -57,70 +54,96 @@ export function createReceiptHandlers(
   {
     rateLimit,
     budgetMs = DEFAULT_RECEIPT_BUDGET_MS,
-    canSubmit,
+    writePolicy,
+    readLimiter = new MemoryTokenBucket(),
   }: ReceiptRouteOptions = {},
 ) {
   return {
     async post(request: Request) {
       const startedAt = Date.now();
-      if (canSubmit && !canSubmit()) {
-        return json(
-          { error: 'read_only_deployment', message: '当前部署只开放查询' },
-          403,
-        );
-      }
-      const input = submitSchema.safeParse(
-        await request.json().catch(() => undefined),
-      );
-      if (!input.success) return invalidHash();
-      const { txHash } = input.data;
-      if (rateLimit && !(await rateLimit(request, { method: 'POST', txHash })))
-        return rateLimited();
-
       try {
-        const result = await useContext((context) =>
-          submitReceipt(context, txHash, {
+        checkWritePolicy(request, writePolicy);
+        const input = receiptEndpoints.submit.body.safeParse(
+          await request.json().catch(() => undefined),
+        );
+        if (!input.success) throw invalidHash();
+        const { txHash } = input.data;
+        if (
+          rateLimit &&
+          !(await rateLimit(request, { method: 'POST', txHash }))
+        )
+          throw rateLimited();
+
+        const result = await useContext(async (context) => {
+          const { db, indexer } = context;
+          const { chainId } = indexer.deployment;
+          await limitWrite(
+            db,
+            chainId,
+            'index_receipt',
+            { request },
+            new Date(startedAt),
+            writePolicy,
+          );
+          return submitReceipt(context, txHash, {
             deadline: startedAt + budgetMs,
             verificationDeadline: startedAt + RECEIPT_VALIDATION_BUDGET_MS,
-          }),
-        );
-        if (!result) {
-          return json(
-            {
-              error: 'invalid_receipt',
-              message: '交易未确认、执行失败或与 Kismet 无关',
+            onVerified: async (receipt) => {
+              // 地址从验证过的链上回执提取，调用方无需提供或控制该地址。
+              const actor = receipt.from.toLowerCase() as Address;
+              await limitWrite(
+                db,
+                chainId,
+                'index_receipt',
+                { address: actor },
+                new Date(startedAt),
+                writePolicy,
+              );
+              await db.insert(auditLog).values({
+                chainId,
+                actor,
+                txHash,
+                action: 'user.index_receipt',
+                params: { receiptBlockNumber: receipt.blockNumber.toString() },
+              });
             },
+          });
+        });
+        if (!result)
+          throw new ApiError(
             400,
+            'invalid_receipt',
+            '交易未确认、执行失败或与 Kismet 无关',
           );
-        }
-        return json(result, result.status === 'indexed' ? 200 : 202);
+        return contractJson(
+          receiptEndpoints.submit.response,
+          result,
+          result.status === 'indexed' ? 200 : 202,
+        );
       } catch (error) {
-        if (error instanceof IndexerRpcError) return rpcUnavailable();
-        throw error;
+        return receiptErrorResponse(error);
       }
     },
 
     async get(request: Request, hash: string) {
       const deadline = Date.now() + RECEIPT_VALIDATION_BUDGET_MS;
-      const input = hashSchema.safeParse(hash);
-      if (!input.success) return invalidHash();
-      const txHash = input.data;
-      if (rateLimit && !(await rateLimit(request, { method: 'GET', txHash })))
-        return rateLimited();
-
       try {
+        if (!readLimiter.take(requestIp(request))) throw rateLimited();
+        const input = receiptEndpoints.status.params.safeParse({ hash });
+        if (!input.success) throw invalidHash();
+        const txHash = input.data.hash;
+        if (rateLimit && !(await rateLimit(request, { method: 'GET', txHash })))
+          throw rateLimited();
         const result = await useContext((context) =>
           getReceiptStatus(context, txHash, deadline),
         );
-        return result
-          ? json(result)
-          : json(
-              { error: 'receipt_not_found', message: '没有该交易的入库状态' },
-              404,
-            );
+        if (!result)
+          throw new ApiError(404, 'receipt_not_found', '没有该交易的入库状态');
+        return contractJson(receiptEndpoints.status.response, result, 200, {
+          'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=5',
+        });
       } catch (error) {
-        if (error instanceof IndexerRpcError) return rpcUnavailable();
-        throw error;
+        return receiptErrorResponse(error);
       }
     },
   };
@@ -128,9 +151,5 @@ export function createReceiptHandlers(
 
 export const arcReceiptHandlers = createReceiptHandlers(
   (task) => withDb((db) => task({ db, indexer: createArcIndexer(db) })),
-  {
-    canSubmit: () =>
-      process.env.VERCEL_ENV !== 'preview' ||
-      process.env.VERCEL_GIT_COMMIT_REF === 'staging',
-  },
+  { writePolicy: { canWrite: writeDeploymentEnabled } },
 );

@@ -1,21 +1,17 @@
+import { readEndpoints } from 'kismet-api';
 import { getDeploymentFromEnv } from 'kismet-sdk';
+import { createReadHandler } from '../../../server/api/read';
 import { withDb } from '../../../server/db/client';
-import { readScheduleStatus } from '../../../server/operations/schedule-status';
+import { getStatus } from '../../../server/read/status';
 
 export const runtime = 'nodejs';
 
-export async function GET() {
-  const headers = { 'Cache-Control': 'no-store' };
-  try {
-    const { chainId } = getDeploymentFromEnv();
-    return Response.json(
-      await withDb((db) => readScheduleStatus(db, chainId)),
-      { headers },
-    );
-  } catch {
-    return Response.json(
-      { error: '状态查询暂时不可用' },
-      { status: 503, headers },
-    );
-  }
+const handler = createReadHandler(
+  readEndpoints.status,
+  ({ db }) => getStatus(db, getDeploymentFromEnv()),
+  { withDb: (load) => withDb(load), cacheSeconds: 30, staleSeconds: 30 },
+);
+
+export async function GET(request: Request) {
+  return handler(request);
 }

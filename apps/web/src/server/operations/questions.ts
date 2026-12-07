@@ -1,56 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import {
-  keccak256,
-  maxUint256,
-  stringToHex,
-  type Address,
-  type Hash,
-} from 'viem';
-import { z } from 'zod';
+import { questionInputSchema } from 'kismet-api';
+import { keccak256, stringToHex, type Address, type Hash } from 'viem';
+import type { z } from 'zod';
 import type { Database, DatabaseTransaction } from '../db/client';
 import { auditLog, pendingTx, questionBank } from '../db/schema';
 import { OperationError } from './errors';
 
-const text = (max: number) => z.string().trim().min(1).max(max);
-const localized = z.object({ zh: text(512), en: text(512) });
-export const uintAmount = z
-  .string()
-  .regex(/^(0|[1-9]\d{0,77})$/)
-  .transform(BigInt)
-  .refine((value) => value <= maxUint256);
-const time = z.iso
-  .datetime({ offset: true })
-  .transform((value) => new Date(value))
-  .refine(
-    (value) => Number.isFinite(value.getTime()) && value.getTime() % 1000 === 0,
-  );
-
-export const questionInputSchema = z.object({
-  chainTitle: text(1000).refine(
-    (value) => Buffer.byteLength(value, 'utf8') <= 1000,
-  ),
-  title: localized,
-  outcomes: z
-    .array(localized)
-    .min(2)
-    .max(32)
-    .refine((values) => {
-      // 英文名用于链上结果，按合约的 UTF-8 字节上限与原文去重。
-      const names = values.map(({ en }) => en);
-      return (
-        names.every((name) => Buffer.byteLength(name, 'utf8') <= 50) &&
-        new Set(names).size === names.length
-      );
-    }),
-  category: text(128),
-  opensAt: time,
-  closesAt: time,
-  evidenceRequirements: text(4096),
-  otSeed: uintAmount.refine((value) => value > 0n),
-  maxSeedSpend: uintAmount.refine((value) => value > 0n),
-  status: z.enum(['draft', 'scheduled']),
-});
+export { questionInputSchema };
 
 export type QuestionInput = z.output<typeof questionInputSchema>;
 export type BankQuestion = typeof questionBank.$inferSelect;

@@ -1,0 +1,18 @@
+import { readEndpoints } from 'kismet-api';
+import { getDeploymentFromEnv } from 'kismet-sdk';
+import { createReadHandler } from '../../../../server/api/read';
+import { getMarket } from '../../../../server/read/markets';
+
+export const runtime = 'nodejs';
+
+const handler = createReadHandler(
+  readEndpoints.marketDetails,
+  ({ db, params }) => getMarket(db, getDeploymentFromEnv(), params.market),
+);
+
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ market: string }> },
+) {
+  return handler(request, await params);
+}

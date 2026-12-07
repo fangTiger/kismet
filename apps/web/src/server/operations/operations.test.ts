@@ -222,7 +222,7 @@ it('状态接口单独公开最近一次调度成功时间，首次调度前为 
   });
 });
 
-it('状态 Route Handler 返回调度成功时间，禁止缓存', async () => {
+it('状态 Route Handler 返回调度成功时间与公共缓存策略', async () => {
   const date = new Date('2026-12-07T10:30:00.000Z');
   await fixture.db
     .insert(scheduleStatus)
@@ -231,9 +231,13 @@ it('状态 Route Handler 返回调度成功时间，禁止缓存', async () => {
     .spyOn(databaseClient, 'withDb')
     .mockImplementation((fn) => fn(fixture.db));
   try {
-    const response = await getStatus();
+    const response = await getStatus(
+      new Request('https://test.example/api/status'),
+    );
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(response.headers.get('Cache-Control')).toBe(
+      'public, s-maxage=30, stale-while-revalidate=30',
+    );
     expect(await response.json()).toMatchObject({
       lastSuccessfulScheduleAt: date.toISOString(),
       lastSuccessfulIndexAt: null,

@@ -5,12 +5,14 @@ import { scheduleStatus } from '../db/schema';
 import { createArcIndexer } from '../indexer/indexer';
 import { processReceiptQueue } from '../indexer/receipts';
 import { runMonitoring } from '../monitoring/monitor';
+import { createPointsEngine } from '../points/engine';
 import { createArcOperations } from './runtime';
 import { readScheduleStatus } from './schedule-status';
 
 const LEASE_MS = 330_000;
 
 export async function runSchedule(db: Database) {
+  const deadline = Date.now() + 270_000;
   const ops = createArcOperations(db);
   const { chainId, addresses } = ops.deployment;
   const name = `offchain-schedule:${chainId}:${addresses.controller.toLowerCase()}`;
@@ -55,6 +57,14 @@ export async function runSchedule(db: Database) {
           ? new Date(previous.lastSuccessfulScheduleAt)
           : null,
       }),
+    );
+    await run('points-settlement', () =>
+      createPointsEngine({
+        db,
+        deployment: ops.deployment,
+        wallet: ops.wallet,
+        report: ops.report,
+      }).settlePendingWeeks({ deadline }),
     );
     if (failed.length) return { status: 'failed', failed } as const;
 

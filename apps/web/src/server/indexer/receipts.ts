@@ -48,6 +48,7 @@ export interface ReceiptSubmissionOptions {
   readonly deadline?: number;
   readonly verificationDeadline?: number;
   readonly maxBlockDistance?: bigint;
+  readonly onVerified?: (receipt: TransactionReceipt) => Promise<void>;
 }
 
 export type ReceiptStatus =
@@ -140,12 +141,14 @@ export async function submitReceipt(
     deadline = Date.now() + DEFAULT_RECEIPT_BUDGET_MS,
     verificationDeadline = Date.now() + RECEIPT_VALIDATION_BUDGET_MS,
     maxBlockDistance = configuredMaxBlockDistance(),
+    onVerified,
   }: ReceiptSubmissionOptions = {},
 ): Promise<ReceiptStatus | undefined> {
   const { db, indexer } = context;
   const hash = txHash.toLowerCase() as Hash;
   const receipt = await verifiedReceipt(indexer, hash, verificationDeadline);
   if (!receipt) return undefined;
+  await onVerified?.(receipt);
 
   const { chainId, startBlock } = indexer.deployment;
   const target = receipt.blockNumber;

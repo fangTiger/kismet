@@ -1,0 +1,335 @@
+import { z } from 'zod';
+import {
+  addressSchema,
+  hashSchema,
+  minBlockQuery,
+  uintString,
+  type Endpoint,
+} from './common.js';
+
+const emptyQuery = z.strictObject({});
+const emptyParams = z.strictObject({});
+const marketParams = z.strictObject({ market: addressSchema });
+const userParams = z.strictObject({ address: addressSchema });
+const unixSecond = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
+const weekDate = z.iso
+  .date()
+  .refine(
+    (value) => new Date(`${value}T00:00:00Z`).getUTCDay() === 4,
+    '周起始日必须是 UTC 周四',
+  );
+const cursor = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9_-]+$/);
+const limit = z
+  .string()
+  .regex(/^(?:[1-9]|[1-4][0-9]|50)$/)
+  .default('25');
+const pagedQuery = z.strictObject({ cursor: cursor.optional(), limit });
+const userPageQuery = minBlockQuery.extend(pagedQuery.shape).strict();
+const category = z.string().min(1).max(100);
+const marketStatus = z.enum([
+  'upcoming',
+  'trading',
+  'closed',
+  'resolved',
+  'finalised',
+  'timeout',
+]);
+const marketSort = z.enum(['hot', 'closing', 'latest']);
+export const priceGranularitySchema = z.enum(['1m', '5m', '15m', '1h', '1d']);
+
+const marketOutcome = z.object({
+  tokenId: uintString,
+  name: z.string(),
+  imageUri: z.string(),
+  supply: uintString,
+  price: uintString.describe('每枚 OT 的边际价格，以 18 位精度表示'),
+  impliedProbability: uintString.describe(
+    '边际价格在各结果价格总和中的份额，10^18 表示 100%',
+  ),
+});
+const marketSummary = z.object({
+  market: addressSchema,
+  questionId: hashSchema,
+  title: z.string(),
+  imageUri: z.string(),
+  category: category.nullable(),
+  status: marketStatus,
+  timestampStart: uintString,
+  timestampEnd: uintString,
+  volume24h: uintString,
+  outcomes: z.array(marketOutcome),
+});
+const marketDetails = marketSummary.extend({
+  curve: addressSchema,
+  collateral: addressSchema,
+  pool: uintString,
+  resolution: z.object({
+    answer: uintString,
+    evidenceUri: z.string().nullable(),
+    resolvedAt: uintString.nullable(),
+    disputeWindowEndsAt: uintString.nullable(),
+    finalisedAt: uintString.nullable(),
+  }),
+});
+const trade = z.object({
+  txHash: hashSchema,
+  logIndex: z.number().int().nonnegative(),
+  blockNumber: uintString,
+  blockTimestamp: uintString,
+  market: addressSchema,
+  tokenId: uintString,
+  user: addressSchema,
+  side: z.enum(['buy', 'sell']),
+  collateralAmount: uintString,
+  protocolFee: uintString,
+  integratorFee: uintString,
+  otAmount: uintString,
+});
+const holding = z.object({
+  market: addressSchema,
+  title: z.string(),
+  status: marketStatus,
+  tokenId: uintString,
+  name: z.string(),
+  amount: uintString,
+  averageCost: uintString.describe(
+    '每枚 OT 的持仓成本，以 USDC 最小单位向下取整',
+  ),
+  cost: uintString.describe('持仓总成本，以 USDC 最小单位表示'),
+  marginalPrice: uintString,
+  estimatedValue: uintString.describe(
+    '基于边际价格的持仓估值，以 USDC 最小单位向下取整',
+  ),
+});
+const claimable = z.object({
+  market: addressSchema,
+  title: z.string(),
+  status: z.enum(['finalised', 'timeout']),
+  winningOt: uintString,
+  remainingWinningSupply: uintString,
+  pool: uintString,
+  estimatedPayout: uintString.describe(
+    '按当前奖池及剩余获胜 OT 供应计算的预估领取额，以 USDC 最小单位表示',
+  ),
+  outcomes: z.array(z.object({ tokenId: uintString, amount: uintString })),
+});
+const xpWeek = z.object({
+  week: weekDate,
+  ruleVersion: z.string(),
+  estimated: z.boolean(),
+  volume: uintString,
+  holdingScore: uintString,
+  xp: uintString,
+  referralXp: uintString,
+  totalXp: uintString,
+});
+const xpRules = z.object({
+  version: z.string(),
+  volumeWeight: uintString,
+  holdingWeight: uintString,
+  volumeCap: uintString,
+  holdingCap: uintString,
+  referralThreshold: uintString,
+  referralBps: z.number().int().min(0).max(10_000),
+  referralCap: uintString,
+  effectiveAt: z.string(),
+});
+const leaderboardEntry = z.object({
+  rank: z.number().int().positive().max(100),
+  address: z.string().regex(/^0x[a-f0-9]{4}…[a-f0-9]{4}$/),
+  xp: uintString,
+  referralXp: uintString,
+  totalXp: uintString,
+});
+
+function pageOf<T extends z.ZodType>(item: T) {
+  return z.object({
+    items: z.array(item).max(50),
+    nextCursor: cursor.nullable(),
+  });
+}
+
+export const readEndpoints = {
+  marketList: {
+    path: '/api/markets',
+    method: 'get',
+    params: emptyParams,
+    query: pagedQuery.extend({
+      sort: marketSort.default('hot'),
+      status: marketStatus.optional(),
+      category: category.optional(),
+    }),
+    response: pageOf(marketSummary),
+  },
+  marketDetails: {
+    path: '/api/markets/{market}',
+    method: 'get',
+    params: marketParams,
+    query: emptyQuery,
+    response: marketDetails,
+  },
+  priceHistory: {
+    path: '/api/markets/{market}/prices',
+    method: 'get',
+    params: marketParams,
+    query: z.strictObject({
+      tokenId: uintString,
+      granularity: priceGranularitySchema.default('1h'),
+      from: unixSecond.optional(),
+      to: unixSecond.optional(),
+    }),
+    response: z.object({
+      market: addressSchema,
+      tokenId: uintString,
+      granularity: priceGranularitySchema,
+      from: uintString,
+      to: uintString,
+      points: z
+        .array(
+          z.object({
+            bucketStart: uintString,
+            supply: uintString,
+            price: uintString,
+          }),
+        )
+        .max(500),
+    }),
+  },
+  marketTrades: {
+    path: '/api/markets/{market}/trades',
+    method: 'get',
+    params: marketParams,
+    query: pagedQuery,
+    response: pageOf(trade),
+  },
+  userHoldings: {
+    path: '/api/users/{address}/holdings',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery.strict(),
+    response: z.array(holding),
+  },
+  userClaimable: {
+    path: '/api/users/{address}/claimable',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery.strict(),
+    response: z.array(claimable),
+  },
+  userTrades: {
+    path: '/api/users/{address}/trades',
+    method: 'get',
+    params: userParams,
+    query: userPageQuery,
+    response: pageOf(trade),
+  },
+  userXp: {
+    path: '/api/users/{address}/xp',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery.extend({ week: weekDate.optional() }).strict(),
+    response: z.object({
+      totalXp: uintString,
+      weeks: z.array(xpWeek),
+      currentRules: xpRules,
+      notice: z.string(),
+    }),
+  },
+  userInvites: {
+    path: '/api/users/{address}/invites',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery.strict(),
+    response: z.object({
+      code: z.string().nullable(),
+      bound: z.boolean(),
+      bindingValid: z.boolean(),
+      invited: z.number().int().nonnegative(),
+      validInvitees: z.number().int().nonnegative(),
+      referralXp: uintString,
+    }),
+  },
+  userBadge: {
+    path: '/api/users/{address}/badge',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery.strict(),
+    response: z.object({
+      badge: addressSchema,
+      badgeType: uintString,
+      eligible: z.boolean(),
+      claimed: z.boolean(),
+    }),
+  },
+  userTerms: {
+    path: '/api/users/{address}/terms',
+    method: 'get',
+    params: userParams,
+    query: minBlockQuery
+      .extend({
+        version: z.string().min(1).max(100),
+        contentHash: hashSchema.optional(),
+      })
+      .strict(),
+    response: z.object({
+      version: z.string(),
+      accepted: z.boolean(),
+      contentHash: hashSchema.nullable(),
+      acceptedAt: z.iso.datetime().nullable(),
+    }),
+  },
+  leaderboard: {
+    path: '/api/leaderboard',
+    method: 'get',
+    params: emptyParams,
+    query: z.strictObject({
+      scope: z.enum(['week', 'total']).default('week'),
+      week: weekDate.optional(),
+    }),
+    response: z.object({
+      scope: z.enum(['week', 'total']),
+      week: weekDate.nullable(),
+      ruleVersion: z.string().nullable(),
+      estimated: z.boolean(),
+      notice: z.string(),
+      entries: z.array(leaderboardEntry).max(100),
+    }),
+  },
+  status: {
+    path: '/api/status',
+    method: 'get',
+    params: emptyParams,
+    query: emptyQuery,
+    response: z.object({
+      chainId: z.number().int().positive(),
+      deployment: z.enum(['release', 'drill']),
+      addresses: z.record(z.string(), addressSchema),
+      paused: z.boolean().nullable(),
+      ruleVersion: z.string(),
+      lastSuccessfulScheduleAt: z.iso.datetime().nullable(),
+      lastSuccessfulIndexAt: z.iso.datetime().nullable(),
+      indexedBlock: uintString.nullable(),
+      headBlock: uintString.nullable(),
+      indexedBlockTimestamp: uintString.nullable(),
+      indexLagSeconds: z.number().int().nonnegative().nullable(),
+      expectedMaxLagSeconds: z
+        .number()
+        .int()
+        .positive()
+        .describe('正常调度间隔加公共缓存时间，调度或索引故障时可能超过'),
+      staleAfterSeconds: z.number().int().positive(),
+      stale: z.boolean(),
+    }),
+  },
+} as const satisfies Record<string, Endpoint>;
+
+export type ReadQuery<Name extends keyof typeof readEndpoints> = z.output<
+  (typeof readEndpoints)[Name]['query']
+>;
+export type ReadResponse<Name extends keyof typeof readEndpoints> = z.output<
+  (typeof readEndpoints)[Name]['response']
+>;
