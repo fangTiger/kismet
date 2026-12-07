@@ -3,7 +3,7 @@ import type { Endpoint } from 'kismet-api';
 import { getDeploymentFromEnv } from 'kismet-sdk';
 import type { Address } from 'viem';
 import type { z } from 'zod';
-import { withDb, type Database } from '../db/client';
+import { withDb, withReadSnapshot, type Database } from '../db/client';
 import { indexCursor } from '../db/schema';
 import { ApiError, apiErrorResponse, contractJson } from './http';
 import { MemoryTokenBucket, requestIp } from './memory';
@@ -63,36 +63,31 @@ export function createReadHandler<E extends Endpoint>(
           ? BigInt(minBlock)
           : undefined;
       // 游标、资产和业务数据从同一数据库快照读取，避免混用不同索引水位。
-      const body = await useDb((db) =>
-        db.transaction(
-          async (tx) => {
-            if (minimum !== undefined) {
-              const [cursor] = await tx
-                .select({ block: indexCursor.blockNumber })
-                .from(indexCursor)
-                .where(
-                  and(
-                    eq(indexCursor.chainId, context.chainId),
-                    eq(
-                      indexCursor.controller,
-                      currentController().toLowerCase() as Address,
-                    ),
-                  ),
-                );
-              if (!cursor || cursor.block < minimum) {
-                throw new ApiError(
-                  409,
-                  'index_behind',
-                  '索引尚未到达请求区块',
-                  cursor?.block.toString() ?? null,
-                );
-              }
-            }
-            return load({ db: tx, ...context });
-          },
-          { isolationLevel: 'repeatable read', accessMode: 'read only' },
-        ),
-      );
+      const body = await withReadSnapshot(async (tx) => {
+        if (minimum !== undefined) {
+          const [cursor] = await tx
+            .select({ block: indexCursor.blockNumber })
+            .from(indexCursor)
+            .where(
+              and(
+                eq(indexCursor.chainId, context.chainId),
+                eq(
+                  indexCursor.controller,
+                  currentController().toLowerCase() as Address,
+                ),
+              ),
+            );
+          if (!cursor || cursor.block < minimum) {
+            throw new ApiError(
+              409,
+              'index_behind',
+              '索引尚未到达请求区块',
+              cursor?.block.toString() ?? null,
+            );
+          }
+        }
+        return load({ db: tx, ...context });
+      }, useDb);
 
       return contractJson(
         endpoint.response,

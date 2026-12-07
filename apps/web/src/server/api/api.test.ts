@@ -111,6 +111,81 @@ describe('公共 API 基础设施', () => {
     expect(invalid.useDb).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { code: '08006', category: 'connection', retries: true },
+    { code: '57P01', category: 'connection', retries: true },
+    { code: 'ECONNRESET', category: 'connection', retries: true },
+    {
+      code: undefined,
+      category: 'connection',
+      retries: true,
+      message: 'WebSocket closed',
+    },
+    {
+      code: undefined,
+      category: 'connection',
+      retries: true,
+      message:
+        'All attempts to open a WebSocket to connect to the database failed',
+    },
+    { code: '40001', category: 'serialization', retries: false },
+    { code: '23505', category: 'constraint', retries: false },
+    { code: '42601', category: 'other', retries: false },
+  ])(
+    '分类并限制只读重试 $code $category',
+    async ({ code, category, retries, message }) => {
+      const cause = Object.assign(new Error(message ?? '内部错误'), { code });
+      const failure = new Error(
+        'Failed query: SELECT secret; params: private',
+        { cause },
+      );
+      const work = vi.fn(async () => {
+        throw failure;
+      });
+      const open = vi.fn();
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const get = createReadHandler(endpoint, work, {
+          withDb: (task) => {
+            open();
+            return task(fixture.db);
+          },
+          chainId: () => chainId,
+          rateLimit: () => true,
+        });
+        const result = await get(new Request('https://api.test/test'));
+        expect(result.status).toBe(503);
+        expect(open).toHaveBeenCalledTimes(retries ? 2 : 1);
+        expect(work).toHaveBeenCalledTimes(retries ? 2 : 1);
+        const line = log.mock.calls.at(-1)?.[0] as string;
+        expect(JSON.parse(line)).toMatchObject({
+          code: code?.length === 5 ? code : null,
+          category,
+        });
+        expect(line).not.toMatch(
+          /SELECT|secret|params|private|ECONNRESET|WebSocket/,
+        );
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  it('首次连接中断后以新事务重新执行读取', async () => {
+    const work = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error(), { code: '57P03' }))
+      .mockResolvedValueOnce({ result: '已恢复' });
+    const get = createReadHandler(endpoint, work, {
+      withDb: (task) => task(fixture.db),
+      chainId: () => chainId,
+      rateLimit: () => true,
+    });
+    const result = await get(new Request('https://api.test/test'));
+    expect(await result.json()).toEqual({ result: '已恢复' });
+    expect(work.mock.calls[0]?.[0].db).not.toBe(work.mock.calls[1]?.[0].db);
+  });
+
   it('令牌桶按来源隔离且只按时间补充', () => {
     let now = 0;
     const bucket = new MemoryTokenBucket({

@@ -34,6 +34,7 @@ export {
   RpcDeadlineExceeded,
   DEFAULT_RPC_RETRY_BUDGET_MS,
 } from './rpc.js';
+export { databaseErrorDetails } from './database-error.js';
 export { logServerError, redactMessage } from './server-log.js';
 
 export interface TransactionFees {

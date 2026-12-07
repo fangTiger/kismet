@@ -2,7 +2,7 @@ import { receiptEndpoints } from 'kismet-api';
 import type { Address, Hash } from 'viem';
 import { ApiError, apiErrorResponse, contractJson } from '../api/http';
 import { MemoryTokenBucket, requestIp } from '../api/memory';
-import { withDb } from '../db/client';
+import { retryDbRead, withDb } from '../db/client';
 import { auditLog } from '../db/schema';
 import {
   checkWritePolicy,
@@ -137,8 +137,12 @@ export function createReceiptHandlers(
         const txHash = input.data.hash;
         if (rateLimit && !(await rateLimit(request, { method: 'GET', txHash })))
           throw rateLimited();
-        const result = await useContext((context) =>
-          getReceiptStatus(context, txHash, deadline),
+        const result = await retryDbRead(
+          () =>
+            useContext((context) =>
+              getReceiptStatus(context, txHash, deadline),
+            ),
+          (error) => !(error instanceof IndexerRpcError),
         );
         if (!result)
           throw new ApiError(404, 'receipt_not_found', '没有该交易的入库状态');

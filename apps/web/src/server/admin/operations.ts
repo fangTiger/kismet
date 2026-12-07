@@ -7,6 +7,7 @@ import {
   adminError,
   adminJson,
   type AdminContext,
+  type AdminReadOptions,
   type createAdminAuth,
 } from './auth';
 import { withAdmin } from './runtime';
@@ -33,41 +34,53 @@ export function createAdminOperationHandlers(
   function execute(
     request: Request,
     work: (context: AdminContext) => Promise<Response>,
+    options?: AdminReadOptions,
   ) {
-    return protect(request, async (context) => {
-      try {
-        return await work(context);
-      } catch (error) {
-        if (error instanceof OperationError) {
-          logServerError('admin-api', 'operations', error, {
-            responseStatus: error.status,
-            level: error.status >= 500 ? 'error' : 'warn',
-          });
-          return adminError(error.status, error.message);
+    return protect(
+      request,
+      async (context) => {
+        try {
+          return await work(context);
+        } catch (error) {
+          if (error instanceof OperationError) {
+            logServerError('admin-api', 'operations', error, {
+              responseStatus: error.status,
+              level: error.status >= 500 ? 'error' : 'warn',
+            });
+            return adminError(error.status, error.message);
+          }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+      options,
+    );
   }
 
   return {
     listQuestions(request: Request) {
-      return execute(request, async ({ db }) =>
-        adminJson(adminEndpoints.questions.response, {
-          items: await loadOperations(db).listQuestions(),
-        }),
+      return execute(
+        request,
+        async ({ db }) => {
+          const items = await loadOperations(db).listQuestions();
+          return adminJson(adminEndpoints.questions.response, { items });
+        },
+        { readOnly: true },
       );
     },
 
     getQuestion(request: Request, id: string) {
-      return execute(request, async ({ db }) => {
-        if (!adminEndpoints.question.params.safeParse({ id }).success)
-          return adminError(400, '题库编号无效');
-        const item = await loadOperations(db).getQuestion(id);
-        return item
-          ? adminJson(adminEndpoints.question.response, item)
-          : adminError(404, '题目不存在');
-      });
+      return execute(
+        request,
+        async ({ db }) => {
+          if (!adminEndpoints.question.params.safeParse({ id }).success)
+            return adminError(400, '题库编号无效');
+          const item = await loadOperations(db).getQuestion(id);
+          return item
+            ? adminJson(adminEndpoints.question.response, item)
+            : adminError(404, '题目不存在');
+        },
+        { readOnly: true },
+      );
     },
 
     saveQuestion(request: Request, id?: string) {

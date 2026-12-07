@@ -5,7 +5,10 @@ import { withAdmin } from '../../../../../server/admin/runtime';
 export const runtime = 'nodejs';
 
 export function GET(request: Request) {
-  return withAdmin(request, async ({ actor }) =>
-    adminJson(adminEndpoints.session.response, { address: actor }),
+  return withAdmin(
+    request,
+    async ({ actor }) =>
+      adminJson(adminEndpoints.session.response, { address: actor }),
+    { readOnly: true },
   );
 }

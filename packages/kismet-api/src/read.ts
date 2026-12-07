@@ -41,9 +41,11 @@ const marketStatus = z.enum([
 const marketSort = z.enum(['hot', 'closing', 'latest']);
 export const priceGranularitySchema = z.enum(['1m', '5m', '15m', '1h', '1d']);
 
+const localizedText = z.object({ zh: z.string(), en: z.string() });
 const marketOutcome = z.object({
   tokenId: uintString,
   name: z.string(),
+  nameTranslations: localizedText.optional(),
   imageUri: z.string(),
   supply: uintString,
   price: uintString.describe('每枚 OT 的边际价格，以 18 位精度表示'),
@@ -55,18 +57,22 @@ const marketSummary = z.object({
   market: addressSchema,
   questionId: hashSchema,
   title: z.string(),
+  titleTranslations: localizedText.optional(),
   imageUri: z.string(),
   category: category.nullable(),
   status: marketStatus,
   timestampStart: uintString,
   timestampEnd: uintString,
   volume24h: uintString,
+  pool: uintString.optional(),
   outcomes: z.array(marketOutcome),
 });
 const marketDetails = marketSummary.extend({
   curve: addressSchema,
   collateral: addressSchema,
   pool: uintString,
+  rules: z.string().optional(),
+  evidenceRequirements: z.string().optional(),
   resolution: z.object({
     answer: uintString,
     evidenceUri: z.string().nullable(),
@@ -163,7 +169,9 @@ export const readEndpoints = {
       status: marketStatus.optional(),
       category: category.optional(),
     }),
-    response: pageOf(marketSummary),
+    response: pageOf(marketSummary).extend({
+      categories: z.array(category).optional(),
+    }),
   },
   marketDetails: {
     path: '/api/markets/{market}',

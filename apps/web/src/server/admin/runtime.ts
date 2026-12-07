@@ -3,7 +3,12 @@ import { logServerError } from 'kismet-sdk/server';
 import { isAddress, type Address } from 'viem';
 import { createArcServerClient } from '../arc-rpc';
 import { withDb } from '../db/client';
-import { adminError, createAdminAuth, type AdminContext } from './auth';
+import {
+  adminError,
+  createAdminAuth,
+  type AdminContext,
+  type AdminReadOptions,
+} from './auth';
 
 function currentAuth() {
   const uri = process.env.ADMIN_SIWE_URI;
@@ -58,6 +63,7 @@ export function adminLogout(request: Request) {
 export function withAdmin(
   request: Request,
   action: (context: AdminContext) => Promise<Response>,
+  options?: AdminReadOptions,
 ) {
-  return withAuth('protect', (auth) => auth.protect(request, action));
+  return withAuth('protect', (auth) => auth.protect(request, action, options));
 }

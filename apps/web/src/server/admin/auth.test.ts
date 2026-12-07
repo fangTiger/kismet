@@ -80,6 +80,30 @@ describe('后台 SIWE 与会话', () => {
     expect(work).not.toHaveBeenCalled();
   });
 
+  it('显式只读的后台接口可重试，写入处理器只执行一次', async () => {
+    const { auth, challenge, login } = setup();
+    const signedIn = await login(await challenge());
+    const cookie = signedIn.headers.get('Set-Cookie')!.split(';')[0];
+    const disconnect = Object.assign(new Error('连接中断'), { code: '08006' });
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(disconnect)
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    const response = await auth.protect(
+      request('questions', undefined, cookie),
+      read,
+      { readOnly: true },
+    );
+    expect(response.status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(2);
+
+    const write = vi.fn().mockRejectedValue(disconnect);
+    expect(
+      (await auth.protect(request('questions', {}, cookie), write)).status,
+    ).toBe(503);
+    expect(write).toHaveBeenCalledOnce();
+  });
+
   it.each(['nonce', 'login'] as const)(
     '按 IP 在数据库计数，SIWE %s 超限时在解析前返回 429',
     async (endpoint) => {

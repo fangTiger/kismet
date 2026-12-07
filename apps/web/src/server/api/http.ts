@@ -45,6 +45,10 @@ export function apiErrorResponse(
 ) {
   logServerError(scope, operation, error, {
     responseStatus: failure.status,
+    database:
+      scope === 'read-api' &&
+      !(error instanceof ApiError) &&
+      !(error instanceof Error && error.name === 'ZodError'),
     level: failure.status >= 500 ? 'error' : 'warn',
   });
   return contractJson(

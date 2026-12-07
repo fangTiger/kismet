@@ -8,17 +8,21 @@ export function createAdminAlertHandlers(
 ) {
   return {
     list(request: Request) {
-      return protect(request, async ({ db }) => {
-        const query = new URL(request.url).searchParams;
-        const parsed = adminEndpoints.alerts.query.safeParse({
-          limit: query.get('limit') ?? undefined,
-          includeAcknowledged: query.get('includeAcknowledged') ?? undefined,
-        });
-        if (!parsed.success) return adminError(400, '告警查询参数无效');
-        return adminJson(adminEndpoints.alerts.response, {
-          items: await listAlerts(db, parsed.data),
-        });
-      });
+      return protect(
+        request,
+        async ({ db }) => {
+          const query = new URL(request.url).searchParams;
+          const parsed = adminEndpoints.alerts.query.safeParse({
+            limit: query.get('limit') ?? undefined,
+            includeAcknowledged: query.get('includeAcknowledged') ?? undefined,
+          });
+          if (!parsed.success) return adminError(400, '告警查询参数无效');
+          return adminJson(adminEndpoints.alerts.response, {
+            items: await listAlerts(db, parsed.data),
+          });
+        },
+        { readOnly: true },
+      );
     },
 
     acknowledge(request: Request, rawId: string) {

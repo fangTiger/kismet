@@ -21,3 +21,11 @@ it('每次请求各建一个连接池，成功或抛错均关闭', async () => {
   expect(end.mock.instances[0]).toBeInstanceOf(Pool);
   expect(end.mock.instances[1]).not.toBe(end.mock.instances[0]);
 });
+
+it('写入回调即使遇到连接类错误也只调用一次', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgresql://test@127.0.0.1/test');
+  const failure = Object.assign(new Error(), { code: '08006' });
+  const write = vi.fn().mockRejectedValue(failure);
+  await expect(withDb(write)).rejects.toBe(failure);
+  expect(write).toHaveBeenCalledOnce();
+});

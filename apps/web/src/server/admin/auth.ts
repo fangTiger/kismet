@@ -14,7 +14,7 @@ import { createSiweMessage, parseSiweMessage } from 'viem/siwe';
 import type { z } from 'zod';
 import { contractJson } from '../api/http';
 import { requestIp } from '../api/memory';
-import type { Database } from '../db/client';
+import { retryDbRead, type Database } from '../db/client';
 import { takeRateLimit } from '../db/rate-limit';
 import { adminSessions, auditLog, nonces } from '../db/schema';
 
@@ -42,6 +42,8 @@ export interface AdminContext {
 
 type UseDb = <T>(task: (db: Database) => Promise<T>) => Promise<T>;
 type AdminAction = (context: AdminContext) => Promise<Response>;
+
+export type AdminReadOptions = { readOnly?: boolean };
 
 export function adminJson(
   schema: z.ZodType,
@@ -166,6 +168,7 @@ export function createAdminAuth(
   function requireSession(
     request: Request,
     action: (context: AdminContext, hash: Hash) => Promise<Response>,
+    readOnly = false,
   ) {
     const rejected = ['GET', 'HEAD', 'OPTIONS'].includes(request.method)
       ? undefined
@@ -175,8 +178,8 @@ export function createAdminAuth(
     if (!token) return Promise.resolve(adminError(401, '请先登录后台'));
 
     const hash = tokenHash(token);
-    return run('session', () =>
-      useDb(async (db) => {
+    return run('session', () => {
+      const load = async (db: Database) => {
         const [session] = await db
           .select({ address: adminSessions.address })
           .from(adminSessions)
@@ -191,8 +194,9 @@ export function createAdminAuth(
         if (!session) return adminError(401, '后台会话无效或已过期');
         if (!allowed.has(session.address.toLowerCase())) return forbidden();
         return action({ db, actor: session.address, chainId }, hash);
-      }),
-    );
+      };
+      return readOnly ? retryDbRead(() => useDb(load)) : useDb(load);
+    });
   }
 
   return {
@@ -352,8 +356,16 @@ export function createAdminAuth(
       });
     },
 
-    protect(request: Request, action: AdminAction) {
-      return requireSession(request, action);
+    protect(
+      request: Request,
+      action: AdminAction,
+      { readOnly = false }: AdminReadOptions = {},
+    ) {
+      return requireSession(
+        request,
+        action,
+        readOnly && ['GET', 'HEAD'].includes(request.method),
+      );
     },
   };
 }

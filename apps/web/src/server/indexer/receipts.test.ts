@@ -93,6 +93,22 @@ describe('回执即时入库', () => {
     return { indexer, context, handlers };
   }
 
+  it('回执状态读取在数据库连接断开时重新打开上下文', async () => {
+    const indexer = makeIndexer(12n);
+    const useContext = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error(), { code: '08006' }))
+      .mockImplementation((task) => task({ db: fixture.db, indexer }));
+    await fixture.db
+      .insert(receiptQueue)
+      .values({ chainId: deployment.chainId, txHash: hash, blockNumber: 12n });
+    const handler = createReceiptHandlers(useContext);
+    const response = await handler.get(statusRequest(), hash);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: 'queued' });
+    expect(useContext).toHaveBeenCalledTimes(2);
+  });
+
   it('在默认差距上限处推进并返回可作为 minBlock 的已索引水位', async () => {
     const { handlers, indexer } = setup(5009n);
     const response = await handlers.post(

@@ -127,7 +127,7 @@ describe('读 API 数据查询', () => {
         category: index === 3 ? 'tech' : 'politics',
         opensAt: new Date(Number(current - 1000n) * 1000),
         closesAt: new Date(Number(current + 400n) * 1000),
-        evidenceRequirements: '',
+        evidenceRequirements: index === 1 ? '公开数据来源' : '',
         otSeed: 1n,
         maxSeedSpend: 1n,
         status: 'opened' as const,
@@ -291,6 +291,36 @@ describe('读 API 数据查询', () => {
       now,
     );
     expect(upcoming.items.map((item) => item.market)).toEqual([third]);
+  });
+
+  it('为浏览页返回题库文案、全部分类与索引奖池，并兼容链上旧题', async () => {
+    const page = await listMarkets(
+      db,
+      deployment,
+      {
+        sort: 'hot',
+        category: 'politics',
+        limit: '1',
+      },
+      now,
+    );
+    expect(readEndpoints.marketList.response.parse(page)).toMatchObject({
+      categories: ['politics', 'tech'],
+      items: [
+        { titleTranslations: { zh: '问题', en: 'Question' }, pool: '1000000' },
+      ],
+    });
+    expect(await getMarket(db, deployment, first, now)).toMatchObject({
+      evidenceRequirements: '公开数据来源',
+      outcomes: [
+        { nameTranslations: { zh: '是', en: 'Yes' } },
+        { nameTranslations: { zh: '否', en: 'No' } },
+        { name: '4' },
+      ],
+    });
+    const legacy = await getMarket(db, deployment, finalised, now);
+    expect(legacy.title).toBe('题目 4');
+    expect(legacy.titleTranslations).toBeUndefined();
   });
 
   it('用供应量计算边际价格及归一化隐含概率', async () => {

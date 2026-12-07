@@ -15,6 +15,7 @@ import {
   calMarginalPrice,
   impliedProbabilities,
   powerCurveParams,
+  toTokenId,
   toUnixSeconds,
   type Deployment,
 } from 'kismet-sdk';
@@ -149,6 +150,13 @@ function marketRows(
       market: markets.market,
       questionId: markets.questionId,
       title: questions.title,
+      titleTranslations: sql<
+        MarketSummary['titleTranslations'] | null
+      >`${questionBank.title}`
+        .mapWith(questionBank.title)
+        .as('title_translations'),
+      outcomeTranslations: questionBank.outcomes,
+      evidenceRequirements: questionBank.evidenceRequirements,
       imageUri: questions.imageUri,
       category: questionBank.category,
       status,
@@ -268,11 +276,31 @@ async function findOutcomes(
 
 type MarketRow = ReturnType<typeof marketRows>['_']['selectedFields'];
 
+const titleMetadata = z.object({
+  zh: z.string().optional(),
+  en: z.string().optional(),
+  rules: z.string().optional(),
+  evidenceRequirements: z.string().optional(),
+});
+
+function readTitleMetadata(title: string) {
+  if (!title.trimStart().startsWith('{')) return;
+  try {
+    return titleMetadata.safeParse(JSON.parse(title)).data;
+  } catch {
+    // 旧题的链上标题也可能恰好以花括号开始。
+    return undefined;
+  }
+}
+
 function summary(
   item: {
     market: Address;
     questionId: MarketSummary['questionId'];
     title: string;
+    titleTranslations: MarketSummary['titleTranslations'] | null;
+    outcomeTranslations: (typeof questionBank.$inferSelect)['outcomes'] | null;
+    pool: bigint;
     imageUri: string;
     category: string | null;
     status: MarketStatus;
@@ -282,17 +310,34 @@ function summary(
   },
   output: MarketOutcome[],
 ): MarketSummary {
+  const metadata = readTitleMetadata(item.title);
+  const translations =
+    item.titleTranslations ??
+    (metadata?.zh && metadata.en
+      ? { zh: metadata.zh, en: metadata.en }
+      : undefined);
+  const names = new Map(
+    item.outcomeTranslations?.map((name, index) => [
+      toTokenId(index).toString(),
+      name,
+    ]),
+  );
   return {
     market: item.market,
     questionId: item.questionId,
     title: item.title,
+    ...(translations && { titleTranslations: translations }),
+    pool: item.pool.toString(),
     imageUri: item.imageUri,
     category: item.category,
     status: item.status,
     timestampStart: item.timestampStart.toString(),
     timestampEnd: item.timestampEnd.toString(),
     volume24h: item.volume24h.toString(),
-    outcomes: output,
+    outcomes: output.map((outcome) => {
+      const nameTranslations = names.get(outcome.tokenId);
+      return nameTranslations ? { ...outcome, nameTranslations } : outcome;
+    }),
   };
 }
 
@@ -301,6 +346,9 @@ function marketSummaryColumns(table: ReturnType<typeof marketRows>) {
     market: table.market,
     questionId: table.questionId,
     title: table.title,
+    titleTranslations: table.titleTranslations,
+    outcomeTranslations: table.outcomeTranslations,
+    pool: table.pool,
     imageUri: table.imageUri,
     category: table.category,
     status: table.status,
@@ -359,8 +407,25 @@ export async function listMarkets(
     deployment,
     page.map((item) => item.market),
   );
+  const categories = after
+    ? undefined
+    : await db
+        .selectDistinct({ category: questionBank.category })
+        .from(questionBank)
+        .innerJoin(
+          markets,
+          and(
+            eq(markets.market, questionBank.market),
+            eq(markets.questionId, questionBank.questionId),
+            eq(markets.chainId, deployment.chainId),
+          ),
+        )
+        .orderBy(asc(questionBank.category));
   const last = selected.length > limit ? page.at(-1) : undefined;
   return {
+    ...(categories && {
+      categories: categories.map(({ category }) => category),
+    }),
     items: page.map((row) => summary(row, output.get(row.market) ?? [])),
     nextCursor: last
       ? encodeCursor({
@@ -385,7 +450,7 @@ export async function getMarket(
   const [row] = await db
     .select({
       ...marketSummaryColumns(table),
-      pool: table.pool,
+      evidenceRequirements: table.evidenceRequirements,
       curve: table.curve,
       collateral: table.collateral,
       answer: table.answer,
@@ -396,7 +461,7 @@ export async function getMarket(
     .limit(1);
   if (!row) throw new ApiError(404, 'MARKET_NOT_FOUND', '市场不存在');
   const {
-    pool,
+    evidenceRequirements,
     curve,
     collateral,
     answer,
@@ -425,11 +490,17 @@ export async function getMarket(
           .limit(1)
       : Promise.resolve([]),
   ]);
+  const metadata = readTitleMetadata(row.title);
+  const requirements =
+    evidenceRequirements?.trim() || metadata?.evidenceRequirements?.trim();
+  const rules = metadata?.rules?.trim();
   return {
     ...summary(marketRow, output.get(market) ?? []),
+    ...(requirements && { evidenceRequirements: requirements }),
+    ...(rules && { rules }),
     curve,
     collateral,
-    pool: pool.toString(),
+    pool: row.pool.toString(),
     resolution: {
       answer: answer.toString(),
       evidenceUri: evidence[0]?.uri ?? null,

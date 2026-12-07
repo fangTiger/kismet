@@ -5,6 +5,8 @@ import {
   numericErrorField,
 } from './rpc.js';
 
+import { databaseErrorDetails } from './database-error.js';
+
 const redacted = '[已脱敏]';
 
 export function redactMessage(message: string): string {
@@ -46,7 +48,11 @@ export function logServerError(
   scope: string,
   operation: string,
   error: unknown,
-  options: { responseStatus?: number; level?: 'warn' | 'error' } = {},
+  options: {
+    responseStatus?: number;
+    level?: 'warn' | 'error';
+    database?: boolean;
+  } = {},
 ) {
   // 底层错误可能附带整份请求或 SQL 参数，日志只提取状态与固定诊断消息。
   const chain = errorChain(error);
@@ -62,6 +68,7 @@ export function logServerError(
     )
     .find((value) => value !== undefined && value >= 100 && value <= 599);
   const { responseStatus, level = 'error' } = options;
+  const database = databaseErrorDetails(error, options.database);
   const name = chain[0]?.name;
   const errorName =
     typeof name === 'string' &&
@@ -82,7 +89,8 @@ export function logServerError(
       status !== responseStatus
         ? { responseStatus }
         : {}),
-      message: diagnostic(error),
+      ...database,
+      message: database ? '数据库操作失败' : diagnostic(error),
     }),
   );
 }
