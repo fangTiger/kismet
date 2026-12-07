@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 题库
-系统 SHALL 维护题库：链上标题（单一字符串，用于 `createMarket` 与 `titleUsed` 去重）、中英展示标题、2~32 个结果名称（中英）、分类、开盘时间、截止时间、判定依据要求、每结果种子 OT 数量（tick 整数倍）、种子支出上限、状态（草稿/待开市/已开市/失败）。链上标题 MUST 在题库内唯一，并在保存时校验链上 `titleUsed(keccak256(标题))` 为 false。
+系统 SHALL 维护题库：链上标题（单一字符串，用于 `createMarket` 与 `titleUsed` 去重）、中英展示标题、2~32 个结果名称（中英）、分类、开盘时间、截止时间、判定依据要求、种子 OT 数量（所有结果统一使用同一 `otSeed`，tick 整数倍，与合约 `createMarket` 一致）、种子支出上限、状态（草稿/待开市/已开市/失败）。链上标题 MUST 在题库内唯一，并在保存时校验链上 `titleUsed(keccak256(标题))` 为 false。
 
 #### Scenario: 标题重复
 - **WHEN** 录入的链上标题与题库或链上已用标题重复

@@ -21,7 +21,7 @@
 ### Requirement: 事件到数据的映射
 索引器 SHALL 按以下口径派生数据：
 - 持仓与供应：**只由** Market 的 ERC-6909 `Transfer` 推导（`from` 或 `to` 为零地址即铸造或销毁），不得再叠加 MintSwap、RedeemSwap 或 ClaimPayout，避免重复计数。
-- 奖池：由 `MintSwapV2` / `RedeemSwapV2` / `ClaimPayout` 中的抵押金额变化推导；另索引 Arc USDC（ERC-20 接口 `0x3600…0000`）中 `from` 或 `to` 为已知市场的 `Transfer`，覆盖无 `ClaimPayout` 的资金流（如获胜供应为 0 时奖池转入 treasury）；并与链上 `totalMarketCap` 定期对账。
+- 奖池：由 `MintSwapV2` / `RedeemSwapV2` / `ClaimPayout` 中的抵押金额变化推导；另索引 Arc USDC（ERC-20 接口 `0x3600…0000`）中 `from` 或 `to` 为已知市场的 `Transfer`，仅用于分类与对账、不重复计入奖池：与同交易内 Mint/Redeem/Claim 事件金额匹配的转账视为已计账；领奖交易中转入 treasury 且该市场获胜供应为 0 的转账记为"零供应清池"（奖池归零）；未经 Router 或种子路径直接转入市场的记为"外部转入"（不属于奖池）；`skim` 转出记为"清扫"（不属于奖池）；并定期核对 `USDC 余额 − totalMarketCap = 外部转入 − 清扫`。
 - 用户成交：取 `KismetBuy` / `KismetSell` 中的用户地址、实付或净回款、协议费、集成费与 OT 数量（Market 事件中的 caller 是 Router，不作为用户）。
 - 领奖：`ClaimPayout` 经 Router 发出时 caller 为 Router，领奖人 MUST 由同一交易内"用户 → Router"的 ERC-6909 `Transfer` 关联得到，收款人取 `ClaimPayout` 的 receiver；不得使用 `tx.from`（智能账户交易的 `tx.from` 可能是 bundler）。
 - 判定：Controller `Resolve` 的新答案为 0 表示撤销；同一交易内的 Adaptor `Resolved` / `EmergencyResolved` 提供依据链接与类型；`TimeoutSettled` 与 `Finalise` 合并为超时结算。
@@ -47,7 +47,7 @@
 系统 SHALL 提供接口接收交易哈希：服务端读取回执并校验交易成功且涉及 Kismet 合约后，在租约锁内**把有序索引从当前游标推进到该回执所在区块**（与定时索引同一逻辑，派生数据始终按序生成）；若租约被占用或游标与该区块的差距超过上限（配置项，默认 5,000 个区块），则把交易哈希写入待处理队列并返回 202，由下一次调度处理。接口 MUST 限流，非 Kismet 交易返回 400。
 
 #### Scenario: 交易后即时可见（200）
-- **WHEN** 前端在买入确认后提交交易哈希，租约可用且游标距该区块在上限内
+- **WHEN** 前端在买入确认后提交交易哈希，租约可用、游标距该区块在上限内，且在函数时间预算内推进到了该区块
 - **THEN** 接口返回 200 与已索引到的区块号，成交与持仓已写入且与按序索引一致；前端随后以该区块号作为 `minBlock` 参数请求用户相关读接口，服务端在游标 ≥ minBlock 时返回不经 CDN 缓存的最新数据
 
 #### Scenario: 推进超时（202）

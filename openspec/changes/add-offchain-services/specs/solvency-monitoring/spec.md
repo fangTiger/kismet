@@ -12,7 +12,7 @@
 - **THEN** 产生"偿付状态未知"告警
 
 ### Requirement: 治理与运营健康监控
-监控 SHALL 基于索引的治理事件与链上状态检查：名单外角色授予、实现升级（Upgraded）、代理管理员变更、ProxyAdmin 所有权转移、DEFAULT_ADMIN 移交计划、暂停与恢复、Router 限额与集成方变更、treasury 变更、Router/Adaptor 注册变更、徽章签名者变更、同一题目的改判/撤销/应急改判；以及热钱包余额低于阈值、待确认交易超时、索引延迟超阈值、调度心跳缺失（上次成功调度距今超过 45 分钟）。
+监控 SHALL 基于索引的治理事件与链上状态检查：名单外角色授予、实现升级（Upgraded）、代理管理员变更、ProxyAdmin 所有权转移、DEFAULT_ADMIN 移交计划、暂停与恢复、Router 限额与集成方变更、treasury 变更、Router/Adaptor 注册变更、徽章签名者变更、同一题目的改判/撤销/应急改判；以及热钱包余额低于阈值、待确认交易超时、索引延迟超阈值、调度心跳缺失（上次成功调度距今超过 45 分钟）。心跳缺失 MUST 由独立于 Vercel 调度的外部检查发现：GitHub Actions 每小时调用系统状态接口，超时则通过 Telegram（如已配置）推送或在仓库创建 Issue（零成本）。
 
 #### Scenario: 实现被升级
 - **WHEN** 索引到 Controller 代理的 Upgraded 事件
