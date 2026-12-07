@@ -2,6 +2,16 @@
 set -euo pipefail
 
 project=$(cd "$(dirname "$0")/.." && pwd)
+arbitrary_target=0x0000000000000000000000000000000000000001
+if rejection=$(bash "$project/script/safe-exec.sh" --rpc-url http://127.0.0.1:1 --safe "$arbitrary_target" \
+    --to "$arbitrary_target" --data 0x --operation delegatecall --owner-key FIRST --owner-key SECOND --dry-run 2>&1); then
+    printf '任意目标的 DELEGATECALL 应被拒绝\n' >&2
+    exit 1
+fi
+if [[ $rejection != *'仅允许对 MultiSendCallOnly 使用 delegatecall'* ]]; then
+    printf '%s\n' "$rejection" >&2
+    exit 1
+fi
 sandbox=$(mktemp -d)
 cleanup() {
     if [[ -n ${anvil_pid:-} ]]; then kill "$anvil_pid" 2>/dev/null || true; fi
@@ -265,5 +275,64 @@ jq -e '.transactions | has("timeout_settle") and has("timeout_claim")' "$state"
 cp "$state" completed.json
 for stage in 1 2 3; do bash script/arc-drill.sh "$stage"; done
 cmp completed.json "$state"
+
+# 第二轮创建两道题，验证 2/3 Safe 经 MultiSend 以 Safe 自身身份终裁两笔。
+multisend=0x9641d764fc13c8B624c04430C7356C1C7C8102e2
+fixture=$(forge create test/utils/DrillSafeFixture.sol:MultiSendCallOnlyFixture --offline --rpc-url "$RPC_URL" \
+    --broadcast --unlocked --from "$deployer" --json | jq -er '.deployedTo')
+cast rpc --rpc-url "$RPC_URL" anvil_setCode "$multisend" "$(cast code --rpc-url "$RPC_URL" "$fixture")" >/dev/null
+controller=$(jq -er '.addresses.controller' deployments/31337.drill.json)
+curve=$(jq -er '.addresses.curve' deployments/31337.drill.json)
+now=$(cast block latest --json --rpc-url "$RPC_URL" | jq -er '.timestamp' | cast to-dec)
+start=$((now + 120))
+end=$((now + 600))
+create_selector=$(cast sig 'createMarket((uint96,string,bytes,string,string[],string[]),(uint256,address,address,uint96),uint256)')
+hot_send() { cast send --rpc-url "$RPC_URL" --unlocked --from "$HOT_WALLET" "$@" >/dev/null; }
+hot_send "$COLLATERAL" 'approve(address,uint256)' "$adaptor" 50000000
+batch_questions=()
+for title in 'Safe MultiSend 1' 'Safe MultiSend 2'; do
+    title_bytes=$(cast from-utf8 -- "$title")
+    encoded=$(cast abi-encode 'args((uint96,bytes,bytes,string,string[],string[]),(uint256,address,address,uint96),uint256)' \
+        "($end,$title_bytes,0x,\"\",[Yes,No],[\"\",\"\"])" "(0,$COLLATERAL,$curve,$start)" 10000000000000000000000)
+    hot_send "$adaptor" "$create_selector${encoded#0x}"
+    batch_questions+=("$(cast keccak "$(cast abi-encode 'question(address,address,string,bytes)' "$adaptor" "$adaptor" "$title" 0x)")")
+done
+advance_to "$end"
+for question in "${batch_questions[@]}"; do
+    hot_send "$adaptor" 'resolve(bytes32,uint256,string)' "$question" 1 'https://example.org/drill/batch'
+done
+now=$(cast block latest --json --rpc-url "$RPC_URL" | jq -er '.timestamp' | cast to-dec)
+advance_to "$((now + DISPUTE_WINDOW))"
+zero_word=$(cast abi-encode 'word(uint256)' 0)
+packed=0x
+ordered=$(for question in "${batch_questions[@]}"; do
+    printf '%s %s\n' "$(call "$adaptor" 'resolvedAt(bytes32)(uint256)' "$question")" "$question"
+done | LC_ALL=C sort -k1,1n -k2,2)
+while read -r _ question; do
+    cast call --rpc-url "$RPC_URL" --from "$HIGH_PRIV" "$adaptor" 'finalise(bytes32)' "$question" >/dev/null
+    finalise=$(cast calldata 'finalise(bytes32)' "$question")
+    length_word=$(cast abi-encode 'word(uint256)' "$(((${#finalise} - 2) / 2))")
+    packed="${packed}00${adaptor#0x}${zero_word#0x}${length_word#0x}${finalise#0x}"
+done <<<"$ordered"
+batch=$(cast calldata 'multiSend(bytes)' "$packed")
+safe_nonce=$(call "$HIGH_PRIV" 'nonce()(uint256)')
+batch_hash=$(call "$HIGH_PRIV" \
+    'getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)(bytes32)' \
+    "$multisend" 0 "$batch" 1 0 0 0 "$zero" "$zero" "$safe_nonce")
+batch_args=("${safe_args[@]}" --to "$multisend" --data "$batch" --operation delegatecall)
+if bash script/safe-exec.sh "${batch_args[@]}" --expect-safe-nonce "$((safe_nonce - 1))" >stale.log 2>&1; then exit 1; fi
+rg -q 'Safe nonce 已变更' stale.log
+if bash script/safe-exec.sh "${batch_args[@]}" --expect-safe-tx-hash "$zero_word" >stale.log 2>&1; then exit 1; fi
+rg -q 'Safe 交易哈希与导出不一致' stale.log
+[[ $(call "$HIGH_PRIV" 'nonce()(uint256)') == "$safe_nonce" ]]
+jq -n --arg rpcUrl "$RPC_URL" --arg safe "$HIGH_PRIV" --arg adaptor "$adaptor" --arg controller "$controller" \
+    --arg data "$batch" --arg safeTxHash "$batch_hash" --arg nonce "$safe_nonce" \
+    '{$rpcUrl, $safe, $adaptor, $controller, questionIds: $ARGS.positional, $data, $safeTxHash, $nonce}' \
+    --args "${batch_questions[@]}" >"$sandbox/safe-batch.json"
+pnpm --dir "$project/.." --filter kismet-sdk build
+SAFE_BATCH_FIXTURE="$sandbox/safe-batch.json" \
+    pnpm --dir "$project/../apps/web" exec vitest run test/safe-export.integration.test.ts
+printf 'Anvil 通过，2/3 Safe 经 MultiSend DELEGATECALL 终裁两道题\n'
+
 printf 'Anvil 通过，常规领奖 %s、超时领奖 %s（Mock USDC 最小单位）\n' "$((normal - before))" "$((timeout - normal))"
 jq '.markets, .transactions' "$state"

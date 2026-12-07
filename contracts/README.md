@@ -164,6 +164,8 @@ script/verify-blockscout.sh --deployment deployments/5042002.drill.json \
 
 `safe-exec.sh` 默认发送零金额的 Safe 调用。`--value` 指定 Safe 从自身余额转出的金额，单位是 wei。实发时工具校验外层交易状态和同一 Safe 交易哈希的 `ExecutionSuccess`。待确认记录默认保存在 `deployments/<chainId>.<executor>.safe-exec.pending.json`，可通过 `SAFE_EXEC_STATE_DIR` 指定目录。如果脚本报告待确认，用原命令和同一执行者恢复该笔操作。如果显示 `ExecutionFailure` 或交易回退，先核对目标、当前权限与 Safe nonce，再重试。
 
+`--operation call` 为默认操作。批量终裁时使用后台导出的 calldata 和 `--operation delegatecall`，目标必须是 MultiSendCallOnly v1.4.1（`0x9641d764fc13c8B624c04430C7356C1C7C8102e2`）。导出命令附带 `--expect-safe-nonce` 和 `--expect-safe-tx-hash`，脚本签名前会对照实时 nonce 和交易哈希。后台标记导出失效后，使用最新命令重新签名。
+
 ### 完成超时市场阶段 3
 
 到 **2026-12-14 11:05:27 CST（北京时间，Unix `1797217527`）** 后运行。保留现有演练部署和状态文件，通过本机环境注入原演练的 `HOT_WALLET_KEY` 和 `DRILL_TRADER_PRIVATE_KEY`。脚本启动时会核对热钱包和交易者地址。常规市场已完成终裁和领奖，继续本轮阶段 3 只需要这两个账户。
@@ -339,13 +341,15 @@ Gas 测试通过 Adaptor 开市，每个结果下种 10,000 OT。超时结算后
 
 ## 本地 Anvil Cast 演练
 
-在仓库根目录运行下列命令。测试脚本在临时目录启动独立的 Anvil，使用公开测试助记词和 6 位 Mock USDC。默认使用回环端口 `18548`，可设置 `ANVIL_DRILL_PORT`。加上 `KEEP_DRILL_TEST_DIR=1` 可保留部署回执与状态 JSON。
+安装 pnpm 工作区依赖后，在仓库根目录运行下列命令。测试脚本在临时目录启动独立的 Anvil，使用公开测试助记词和 6 位 Mock USDC。默认使用回环端口 `18548`，可设置 `ANVIL_DRILL_PORT`。加上 `KEEP_DRILL_TEST_DIR=1` 可保留部署回执与状态 JSON。
 
 ```bash
 bash contracts/test/arc-drill-integration.sh
 ```
 
 测试顺序为 `DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60` 部署与记录、Safe 接受四项管理员移交、执行 `arc-drill.sh 1` 开市、推进到共同开盘时刻再执行 `1`、常规截止后执行 `2`、等 60 秒执行 `3`，最后推进到独立的超时截止后满七天再执行 `3`。
+
+批量终裁测试另外准备两道待终裁题目，比较后台导出与 Cast 独立编码的 calldata 和 Safe 交易哈希。通过 `safe-exec.sh --operation delegatecall` 实际发送导出交易，并核对两道题已终裁及 Safe nonce 只增加一次。
 
 本地以独立的 2/3 测试合约复用 Safe v1.4.1 的签名哈希和 ECDSA 排序校验。`--dry-run` 的两段签名分别通过 `cast wallet verify --no-hash`，且不消耗 nonce。测试合约覆盖 `ExecutionFailure` 事件分支，本地也验证了成功的管理员移交与终裁。官方 Safe v1.4.1 的链上执行由主持人在 Arc 验证。官方 Safe 在本工具的零退款配置下遇到目标回退时，外层交易也可能直接回退。
 

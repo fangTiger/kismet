@@ -68,14 +68,20 @@ contract DrillSafeFixture {
         address payable refundReceiver,
         bytes calldata signatures
     ) external payable returns (bool success) {
-        require(operation == 0 && safeTxGas == 0 && baseGas == 0 && gasPrice == 0);
+        require(operation <= 1 && safeTxGas == 0 && baseGas == 0 && gasPrice == 0);
         require(gasToken == address(0) && refundReceiver == address(0));
-        bytes32 txHash = getTransactionHash(to, value, data, 0, 0, 0, 0, address(0), address(0), nonce++);
+        bytes32 txHash = getTransactionHash(to, value, data, operation, 0, 0, 0, address(0), address(0), nonce++);
         require(signatures.length == 130);
         address first = _recover(txHash, signatures[:65]);
         address second = _recover(txHash, signatures[65:]);
         require(first < second && isOwner[first] && isOwner[second]);
-        (success,) = to.call{value: value}(data);
+        if (operation == 0) {
+            (success,) = to.call{value: value}(data);
+        } else {
+            (success,) = to.delegatecall(data);
+            // 批次沿用 Safe 零费用模式的失败语义，估算必须覆盖成功的内部执行。
+            require(success);
+        }
         // 让集成测试覆盖外层成功、内层失败的回执分支。
         if (success) emit ExecutionSuccess(txHash, 0);
         else emit ExecutionFailure(txHash, 0);
@@ -85,5 +91,29 @@ contract DrillSafeFixture {
         uint8 v = uint8(signature[64]);
         require(v == 27 || v == 28);
         return ecrecover(txHash, v, bytes32(signature[:32]), bytes32(signature[32:64]));
+    }
+}
+
+/// @dev Anvil 夹具，按 MultiSendCallOnly v1.4.1 的打包格式原子执行 CALL。
+contract MultiSendCallOnlyFixture {
+    function multiSend(bytes calldata transactions) external payable {
+        uint256 cursor;
+        while (cursor < transactions.length) {
+            require(transactions.length - cursor >= 85 && transactions[cursor] == 0);
+            address target;
+            uint256 value;
+            uint256 length;
+            assembly ("memory-safe") {
+                let position := add(transactions.offset, cursor)
+                target := shr(96, calldataload(add(position, 1)))
+                value := calldataload(add(position, 21))
+                length := calldataload(add(position, 53))
+            }
+            uint256 start = cursor + 85;
+            require(length <= transactions.length - start);
+            cursor = start + length;
+            (bool success,) = target.call{value: value}(transactions[start:cursor]);
+            require(success);
+        }
     }
 }

@@ -1,8 +1,9 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
   ftControllerV2Abi,
   ftDisputeRegistryAbi,
   ftMarketV2Abi,
+  kismetAdaptorAbi,
   kismetBadgeAbi,
   kismetRouterAbi,
   powerCurveAbi,
@@ -16,9 +17,12 @@ import {
   type Hash,
 } from 'viem';
 import { foundry } from 'viem/chains';
+import { createTransactionSender } from 'kismet-sdk/server';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createTestDb } from '../src/server/db/testing';
 import {
+  alerts,
+  auditLog,
   badges,
   claims,
   disputes,
@@ -26,6 +30,7 @@ import {
   holdings,
   markets,
   outcomes,
+  pendingTx,
   outcomeSupplies,
   pricePoints,
   questions,
@@ -44,6 +49,14 @@ import {
   submitReceipt,
 } from '../src/server/indexer/receipts';
 import { createAnvilFixture } from './anvil-fixture';
+import { createDbTransactionSenderPersistence } from '../src/server/db/transaction-sender';
+import { createOperationsSender } from '../src/server/operations/sender';
+import { createMarketOperations } from '../src/server/operations/markets';
+import {
+  createQuestionBank,
+  questionInputSchema,
+} from '../src/server/operations/questions';
+import { createAlertSink } from '../src/server/monitoring/alerts';
 
 let fixture: Awaited<ReturnType<typeof createAnvilFixture>>;
 
@@ -573,3 +586,200 @@ it('索引完整市场生命周期，并以历史区块和最新链上状态验�
     await close();
   }
 }, 45_000);
+
+it('运营服务在 Anvil 精确授权开市、即时判定并自动超时结算', async () => {
+  const { db, rpc, indexer, close } = await openIndexer();
+  try {
+    const { deployment } = fixture;
+    const { chainId, addresses, config } = deployment;
+    const persistence = createDbTransactionSenderPersistence(db, chainId);
+    const report = createAlertSink(db, { push: null });
+    const sender = createOperationsSender(
+      db,
+      chainId,
+      {
+        ...persistence,
+        sender: createTransactionSender({
+          ...persistence,
+          chainId,
+          privateKey: fixture.hotWalletPrivateKey,
+          rpcUrl: fixture.rpcUrl,
+        }),
+      },
+      report,
+    );
+    const ops = createMarketOperations({
+      db,
+      rpc,
+      chainId,
+      addresses,
+      collateral: config.collateral,
+      sender,
+      report,
+    });
+    const time = (await rpc.getBlock()).timestamp;
+    const date = (offset: bigint) => new Date(Number(time + offset) * 1000);
+    const bank = createQuestionBank({
+      db,
+      chainId,
+      now: () => date(0n),
+      withWalletLock: sender.withWalletLock,
+      tick: () =>
+        rpc.readContract({
+          address: addresses.curve,
+          abi: powerCurveAbi,
+          functionName: 'tick',
+        }),
+      titleUsed: (hash) =>
+        rpc.readContract({
+          address: addresses.adaptor,
+          abi: kismetAdaptorAbi,
+          functionName: 'titleUsed',
+          args: [hash],
+        }),
+    });
+    const question = (title: string, maxSeedSpend: string) =>
+      questionInputSchema.parse({
+        chainTitle: title,
+        title: { zh: title, en: title },
+        outcomes: [
+          { zh: '是', en: 'Yes' },
+          { zh: '否', en: 'No' },
+        ],
+        category: 'test',
+        opensAt: date(60n).toISOString(),
+        closesAt: date(600n).toISOString(),
+        evidenceRequirements: '公开来源',
+        otSeed: fixture.seed.toString(),
+        status: 'scheduled',
+        maxSeedSpend,
+      });
+    const resolving = await bank.saveQuestion(
+      sender.address,
+      question('运营服务判定', '1000000000'),
+    );
+    const timingOut = await bank.saveQuestion(
+      sender.address,
+      question('运营服务超时', '1000000000'),
+    );
+    const insufficient = await bank.saveQuestion(
+      sender.address,
+      question('运营服务余额不足', '999999999999999'),
+    );
+    expect(await ops.runOpenMarkets()).toBe(2);
+    expect(await ops.runOpenMarkets()).toBe(0);
+    const resolveMarket = await bank.getQuestion(resolving.id);
+    const timeoutMarket = await bank.getQuestion(timingOut.id);
+    expect(resolveMarket).toMatchObject({
+      status: 'opened',
+      market: expect.stringMatching(/^0x/),
+    });
+    expect(timeoutMarket).toMatchObject({
+      status: 'opened',
+      questionId: expect.stringMatching(/^0x/),
+    });
+    expect(await bank.getQuestion(insufficient.id)).toMatchObject({
+      status: 'scheduled',
+    });
+    expect(
+      await db.select().from(alerts).where(eq(alerts.subject, insufficient.id)),
+    ).toMatchObject([{ type: 'market-open-insufficient-balance' }]);
+    expect(
+      await db
+        .select()
+        .from(pendingTx)
+        .where(eq(pendingTx.businessKey, `open:${insufficient.id}`)),
+    ).toHaveLength(0);
+    const approval = await persistence.store.findByBusinessKey(
+      `approve:open:${resolving.id}`,
+    );
+    expect(approval?.status).toBe('confirmed');
+    const allowances = parseEventLogs({
+      abi: erc20Abi,
+      eventName: 'Approval',
+      logs: approval?.receipt?.logs ?? [],
+    });
+    expect(allowances.map((event) => event.args)).toContainEqual({
+      owner: sender.address,
+      spender: addresses.adaptor,
+      value: 1_000_000_000n,
+    });
+
+    if (!resolveMarket?.questionId || !timeoutMarket?.questionId)
+      throw new Error('测试市场未开市');
+    const input = {
+      action: 'resolve',
+      questionId: resolveMarket.questionId,
+      answer: 1n,
+      evidenceUri: 'ipfs://evidence',
+    } as const;
+    await expect(ops.previewResolution(input)).rejects.toMatchObject({
+      status: 409,
+    });
+    await fixture.moveTime(time + 600n);
+    const { confirmation } = await ops.previewResolution(input);
+    await expect(
+      ops.submitResolution(
+        sender.address,
+        { ...input, answer: 2n },
+        confirmation,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    const submitted = await ops.submitResolution(
+      sender.address,
+      input,
+      confirmation,
+    );
+    expect(submitted).toMatchObject({
+      status: 'confirmed',
+      txHash: expect.stringMatching(/^0x/),
+    });
+    expect(
+      BigInt(submitted.disputeWindowEndsAt!) - BigInt(submitted.resolvedAt!),
+    ).toBe(BigInt(config.disputeWindow));
+    expect(
+      await ops.submitResolution(sender.address, input, confirmation),
+    ).toEqual(submitted);
+    expect(
+      await db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, 'market.resolve')),
+    ).toMatchObject([
+      {
+        actor: sender.address,
+        txHash: submitted.txHash,
+        params: {
+          questionId: input.questionId,
+          answer: '1',
+          evidenceUri: input.evidenceUri,
+        },
+      },
+    ]);
+
+    await db
+      .update(auditLog)
+      .set({ txHash: null })
+      .where(eq(auditLog.action, 'market.resolve'));
+    await ops.reconcileResolutionAudits();
+    expect(
+      await db
+        .select({ txHash: auditLog.txHash })
+        .from(auditLog)
+        .where(eq(auditLog.action, 'market.resolve')),
+    ).toEqual([{ txHash: submitted.txHash }]);
+
+    await fixture.moveTime(time + 600n + 7n * 86_400n);
+    await indexer.advance(await indexer.getHead());
+    expect(await ops.runTimeoutSettlements()).toBe(1);
+    const answer = await rpc.readContract({
+      address: addresses.controller,
+      abi: ftControllerV2Abi,
+      functionName: 'getOutcomeAnswer',
+      args: [timeoutMarket.questionId],
+    });
+    expect(answer).toBe(3n);
+  } finally {
+    await close();
+  }
+}, 50_000);

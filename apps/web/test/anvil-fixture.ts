@@ -528,6 +528,8 @@ export async function createAnvilFixture() {
       trader,
       recipient,
       seed: SEED,
+      hotWalletPrivateKey: toHex(testAccount(1).getHdKey().privateKey!),
+      moveTime,
       buy,
       sell,
       claim,

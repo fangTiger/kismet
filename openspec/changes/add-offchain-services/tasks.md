@@ -20,21 +20,21 @@
 
 ## 4. 运营服务（market-operations）
 
-- [ ] 4.1 题库 CRUD（链上标题唯一与 titleUsed 校验、2~32 结果、统一 otSeed 且为 tick 整数倍）
-- [ ] 4.2 开市（提前量、精确授权、回执解析、余额不足告警）
-- [ ] 4.3 即时判定提交（校验、二次确认、改判/撤销限制）与审计
-- [ ] 4.4 超时结算自动化
-- [ ] 4.5 Safe MultiSend 终裁交易导出（排除撤销与未满窗口、每批 ≤10、以 Safe 为 from 逐笔模拟、operation=DELEGATECALL、nonce 失效重生成、命令模板）；扩展 `contracts/script/safe-exec.sh` 的 operation 参数（仅对 MultiSendCallOnly 允许 DELEGATECALL）并补测试
-- [ ] 4.6 后台 ERC-4361 登录、会话、白名单、审计
-- [ ] 4.7 测试：开市、余额不足、并发发送串行、（发送地址, nonce）唯一与替换归并、断线重发同一交易、判定、超时结算、终裁交易可被 safe-exec.sh 执行（anvil 2/3 Safe 夹具）、非白名单拒绝
+- [x] 4.1 题库 CRUD（链上标题唯一与 titleUsed 校验、2~32 结果、统一 otSeed 且为 tick 整数倍）
+- [x] 4.2 开市（提前量、精确授权、回执解析、余额不足告警）
+- [x] 4.3 即时判定提交（校验、二次确认、改判/撤销限制）与审计
+- [x] 4.4 超时结算自动化
+- [x] 4.5 Safe MultiSend 终裁交易导出（排除撤销与未满窗口、每批 ≤10、以 Safe 为 from 逐笔模拟、operation=DELEGATECALL、nonce 失效重生成、命令模板）；扩展 `contracts/script/safe-exec.sh` 的 operation 参数（仅对 MultiSendCallOnly 允许 DELEGATECALL）并补测试
+- [x] 4.6 后台 ERC-4361 登录、会话、白名单、审计
+- [x] 4.7 测试：开市、余额不足、并发发送串行、（发送地址, nonce）唯一与替换归并、断线重发同一交易、判定、超时结算、终裁交易可被 safe-exec.sh 执行（anvil 2/3 Safe 夹具）、非白名单拒绝
 
 ## 5. 监控（solvency-monitoring）
 
-- [ ] 5.1 同区块 multicall 偿付检查与"未知"状态
-- [ ] 5.2 治理事件与运营健康检查（含调度心跳）
-- [ ] 5.3 告警表、合并冷却、可选 Telegram、后台告警列表与确认接口（审计）
-- [ ] 5.4 GitHub Actions 每小时外部心跳检查（状态接口 → Telegram 或创建 Issue）
-- [ ] 5.5 测试：每类告警触发与合并
+- [x] 5.1 同区块 multicall 偿付检查与"未知"状态
+- [x] 5.2 治理事件与运营健康检查（含调度心跳）
+- [x] 5.3 告警表、合并冷却、可选 Telegram、后台告警列表与确认接口（审计）
+- [x] 5.4 GitHub Actions 每小时外部心跳检查（状态接口 → Telegram 或创建 Issue）
+- [x] 5.5 测试：每类告警触发与合并
 
 ## 6. 积分（points-engine）
 

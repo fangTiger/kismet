@@ -106,7 +106,7 @@ export const transactionAttempts = pgTable(
   {
     businessKey: text('business_key')
       .notNull()
-      .references(() => pendingTx.businessKey),
+      .references(() => pendingTx.businessKey, { onUpdate: 'cascade' }),
     position: integer('position').notNull(),
     hash: hash('hash').notNull().unique(),
     rawTransaction: hex('raw_transaction').notNull(),
@@ -127,7 +127,7 @@ export const transactionAttempts = pgTable(
       columns: [table.businessKey, table.replaces],
       foreignColumns: [table.businessKey, table.hash],
       name: 'transaction_attempt_replaces_fk',
-    }),
+    }).onUpdate('cascade'),
     check(
       'transaction_attempt_position_nonnegative',
       sql`${table.position} >= 0`,
@@ -158,6 +158,7 @@ export const alerts = pgTable(
     firstSeenAt: dateTime('first_seen_at').notNull().defaultNow(),
     lastSeenAt: dateTime('last_seen_at').notNull().defaultNow(),
     count: integer('count').notNull().default(1),
+    lastNotifiedAt: dateTime('last_notified_at'),
     acknowledgedAt: dateTime('acknowledged_at'),
     acknowledgedBy: address('acknowledged_by'),
   },
@@ -180,3 +181,26 @@ export const auditLog = pgTable(
   },
   (table) => [index('audit_log_actor_idx').on(table.actor, table.createdAt)],
 );
+
+export const adminSessions = pgTable(
+  'admin_session',
+  {
+    tokenHash: hash('token_hash').primaryKey(),
+    chainId: integer('chain_id').notNull(),
+    address: address('address').notNull(),
+    createdAt: dateTime('created_at').notNull().defaultNow(),
+    expiresAt: dateTime('expires_at').notNull(),
+    revokedAt: dateTime('revoked_at'),
+  },
+  (table) => [index('admin_session_expiry_idx').on(table.expiresAt)],
+);
+
+export const monitorCursor = pgTable('monitor_cursor', {
+  chainId: integer('chain_id').primaryKey(),
+  blockNumber: height('block_number').notNull(),
+});
+
+export const scheduleStatus = pgTable('schedule_status', {
+  chainId: integer('chain_id').primaryKey(),
+  lastSuccessAt: dateTime('last_success_at').notNull(),
+});

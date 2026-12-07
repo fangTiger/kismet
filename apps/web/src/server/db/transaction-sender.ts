@@ -73,7 +73,11 @@ function decodeAttempt(
 export function createDbTransactionSenderPersistence(
   db: Database,
   chainId: number,
-): { store: TransactionSenderStore; lock: TransactionSenderLock } {
+): {
+  store: TransactionSenderStore;
+  lock: TransactionSenderLock;
+  verifyLease: (tx: DatabaseTransaction, from: Address) => Promise<void>;
+} {
   const leaseContext = new AsyncLocalStorage<SenderLease>();
   const lockName = (from: Address) =>
     `tx-sender:${chainId}:${from.toLowerCase()}`;
@@ -222,6 +226,7 @@ export function createDbTransactionSenderPersistence(
   }
 
   return {
+    verifyLease,
     store: {
       findByBusinessKey: (businessKey) =>
         read(eq(pendingTx.businessKey, businessKey)),
@@ -238,6 +243,12 @@ export function createDbTransactionSenderPersistence(
     lock: {
       async withLock<T>(from: Address, task: () => Promise<T>): Promise<T> {
         const name = lockName(from);
+        const active = leaseContext.getStore();
+        // 业务流程持有同一地址的租约时，恢复和发送共享该租约。
+        if (active?.name === name) {
+          if (active.lost) throw new Error('交易发送租约已失效');
+          return task();
+        }
         const holder = randomUUID();
         const deadline = Date.now() + WAIT_LIMIT_MS;
         while (!(await acquireLease(db, name, holder, LEASE_TTL_MS))) {

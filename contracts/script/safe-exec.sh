@@ -197,15 +197,35 @@ safe_sign() {
     printf '%s\n' "${sig#0x}"
 }
 
+safe_validate_operation() {
+    case $1 in
+        0) return 0 ;;
+        1)
+            [[ $(tr '[:upper:]' '[:lower:]' <<<"$2") == 0x9641d764fc13c8b624c04430c7356c1c7c8102e2 ]] ||
+                { safe_error '仅允许对 MultiSendCallOnly 使用 delegatecall'; return 1; } ;;
+        *) safe_error 'operation 仅支持 call 或 delegatecall' ;;
+    esac
+}
+
+safe_verify_export() {
+    local nonce=$1 digest=$2 expected_nonce=$3 expected_hash=$4
+    [[ -z $expected_nonce || $nonce == "$expected_nonce" ]] ||
+        { safe_error 'Safe nonce 已变更，请重新导出交易'; return 1; }
+    [[ -z $expected_hash || $(tr '[:upper:]' '[:lower:]' <<<"$digest") == "$expected_hash" ]] ||
+        { safe_error 'Safe 交易哈希与导出不一致，请重新导出交易'; return 1; }
+}
+
 # 供演练复用。调用方负责广播并调用 safe_check_receipt 检查同一哈希。
 safe_prepare() {
     local rpc=$1 safe=$2 target=$3 data=$4 value=$5 first_key=$6 second_key=$7
+    local operation=${8:-0} expected_nonce=${9:-} expected_hash=${10:-}
     local zero=0x0000000000000000000000000000000000000000
     local LC_ALL=C first second threshold first_sig second_sig
     [[ $safe =~ ^0x[[:xdigit:]]{40}$ && $target =~ ^0x[[:xdigit:]]{40}$ && $data =~ ^0x([[:xdigit:]]{2})*$ ]] || {
         safe_error '请提供有效的 Safe 地址、目标地址和十六进制 calldata'; return 1;
     }
     [[ $value =~ ^([0-9]+|0x[[:xdigit:]]+)$ ]] || { safe_error 'value 必须是以 wei 计的非负整数'; return 1; }
+    safe_validate_operation "$operation" "$target" || return
     first=$(safe_address "$first_key") || return
     second=$(safe_address "$second_key") || return
     first=$(tr '[:upper:]' '[:lower:]' <<<"$first")
@@ -220,8 +240,9 @@ safe_prepare() {
     SAFE_TX_NONCE=$(safe_get_nonce "$rpc" "$safe") || return
     SAFE_TX_HASH=$(safe_call "$rpc" "$safe" \
         'getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256)(bytes32)' \
-        "$target" "$value" "$data" 0 0 0 0 "$zero" "$zero" "$SAFE_TX_NONCE") || return
+        "$target" "$value" "$data" "$operation" 0 0 0 "$zero" "$zero" "$SAFE_TX_NONCE") || return
     [[ $SAFE_TX_HASH =~ ^0x[[:xdigit:]]{64}$ ]] || { safe_error 'Safe 返回了无效的交易哈希'; return 1; }
+    safe_verify_export "$SAFE_TX_NONCE" "$SAFE_TX_HASH" "$expected_nonce" "$expected_hash" || return
     first_sig=$(safe_sign "$first_key" "$SAFE_TX_HASH") || return
     second_sig=$(safe_sign "$second_key" "$SAFE_TX_HASH") || return
     if [[ $first < $second ]]; then
@@ -230,7 +251,7 @@ safe_prepare() {
         SAFE_SIGNATURES="0x$second_sig$first_sig"
     fi
     SAFE_EXEC_DATA=$(cast calldata 'execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)' \
-        "$target" "$value" "$data" 0 0 0 0 "$zero" "$zero" "$SAFE_SIGNATURES")
+        "$target" "$value" "$data" "$operation" 0 0 0 "$zero" "$zero" "$SAFE_SIGNATURES")
 }
 
 safe_receipt_ok() { jq -e '.status == "0x1" or .status == 1' >/dev/null <<<"$1"; }
@@ -256,6 +277,7 @@ safe_check_receipt() {
 # 中断后沿用原发送者 nonce 和签名数据，按已保存的 Safe 哈希核对回执。
 safe_exec_standalone() (
     local rpc=$1 safe=$2 target=$3 data=$4 value=$5 executor=$6 first_key=$7 second_key=$8
+    local operation=${9:-0} expected_nonce=${10:-} expected_hash=${11:-}
     local key sender chain state_dir state lock intent saved saved_data saved_safe digest safe_nonce nonce
     local first tx raw receipt result expected
     umask 077
@@ -271,12 +293,14 @@ safe_exec_standalone() (
     trap 'rm -f "$state.tmp"; rmdir "$lock"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    intent=$(jq -cn --arg safe "$safe" --arg target "$target" --arg data "$data" --arg value "$value" '
-        {safe: ($safe | ascii_downcase), target: ($target | ascii_downcase), data: ($data | ascii_downcase), $value}
+    intent=$(jq -cn --arg safe "$safe" --arg target "$target" --arg data "$data" --arg value "$value" \
+        --argjson operation "$operation" '
+        {safe: ($safe | ascii_downcase), target: ($target | ascii_downcase), data: ($data | ascii_downcase), $value, $operation}
     ') || return
 
     if [[ -f $state ]]; then
-        saved=$(jq -ce '.intent' "$state") || return
+        # 旧版本保存的 intent 没有 operation 字段，按普通调用恢复。
+        saved=$(jq -ce '.intent | .operation //= 0' "$state") || return
         saved_safe=$(jq -er '.intent.safe' "$state") || return
         saved_data=$(jq -er '.data' "$state") || return
         digest=$(jq -er '.digest' "$state") || return
@@ -284,6 +308,9 @@ safe_exec_standalone() (
         nonce=$(jq -er '.nonce' "$state") || return
         first=$(jq -er '.firstBlock' "$state") || return
         tx=$(jq -r '.hash // ""' "$state") || return
+        if [[ $saved == "$intent" ]]; then
+            safe_verify_export "$safe_nonce" "$digest" "$expected_nonce" "$expected_hash" || return
+        fi
         if [[ -z $tx && $saved != "$intent" ]]; then
             raw=$(jq -er '.raw' "$state") || return
             expected=$(cast keccak "$raw") || return
@@ -314,7 +341,8 @@ safe_exec_standalone() (
         rm -f "$state" || return
     fi
 
-    safe_prepare "$rpc" "$safe" "$target" "$data" "$value" "$first_key" "$second_key" || return
+    safe_prepare "$rpc" "$safe" "$target" "$data" "$value" "$first_key" "$second_key" \
+        "$operation" "$expected_nonce" "$expected_hash" || return
     first=$(safe_cast block-number --rpc-url "$rpc") || return
     nonce=$(safe_nonce "$rpc" "$sender" latest) || return
     safe_lookup_pending "$rpc" "$sender" "$safe" "$SAFE_EXEC_DATA" "$nonce" "$first" || return
@@ -340,6 +368,7 @@ safe_exec_standalone() (
 
 safe_exec_main() {
     local rpc=${RPC_URL:-} safe='' target='' data='' value=0 executor='' dry_run=false
+    local operation=call expected_nonce='' expected_hash=''
     local owner_keys=()
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -347,6 +376,7 @@ safe_exec_main() {
             -h|--help)
                 printf '%s\n' '用法 safe-exec.sh --safe 地址 --to 地址 --data 0x数据 [--value wei]' \
                     '  --owner-key 变量名 --owner-key 变量名 --executor-key 变量名 [--rpc-url URL] [--dry-run]' \
+                    '  [--operation call|delegatecall] [--expect-safe-nonce 整数] [--expect-safe-tx-hash 0x哈希]' \
                     '  可通过 SAFE_EXEC_STATE_DIR 指定待确认交易状态目录'
                 return ;;
         esac
@@ -357,19 +387,33 @@ safe_exec_main() {
             --to) target=$2 ;;
             --data) data=$2 ;;
             --value) value=$2 ;;
+            --operation) operation=$2 ;;
+            --expect-safe-nonce) expected_nonce=$2 ;;
+            --expect-safe-tx-hash) expected_hash=$2 ;;
             --owner-key) owner_keys+=("$2") ;;
             --executor-key) executor=$2 ;;
             *) safe_error "未知参数 $1"; return 2 ;;
         esac
         shift 2
     done
+    case $operation in
+        call) operation=0 ;;
+        delegatecall) operation=1 ;;
+        *) safe_error 'operation 仅支持 call 或 delegatecall'; return 2 ;;
+    esac
+    safe_validate_operation "$operation" "$target" || return
+    [[ -z $expected_nonce || $expected_nonce =~ ^(0|[1-9][0-9]*)$ ]] || { safe_error '期望的 Safe nonce 无效'; return 2; }
+    [[ -z $expected_hash || $expected_hash =~ ^0x[[:xdigit:]]{64}$ ]] || { safe_error '期望的 Safe 交易哈希无效'; return 2; }
+    expected_hash=$(tr '[:upper:]' '[:lower:]' <<<"$expected_hash")
     [[ -n $rpc && ${#owner_keys[@]} -eq 2 ]] || { safe_error '请提供 RPC 和两个 --owner-key'; return 2; }
     if $dry_run; then
-        safe_prepare "$rpc" "$safe" "$target" "$data" "$value" "${owner_keys[@]}" || return
+        safe_prepare "$rpc" "$safe" "$target" "$data" "$value" "${owner_keys[@]}" \
+            "$operation" "$expected_nonce" "$expected_hash" || return
         printf 'safeTxHash=%s\nsignatures=%s\n' "$SAFE_TX_HASH" "$SAFE_SIGNATURES"
         return
     fi
-    safe_exec_standalone "$rpc" "$safe" "$target" "$data" "$value" "$executor" "${owner_keys[@]}"
+    safe_exec_standalone "$rpc" "$safe" "$target" "$data" "$value" "$executor" "${owner_keys[@]}" \
+        "$operation" "$expected_nonce" "$expected_hash"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
