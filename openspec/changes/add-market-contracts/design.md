@@ -69,7 +69,7 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 
 ### D6：6 位小数适配
 - 沿用 42 换算：曲线内部 18 位，出入口按 `10**collateralDecimals`，买入应付上取整、卖出回款下取整；协议费按 PowerMath 公式取整；集成费一般向下取整，唯一例外是「指定回款金额卖出」路径由净额反推总额时向上取整（Integrator 库）；领奖按剩余奖池与剩余获胜供应滚动计算。
-- `collateralSeedMin` 按 6 位配置；曲线参数先用 `deployments/56-core.json`，W1 模拟后调整。
+- Arc 测试网曲线参数采用用户确认的 42 上游 `deployments/56-core.json` 中 `PowerCurve[0]`，种子门槛为 `1000000`（1 USDC）。
 - 偿付不变量按**每个市场**：`USDC 余额 ≥ totalMarketCap`；终裁后最后一个领奖者拿走余数，全部领取后 `totalMarketCap == 0`（无外部转入时余额同样归零）。
 - 种子单同样计收协议费；tick 与取整按 42 公式，测试以公式期望值断言。
 
@@ -82,7 +82,8 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 - 部署后运行链上核对脚本：断言各角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限、关键参数。
 - 交付：事件清单、ABI 导出、合约大小检查（**运行码 ≤ 24 KiB**，含 SSTORE2 存放 Market 创建码的数据合约 = 创建码 + 1 字节前缀；**初始化码 ≤ 48 KiB**，EIP-3860）、存储布局快照、32 结果开市与"全部获胜"领奖 Gas 实测。
 - 编译：Controller 及其救援实现与 Lens 使用 200 次优化配置。部署脚本将默认优化配置生成的 Market 创建码作为 Controller 实现构造参数传入，工厂将其写入 SSTORE2。救援实现可从现有数据合约读取同一份创建码。
-- 演练：发布部署 `DISPUTE_WINDOW = 24h`；短窗口演练使用**一整套独立部署**（不同 immutable），不与发布部署共用权限。
+- 演练：发布部署 `DISPUTE_WINDOW = 24h`；短窗口演练使用一整套独立部署。两套合约各自管理角色，可共用同一个 Safe。
+- 源码验证：用部署记录和明确指定的成功回执匹配 CREATE 交易。通过相同的编译配置与 Registry 地址还原创建码，剥离该前缀取得构造参数。两个 ProxyAdmin 由代理构造创建，构造参数使用各自的 Safe owner。Blockscout v2 逐个接收标准 JSON 输入，随后按地址查询状态。SSTORE2 数据由链上核对比对创建码哈希。
 
 ### D8：暂停语义
 - GUARDIAN 暂停后：买入、卖出、领奖不可用；判定、改判、终裁、超时结算与时间计算不受影响；UNPAUSER 恢复。写入用户条款。
@@ -122,5 +123,5 @@ Arc 特性：USDC 同时是 18 位原生 gas 与 6 位 ERC-20 接口，共享余
 ## Open Questions
 
 - （已解决）Arc 测试网已部署 Safe v1.4.1（SafeProxyFactory 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67），发布部署使用 Safe。
-- 曲线参数测试网取值（W1 模拟后确定）。
+- （已解决）测试网曲线采用 42 上游 `PowerCurve[0]`，种子门槛为 1 USDC。
 - 价格区间市场的判定依据：第一版由管理员按公开行情判定并附截图，链上不接预言机。

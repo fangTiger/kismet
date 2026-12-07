@@ -64,6 +64,20 @@ Controller 与 Router SHALL 以 TransparentUpgradeableProxy 部署并在同一�
 - **WHEN** 任意地址直接调用实现合约的初始化函数
 - **THEN** 交易 revert
 
+### Requirement: Arc 部署源码验证
+
+源码验证工具 SHALL 从部署记录和操作者明确指定的成功广播回执构造 Blockscout v2 标准 JSON 验证请求，覆盖发布版及可选演练版的核心合约、两个透明代理和两个 ProxyAdmin。
+
+#### Scenario: 生成指定部署的验证参数
+
+- **WHEN** 操作者指定匹配的部署记录和回执
+- **THEN** 工具按部署时的编译配置和库地址匹配创建码并取得构造参数，为两个 ProxyAdmin 使用部署记录中的 Safe owner。
+
+#### Scenario: 预览或提交验证
+
+- **WHEN** 操作者选择空跑或正式提交
+- **THEN** 空跑只打印准备提交的参数。正式提交按可配置间隔为每个地址发送一次 POST 请求，并查询和打印验证状态。
+
 ### Requirement: 只使用 ERC-20 USDC
 所有合约 MUST 仅通过 USDC 的 ERC-20 接口（6 位小数）收付抵押品；实现合约 MUST 不提供 `receive` 与 payable `fallback`（Transparent 代理的转发 fallback 除外）；该约束适用于市场、Controller、Router、Adaptor、Badge、DisputeRegistry，不适用于 SSTORE2 存放 Market 创建码的数据合约。
 

@@ -15,35 +15,18 @@ source "$script_dir/safe-exec.sh"
 
 die() { safe_error "$*"; exit 1; }
 call() { safe_call "$RPC_URL" "$@"; }
-number() { call "$@" | awk 'NR == 1 {print $1}'; }
-now() { cast block latest --rpc-url "$RPC_URL" --json | jq -er '.timestamp' | cast to-dec; }
-nonce_at() { cast nonce --rpc-url "$RPC_URL" --block "$2" "$1"; }
+number() {
+    local value
+    value=$(call "$@" | awk 'NR == 1 {print $1}') || return
+    [[ $value =~ ^(0|[1-9][0-9]*)$ ]] || { safe_error "RPC 返回了无效数值 $2"; return 1; }
+    printf '%s\n' "$value"
+}
+now() { safe_cast block latest --rpc-url "$RPC_URL" --json | jq -er '.timestamp' | cast to-dec; }
 done_step() { jq -e --arg step "$1" '.transactions[$step] != null' "$state" >/dev/null; }
 
 update() {
     jq "$@" "$state" >"$state.tmp"
     mv -f "$state.tmp" "$state"
-}
-
-# 通过发送账户的 nonce 找到首次包含该交易的区块，并核对交易内容。
-find_pending_hash() {
-    local sender=$1 target=$2 data=$3 nonce=$4 first=$5 low high middle block
-    low=$(cast to-dec "$first")
-    high=$(cast block-number --rpc-url "$RPC_URL")
-    while ((low < high)); do
-        middle=$(((low + high) / 2))
-        if (( $(nonce_at "$sender" "$middle") > nonce )); then
-            high=$middle
-        else
-            low=$((middle + 1))
-        fi
-    done
-    block=$(cast block "$low" --full --json --rpc-url "$RPC_URL")
-    jq -er --arg sender "$sender" --arg to "$target" --arg input "$data" --arg nonce "$(cast to-hex "$nonce")" '
-        .transactions[] | select((.from | ascii_downcase) == ($sender | ascii_downcase) and .nonce == $nonce)
-        | select(((.to // "") | ascii_downcase) == ($to | ascii_downcase))
-        | select((.input | ascii_downcase) == ($input | ascii_downcase) and .value == "0x0") | .hash
-    ' <<<"$block"
 }
 
 record_create() {
@@ -61,7 +44,7 @@ record_create() {
 }
 
 finish_pending() {
-    local step sender target data nonce first tx digest receipt name key old_safe_nonce question
+    local step sender target data nonce first tx digest receipt name key safe_nonce='' current question finalised calldata raw expected result
     step=$(jq -er '.pending.step' "$state")
     sender=$(jq -er '.pending.from' "$state")
     target=$(jq -er '.pending.to' "$state")
@@ -69,52 +52,78 @@ finish_pending() {
     nonce=$(jq -er '.pending.nonce' "$state" | cast to-dec)
     first=$(jq -er '.pending.firstBlock' "$state")
     tx=$(jq -r '.pending.hash // ""' "$state")
-    digest=$(jq -r '.pending.safeHash' "$state")
+    digest=$(jq -r '.pending.safeHash // ""' "$state")
     if [[ -z $tx ]]; then
-        if (( $(nonce_at "$sender" latest) > nonce )); then
-            tx=$(find_pending_hash "$sender" "$target" "$data" "$nonce" "$first") ||
-                die "无法找回 $step 的交易。请核对发送账户 $sender 的 nonce $nonce"
-        else
-            if (( $(nonce_at "$sender" pending) > nonce )); then
-                die "交易 $step 正在待确认，请上链后重跑"
-            fi
+        raw=$(jq -r '.pending.raw // ""' "$state")
+        SAFE_PENDING_HASH=
+        if [[ -n $raw ]]; then
+            expected=$(cast keccak "$raw")
+            safe_probe_hash "$RPC_URL" "$expected"
+        fi
+        if [[ -z $SAFE_PENDING_HASH ]]; then
+            safe_lookup_pending "$RPC_URL" "$sender" "$target" "$data" "$nonce" "$first"
+        fi
+        tx=$SAFE_PENDING_HASH
+        if [[ -z $tx ]]; then
             if [[ -n $digest ]]; then
-                old_safe_nonce=$(jq -er '.pending.safeNonce' "$state")
-                if [[ $old_safe_nonce != "$(number "$target" 'nonce()(uint256)')" ]]; then
+                safe_nonce=$(jq -er '.pending.safeNonce' "$state")
+                current=$(safe_get_nonce "$RPC_URL" "$target")
+                if [[ $SAFE_PENDING_WAITING == false && $safe_nonce != "$current" ]]; then
                     question=$(jq -er '.markets.normal.questionId' "$state")
-                    if [[ $(call "$controller" 'isFinalised(bytes32)(bool)' "$question") != true ]]; then
-                        safe_prepare "$RPC_URL" "$safe" "$adaptor" "$(cast calldata 'finalise(bytes32)' "$question")" \
-                            0 "$owner_1_var" "$owner_2_var"
+                    finalised=$(call "$controller" 'isFinalised(bytes32)(bool)' "$question")
+                    if [[ $finalised == false ]]; then
+                        calldata=$(cast calldata 'finalise(bytes32)' "$question")
+                        safe_prepare "$RPC_URL" "$safe" "$adaptor" "$calldata" 0 "$owner_1_var" "$owner_2_var"
+                    elif [[ $finalised != true ]]; then
+                        die '无法确认常规市场是否已经终裁'
                     fi
-                    [[ $(nonce_at "$sender" pending) == "$nonce" && $(nonce_at "$sender" latest) == "$nonce" ]] ||
+                    if [[ -n $raw ]]; then safe_probe_hash "$RPC_URL" "$expected"; fi
+                    if [[ -z $SAFE_PENDING_HASH ]]; then
+                        safe_lookup_pending "$RPC_URL" "$sender" "$target" "$data" "$nonce" "$first"
+                    fi
+                    if [[ -n $SAFE_PENDING_HASH || $SAFE_PENDING_WAITING == true ]]; then
                         die '执行者 nonce 已变更，请重跑以核对原交易'
-                    if [[ $(call "$controller" 'isFinalised(bytes32)(bool)' "$question") == true ]]; then
+                    fi
+                    if [[ $finalised == true ]]; then
                         update '.pending = null'
                         return
                     fi
                     data=$SAFE_EXEC_DATA
                     digest=$SAFE_TX_HASH
-                    update --arg data "$data" --arg safeHash "$digest" --arg safeNonce "$SAFE_TX_NONCE" \
-                        '.pending += {$data, $safeHash, $safeNonce}'
+                    safe_nonce=$SAFE_TX_NONCE
+                    raw=''
+                    update --arg data "$data" --arg safeHash "$digest" --arg safeNonce "$safe_nonce" \
+                        '.pending += {$data, $safeHash, $safeNonce} | del(.pending.raw)'
                 fi
             fi
-            case $step in
-                *_seed_approve|*_create|normal_resolve) name=HOT_WALLET_KEY ;;
-                normal_finalise) name=$executor_var ;;
-                *) name=DRILL_TRADER_PRIVATE_KEY ;;
-            esac
-            [[ $(safe_address "$name") == "$sender" ]] || die "待处理交易的发送账户已变更 $step"
-            key=$(safe_key "$name")
-            tx=$(cast send --rpc-url "$RPC_URL" --private-key "$key" --value 0 --nonce "$nonce" --async "$target" "$data")
+            if [[ -z $raw ]]; then
+                [[ $SAFE_PENDING_WAITING == false ]] || die "交易 $step 正在待确认，请上链后重跑"
+                case $step in
+                    *_seed_approve|*_create|normal_resolve) name=HOT_WALLET_KEY ;;
+                    normal_finalise) name=$executor_var ;;
+                    *) name=DRILL_TRADER_PRIVATE_KEY ;;
+                esac
+                [[ $(safe_address "$name") == "$sender" ]] || die "待处理交易的发送账户已变更 $step"
+                key=$(safe_key "$name")
+                raw=$(safe_sign_outer "$RPC_URL" "$key" "$target" "$data" "$nonce")
+                update --arg raw "$raw" '.pending.raw = $raw'
+            fi
+            tx=$(safe_publish_pending "$RPC_URL" "$sender" "$target" "$data" "$nonce" "$first" "$raw" "$safe_nonce")
         fi
         [[ $tx =~ ^0x[[:xdigit:]]{64}$ ]] || die "交易哈希无效 $step"
         update --arg tx "$tx" '.pending.hash = $tx'
     fi
     printf '%s %s\n' "$step" "$tx"
-    receipt=$(cast receipt --rpc-url "$RPC_URL" --json "$tx")
-    if ! safe_receipt_ok "$receipt" || { [[ -n $digest ]] && ! safe_check_receipt "$receipt" "$target" "$digest" "$tx"; }; then
+    receipt=$(safe_get_receipt "$RPC_URL" "$tx")
+    if ! safe_receipt_ok "$receipt"; then
         update '.pending = null'
         die "交易未成功 $step $tx"
+    fi
+    if [[ -n $digest ]]; then
+        result=0
+        safe_check_receipt "$receipt" "$target" "$digest" "$tx" || result=$?
+        if ((result == 1)); then update '.pending = null'; fi
+        if ((result)); then die "未取得成功的 Safe 终裁回执 $step $tx"; fi
     fi
     case $step in
         *_create) record_create "${step%_create}" "$tx" "$receipt" ;;
@@ -125,9 +134,9 @@ finish_pending() {
 transact() {
     local step=$1 sender=$2 target=$3 data=$4 digest=${5:-} safe_nonce=${6:-} first nonce
     if done_step "$step"; then return; fi
-    first=$(cast block-number --rpc-url "$RPC_URL")
-    nonce=$(nonce_at "$sender" pending)
-    [[ $nonce == "$(nonce_at "$sender" latest)" ]] || die "发送账户有待确认交易 $sender"
+    first=$(safe_cast block-number --rpc-url "$RPC_URL")
+    nonce=$(safe_nonce "$RPC_URL" "$sender" latest)
+    [[ $nonce == "$(safe_nonce "$RPC_URL" "$sender" pending)" ]] || die "发送账户有待确认交易 $sender"
     update --arg step "$step" --arg from "$sender" --arg to "$target" --arg data "$data" \
         --arg nonce "$(cast to-hex "$nonce")" --arg firstBlock "$(cast to-hex "$first")" --arg safeHash "$digest" \
         --arg safeNonce "$safe_nonce" '.pending = {$step, $from, $to, $data, $nonce, $firstBlock, $safeHash, $safeNonce, hash: null}'
@@ -142,9 +151,10 @@ question_id() {
 uint_gt() { [[ ${#1} -gt ${#2} || ( ${#1} -eq ${#2} && $1 > $2 ) ]]; }
 
 open_market() {
-    local kind=$1 end=$2 question predicted fee cost title_bytes encoded selector
+    local kind=$1 end=$2 question predicted fee cost title_bytes encoded selector timestamp
     if done_step "${kind}_create"; then return; fi
-    (( $(now) < DRILL_START )) || die '请在 DRILL_START 前创建两个市场'
+    timestamp=$(now)
+    ((timestamp < DRILL_START)) || die '请在 DRILL_START 前创建两个市场'
     question=$(question_id "$kind")
     predicted=$(call "$controller" 'predictMarketAddress(address,uint256,bytes32,address,uint128)(address)' \
         "$collateral" 0 "$question" "$curve" "$DRILL_START")
@@ -161,9 +171,10 @@ open_market() {
 }
 
 trade_market() {
-    local kind=$1 market=$2 end=$3 limits min max max_per paid held
+    local kind=$1 market=$2 end=$3 limits min max max_per paid held timestamp allowance
     if done_step "${kind}_sell"; then return; fi
-    (( $(now) < end )) || die "市场 $kind 已截止，无法补做交易"
+    timestamp=$(now)
+    ((timestamp < end)) || die "市场 $kind 已截止，无法补做交易"
     if ! done_step "${kind}_buy"; then
         limits=$(call "$router" 'tradeLimits()(uint256,uint256,uint256)' | awk '{print $1}')
         read -r min max max_per <<<"$(tr '\n' ' ' <<<"$limits")"
@@ -176,7 +187,8 @@ trade_market() {
         transact "${kind}_buy" "$trader" "$router" "$(cast calldata \
             'buyWithCollateral(address,address,uint256,uint256,uint256,bytes,bytes)' "$market" "$trader" 1 "$budget" "$((sell_ot + 1))" 0x 0x)"
     fi
-    if [[ $(number "$collateral" 'allowance(address,address)(uint256)' "$trader" "$router") != 0 ]]; then
+    allowance=$(number "$collateral" 'allowance(address,address)(uint256)' "$trader" "$router")
+    if [[ $allowance != 0 ]]; then
         transact "${kind}_buy_revoke" "$trader" "$collateral" "$(cast calldata 'approve(address,uint256)' "$router" 0)"
     fi
     held=$(number "$market" 'balanceOf(address,uint256)(uint256)' "$trader" 1)
@@ -218,7 +230,7 @@ owner_1_var=${DRILL_SAFE_OWNER_1_ENV:-SAFE_OWNER_1_PRIVATE_KEY}
 owner_2_var=${DRILL_SAFE_OWNER_2_ENV:-SAFE_OWNER_2_PRIVATE_KEY}
 executor_var=${DRILL_SAFE_EXECUTOR_ENV:-SAFE_EXECUTOR_PRIVATE_KEY}
 
-chain=$(cast chain-id --rpc-url "$RPC_URL")
+chain=$(safe_cast chain-id --rpc-url "$RPC_URL")
 [[ $chain =~ ^[0-9]+$ ]] || die '无法读取链 ID'
 if [[ $chain == 5042002 ]]; then export ETH_GAS_PRICE=${ETH_GAS_PRICE:-20gwei}; fi
 deployments="$script_dir/../deployments"
@@ -261,11 +273,14 @@ fi
 jq -e --argjson config "$config" '.config == $config' "$state" >/dev/null || die '当前参数与演练状态不一致'
 if jq -e '.pending != null' "$state" >/dev/null; then finish_pending; fi
 
-if [[ $stage == 1 ]] && (( $(now) < DRILL_START )); then
-    open_market normal "$DRILL_END"
-    open_market timeout "$DRILL_TIMEOUT_END"
-    printf '两个市场已开设，在开盘时间 %s 后重新执行阶段 1\n' "$DRILL_START"
-    exit 0
+if [[ $stage == 1 ]]; then
+    timestamp=$(now)
+    if ((timestamp < DRILL_START)); then
+        open_market normal "$DRILL_END"
+        open_market timeout "$DRILL_TIMEOUT_END"
+        printf '两个市场已开设，在开盘时间 %s 后重新执行阶段 1\n' "$DRILL_START"
+        exit 0
+    fi
 fi
 
 normal_market=$(jq -er '.markets.normal.address' "$state") || die '状态中缺少常规市场'
@@ -287,7 +302,8 @@ case $stage in
     2)
         if ! done_step normal_resolve; then
             done_step normal_sell && done_step timeout_sell || die '请先完成两个市场的演练交易'
-            (( $(now) >= DRILL_END )) || die "常规市场截止时间 $DRILL_END 尚未到达"
+            timestamp=$(now)
+            ((timestamp >= DRILL_END)) || die "常规市场截止时间 $DRILL_END 尚未到达"
             : "${DRILL_EVIDENCE_URI:?请设置常规判定的依据链接 DRILL_EVIDENCE_URI}"
             [[ $(number "$controller" 'getOutcomeAnswer(bytes32)(uint256)' "$normal_question") == 0 ]] ||
                 die '常规市场已有判定，请核对外部操作'
@@ -302,22 +318,33 @@ case $stage in
         resolved=$(number "$adaptor" 'resolvedAt(bytes32)(uint256)' "$normal_question")
         [[ $(number "$controller" 'getOutcomeAnswer(bytes32)(uint256)' "$normal_question") == 1 ]] || die '常规市场答案已变更'
         if ! done_step normal_finalise; then
-            (( $(now) >= resolved + window )) || die "请等待争议窗口结束 $((resolved + window))"
-            if [[ $(call "$controller" 'isFinalised(bytes32)(bool)' "$normal_question") != true ]]; then
+            timestamp=$(now)
+            ((timestamp >= resolved + window)) || die "请等待争议窗口结束 $((resolved + window))"
+            finalised=$(call "$controller" 'isFinalised(bytes32)(bool)' "$normal_question")
+            if [[ $finalised == false ]]; then
                 executor=$(safe_address "$executor_var")
                 data=$(cast calldata 'finalise(bytes32)' "$normal_question")
                 safe_prepare "$RPC_URL" "$safe" "$adaptor" "$data" 0 "$owner_1_var" "$owner_2_var"
                 transact normal_finalise "$executor" "$safe" "$SAFE_EXEC_DATA" "$SAFE_TX_HASH" "$SAFE_TX_NONCE"
+            elif [[ $finalised != true ]]; then
+                die '无法确认常规市场是否已经终裁'
             fi
         fi
         claim_market normal "$normal_market" 1
-        timeout_after=$((DRILL_TIMEOUT_END + $(number "$adaptor" 'TIMEOUT_PERIOD()(uint256)')))
-        if (( $(now) < timeout_after )); then
+        timeout_period=$(number "$adaptor" 'TIMEOUT_PERIOD()(uint256)')
+        timeout_after=$((DRILL_TIMEOUT_END + timeout_period))
+        timestamp=$(now)
+        if ((timestamp < timeout_after)); then
             printf '超时市场可在 %s 后重跑阶段 3 结算\n' "$timeout_after"
             exit 0
         fi
-        if ! done_step timeout_settle && [[ $(call "$controller" 'isFinalised(bytes32)(bool)' "$timeout_question") != true ]]; then
-            transact timeout_settle "$trader" "$adaptor" "$(cast calldata 'settleTimeout(bytes32)' "$timeout_question")"
+        if ! done_step timeout_settle; then
+            finalised=$(call "$controller" 'isFinalised(bytes32)(bool)' "$timeout_question")
+            if [[ $finalised == false ]]; then
+                transact timeout_settle "$trader" "$adaptor" "$(cast calldata 'settleTimeout(bytes32)' "$timeout_question")"
+            elif [[ $finalised != true ]]; then
+                die '无法确认超时市场是否已经终裁'
+            fi
         fi
         [[ $(number "$controller" 'getOutcomeAnswer(bytes32)(uint256)' "$timeout_question") == 3 ]] || die '超时市场答案与全结果获胜不符'
         claim_market timeout "$timeout_market" 3

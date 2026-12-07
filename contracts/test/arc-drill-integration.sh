@@ -15,6 +15,56 @@ trap cleanup EXIT
 cp -R "$project"/{src,lib,script,test,foundry.toml,remappings.txt} "$sandbox/"
 cd "$sandbox"
 
+# 通过真实 Anvil 广播。包装器可在请求发送前或广播成功后丢失响应。
+export REAL_CAST=$(command -v cast)
+export ARC_RPC_RETRY_DELAY=0 RPC_FAULT_DIR="$sandbox/faults"
+mkdir "$RPC_FAULT_DIR" "$sandbox/bin"
+cat >"$sandbox/bin/cast" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+fault_once() {
+    if [[ -f $RPC_FAULT_DIR/$1 ]]; then return; fi
+    touch "$RPC_FAULT_DIR/$1"
+    printf '%s\n' "$2" >&2
+    exit 1
+}
+if [[ ${INJECT_RPC_FAULTS:-0} == 1 ]]; then
+    case $1 in
+        call) fault_once call 'error code -32601: method not supported' ;;
+        nonce)
+            if [[ ${STALE_NONCE_AFTER_SEND:-0} == 1 ]]; then
+                if [[ -f $RPC_FAULT_DIR/mined_hash ]]; then
+                    cat "$RPC_FAULT_DIR/initial_nonce"
+                else
+                    "$REAL_CAST" "$@" | tee "$RPC_FAULT_DIR/initial_nonce"
+                fi
+                exit
+            fi
+            ;;
+        rpc)
+            if [[ $* == *eth_getTransactionByHash* && ${FAIL_LOOKUP_AFTER_SEND:-0} == 1 && -f $RPC_FAULT_DIR/mined_hash ]]; then
+                printf '.\n' >>"$RPC_FAULT_DIR/lookups"
+                printf '%s\n' 'connection reset by peer' >&2
+                exit 1
+            fi
+            ;;
+        send|publish)
+            printf '.\n' >>"$RPC_FAULT_DIR/sends"
+            printf '%s\n' "${@: -1}" >>"$RPC_FAULT_DIR/transactions"
+            fault_once before_send 'HTTP error 429 Too Many Requests'
+            if [[ ! -f $RPC_FAULT_DIR/after_send ]]; then
+                "$REAL_CAST" "$@" >"$RPC_FAULT_DIR/mined_hash"
+                fault_once after_send '连接中断: TLS unexpected EOF'
+            fi
+            ;;
+        receipt) fault_once receipt 'connection reset by peer' ;;
+    esac
+fi
+exec "$REAL_CAST" "$@"
+EOF
+chmod +x "$sandbox/bin/cast"
+export PATH="$sandbox/bin:$PATH"
+
 export RPC_URL="http://127.0.0.1:${ANVIL_DRILL_PORT:-18548}"
 anvil --host 127.0.0.1 --port "${ANVIL_DRILL_PORT:-18548}" --hardfork cancun --silent >anvil.log 2>&1 &
 anvil_pid=$!
@@ -75,6 +125,30 @@ fi
 rg -q 'ExecutionFailure' failure.log
 [[ $(call "$HIGH_PRIV" 'nonce()(uint256)') == 1 ]]
 
+# 同一笔 Safe 调用在广播前遭到限流，广播后又丢失哈希。
+# 应恢复原回执并继续，余额和 Safe nonce 都只增加一次。
+tx=$(INJECT_RPC_FAULTS=1 STALE_NONCE_AFTER_SEND=1 bash script/safe-exec.sh "${safe_args[@]}" --to "$COLLATERAL" --data "$sample")
+[[ $tx == "$(cat "$RPC_FAULT_DIR/mined_hash")" && $(wc -l <"$RPC_FAULT_DIR/sends") -eq 2 ]]
+[[ $(sort -u "$RPC_FAULT_DIR/transactions" | wc -l) -eq 1 ]]
+[[ -f $RPC_FAULT_DIR/receipt && $(call "$HIGH_PRIV" 'nonce()(uint256)') == 2 ]]
+[[ $(call "$COLLATERAL" 'balanceOf(address)(uint256)' "$trader") == 1 ]]
+
+# 广播后哈希查询持续中断时，脚本须停下并保留状态。
+# 下一条不同调用先查实前一笔的回执，再广播新交易。
+mkdir "$sandbox/resume-faults"
+if RPC_FAULT_DIR="$sandbox/resume-faults" INJECT_RPC_FAULTS=1 FAIL_LOOKUP_AFTER_SEND=1 \
+    bash script/safe-exec.sh "${safe_args[@]}" --to "$COLLATERAL" --data "$sample" >resume.log 2>&1; then
+    printf '无法核对交易哈希时 Safe 工具应返回非零\n' >&2
+    exit 1
+fi
+[[ $(wc -l <"$sandbox/resume-faults/lookups") -eq 4 && $(wc -l <"$sandbox/resume-faults/sends") -eq 2 ]]
+[[ $(call "$HIGH_PRIV" 'nonce()(uint256)') == 3 ]]
+double_mint=$(cast calldata 'mint(address,uint256)' "$trader" 2)
+tx=$(bash script/safe-exec.sh "${safe_args[@]}" --to "$COLLATERAL" --data "$double_mint" 2>resume.log)
+[[ $tx =~ ^0x[0-9a-f]{64}$ && $(call "$HIGH_PRIV" 'nonce()(uint256)') == 4 ]]
+rg -q -- "$(cat "$sandbox/resume-faults/mined_hash")" resume.log
+[[ $(call "$COLLATERAL" 'balanceOf(address)(uint256)' "$trader") == 4 ]]
+
 export DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60
 forge script script/Deploy.s.sol:Deploy --rpc-url "$RPC_URL" --offline --broadcast --slow >deploy.log
 forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline >record.log
@@ -97,7 +171,10 @@ DRILL_TRADER=$(tr '[:upper:]' '[:lower:]' <<<"$trader")
 export DRILL_TRADER
 state=deployments/31337.drill-state.json
 
-bash script/arc-drill.sh 1
+mkdir "$sandbox/drill-faults"
+RPC_FAULT_DIR="$sandbox/drill-faults" INJECT_RPC_FAULTS=1 bash script/arc-drill.sh 1
+jq -e --arg tx "$(cat "$sandbox/drill-faults/mined_hash")" '.transactions.normal_seed_approve == $tx' "$state"
+[[ -f $sandbox/drill-faults/receipt && $(wc -l <"$sandbox/drill-faults/sends") -eq 5 ]]
 jq -e '.markets.normal.address != .markets.timeout.address and (.transactions | length == 4)' "$state"
 advance_to "$DRILL_START"
 bash script/arc-drill.sh 1
@@ -152,6 +229,30 @@ bash script/arc-drill.sh 3
 normal=$(call "$COLLATERAL" 'balanceOf(address)(uint256)' "$trader")
 [[ $normal -gt $before ]]
 jq -e '.transactions | has("normal_finalise") and has("normal_claim") and (has("timeout_settle") | not)' "$state"
+
+# 终裁已上链且 Safe nonce 已推进，EOA nonce 查询仍返回旧值。
+# 已保存的原始签名交易可直接定位原哈希，状态恢复后不应再次广播。
+cp "$state" claimed.json
+mkdir "$sandbox/finalise-faults"
+tx=$(jq -er '.transactions.normal_finalise' "$state")
+raw=$(cast tx --rpc-url "$RPC_URL" --raw "$tx")
+success=$(cast keccak 'ExecutionSuccess(bytes32,uint256)')
+digest=$(cast receipt --rpc-url "$RPC_URL" --json "$tx" | jq -er --arg topic "$success" '
+    .logs[] | select(.topics[0] == $topic) | .data[0:66]')
+safe_nonce=$(call "$HIGH_PRIV" 'nonce()(uint256)')
+printf '%s\n' "$tx" >"$sandbox/finalise-faults/mined_hash"
+cast tx --rpc-url "$RPC_URL" --json "$tx" >finalise-tx.json
+jq -er '.nonce' finalise-tx.json | cast to-dec >"$sandbox/finalise-faults/initial_nonce"
+jq --slurpfile tx finalise-tx.json --arg raw "$raw" --arg digest "$digest" --arg safeNonce "$((safe_nonce - 1))" '
+    .pending = ($tx[0] | {step: "normal_finalise", from, to, data: .input, nonce, firstBlock: .blockNumber,
+        hash: null, safeHash: $digest, $safeNonce, $raw})
+    | del(.transactions.normal_finalise)
+' "$state" >interrupted.json
+mv interrupted.json "$state"
+RPC_FAULT_DIR="$sandbox/finalise-faults" INJECT_RPC_FAULTS=1 STALE_NONCE_AFTER_SEND=1 bash script/arc-drill.sh 3
+[[ ! -f $sandbox/finalise-faults/sends ]]
+cmp <(jq -S . claimed.json) <(jq -S . "$state")
+
 advance_to "$((DRILL_TIMEOUT_END + 604800 - 1))"
 bash script/arc-drill.sh 3
 jq -e '.transactions | has("timeout_settle") | not' "$state"

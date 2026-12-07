@@ -81,7 +81,7 @@ Arc 测试网合约（Foundry，GPL-3.0，kismet-contracts）   常驻 worker + 
 
 ### 5.5 参数与 Arc 适配
 - 抵押品：Arc 测试网 USDC ERC-20 接口（6 位）；结果代币仍为 18 位，前端与索引器分别处理。
-- `collateralSeedMin` 按 6 位配置；曲线参数沿用 42 BSC 部署值（`deployments/56-core.json`）后按测试调整。
+- Arc 测试网种子门槛 `collateralSeedMin` 为 `1000000`（1 USDC），曲线沿用用户确认的 42 上游 `deployments/56-core.json` 中 `PowerCurve[0]`。
 - 手续费：协议 1% + 前端集成费 1%。
 - 只走 ERC-20 路径，不使用 `msg.value`；黑名单地址会令收付 revert（运营地址需监控）。
 
@@ -175,6 +175,7 @@ Arc 测试网合约（Foundry，GPL-3.0，kismet-contracts）   常驻 worker + 
 - ~~Arc 测试网是否部署 Safe 多签~~ → **已核实（2026-12-07）**：Arc 测试网已部署 Safe v1.4.1（SafeProxyFactory `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`、Safe singleton `0x41675C099F32341bf84BFc5382aF534df5C7461a`），发布部署强制使用至少 2 签门槛的 Safe。
 - 价格区间市场的价格来源：Pyth（测试网需 API 权限）或 Chainlink（主网 Data Streams）；第一版价格区间题由管理员按公开行情判定并附截图依据。
 - ~~瞬态存储在 Arc 上的支持情况~~ 已由主持人验证，Arc 支持瞬态存储。见[测试网探测](../../contracts/README.md#arc-测试网探测)。
+- ~~测试网曲线参数与种子门槛~~ 用户确认沿用 42 上游 `PowerCurve[0]`，种子门槛为 1 USDC。见[测试网部署结果](../../contracts/README.md#arc-测试网部署结果)。
 - 域名 kismet.fun / kismet.trade 与 X 账号可注册性（用户自行确认并注册）。
 
 ## 12. 评审记录

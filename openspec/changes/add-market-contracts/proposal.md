@@ -12,6 +12,7 @@ Kismet 要在 Arc 测试网上线 42 式事件市场（结果代币 + 联合曲�
 - 新增 `KismetBadge`：ERC-721 + ERC-5192 不可转让徽章，EIP-712 签名领取。
 - 部署形态：链接库 → 实现 → TransparentUpgradeableProxy 原子初始化（ProxyAdmin owner 在构造时设为高权限持有方，即 Safe 多签或测试网冷钱包）→ DEFAULT_ADMIN 两步移交高权限持有方；链上核对脚本；合约大小、存储布局、ABI 与事件清单、Gas 实测；短窗口演练使用独立部署。
 - 测试：特征测试、6/18 位差分 fuzz、逐市场偿付不变量、权限、窗口、超时、限额、暂停、徽章；Arc 测试网环境实测。
+- 提供 Blockscout v2 源码验证工具，用部署记录和指定的广播回执生成发布版及演练版的验证参数。
 
 ## Capabilities
 

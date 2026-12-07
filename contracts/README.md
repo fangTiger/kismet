@@ -6,7 +6,7 @@
 
 - `src/ft/` 保存 42 V2 市场、Controller、Router、PowerCurve、争议登记、Lens 和所需依赖。
 - `src/probe/` 保存 Arc 测试网瞬态存储探测合约。
-- `script/` 保存 Foundry 部署与核对脚本，以及 Cast 演练和 Safe 执行工具。
+- `script/` 保存 Foundry 部署与核对脚本、Cast 演练、Safe 执行和 Blockscout 源码验证工具。
 - `lib/` 保存锁定版本的第三方依赖。
 
 ## 与 42 上游的差异
@@ -38,7 +38,7 @@ forge test
 
 ```bash
 cd contracts
-export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
+export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei ETH_PRIORITY_GAS_PRICE=1gwei
 usdc=0x3600000000000000000000000000000000000000
 probe_init=$(forge inspect --offline src/probe/ArcTransientStorageProbe.sol:ArcTransientStorageProbe bytecode)
 probe=$(cast send --rpc-url "$RPC_URL" --private-key "$PRIVATE_KEY" --json --create "$probe_init" \
@@ -49,40 +49,154 @@ cast send --rpc-url "$RPC_URL" --private-key "$PRIVATE_KEY" "$usdc" \
 cast call --rpc-url "$RPC_URL" "$usdc" 'balanceOf(address)(uint256)' "$PROBE_RECIPIENT"
 ```
 
-### Safe 接受 Arc 发布版管理员移交
+## Arc 测试网部署结果
 
-现有发布记录为 `deployments/5042002.json`，管理方为 2/3 Safe `0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf`。主持人应通过本机环境注入任意两名当前 owner 的私钥，以及能支付 Gas 的执行者私钥。以下示例使用 `SAFE_OWNER_1_PRIVATE_KEY`、`SAFE_OWNER_2_PRIVATE_KEY` 和 `SAFE_EXECUTOR_PRIVATE_KEY`。也可以用第三名 owner 的 `SAFE_OWNER_3_PRIVATE_KEY` 替换其中一位。执行者可以是其中一名 owner。
+链 ID 为 `5042002`，抵押品为 6 位小数的测试网 USDC [`0x3600000000000000000000000000000000000000`](https://explorer.testnet.arc.io/address/0x3600000000000000000000000000000000000000)。发布版与演练版使用同一 Safe v1.4.1 [`0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf`](https://explorer.testnet.arc.io/address/0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf)，签名门槛为 **2/3**。Safe 拥有两套部署各自的两个 ProxyAdmin，并持有发布版的终裁等高权限角色。发布争议窗口为 **24 小时**，演练窗口为 **60 秒**。
 
-在 `contracts/` 运行下列命令。第一条链上核对会列出各合约的接受时间。主持人记录的最早操作时间为 **2026-12-08 10:12（北京时间）**，广播前以各合约的链上时间为准。
+### 合约地址
+
+| 组件 | 发布版 | 演练版 |
+| --- | --- | --- |
+| Registry 链接库 | [`0x90357AfBa2aA745F7594fdAf8e24Fee8057EDAbB`](https://explorer.testnet.arc.io/address/0x90357AfBa2aA745F7594fdAf8e24Fee8057EDAbB) | [`0xabc50f1BB3459d4B0Fd9aFE4c6fFf8b103e7336b`](https://explorer.testnet.arc.io/address/0xabc50f1BB3459d4B0Fd9aFE4c6fFf8b103e7336b) |
+| Controller 实现 | [`0x083efF7Da852C8Db84F86a530C84ecEbEAd36810`](https://explorer.testnet.arc.io/address/0x083efF7Da852C8Db84F86a530C84ecEbEAd36810) | [`0xa014de34f0e6F19695775d580845024250AFFcAe`](https://explorer.testnet.arc.io/address/0xa014de34f0e6F19695775d580845024250AFFcAe) |
+| Controller 代理 | [`0xc35222B43B7b305C877E317119B544fE27aEd095`](https://explorer.testnet.arc.io/address/0xc35222B43B7b305C877E317119B544fE27aEd095) | [`0x7BD007D3Abdd7B7FceAFfe737661365A13D51853`](https://explorer.testnet.arc.io/address/0x7BD007D3Abdd7B7FceAFfe737661365A13D51853) |
+| Controller ProxyAdmin | [`0xf022bbdf7605f98F07C720cB7bFa7aD7B064563e`](https://explorer.testnet.arc.io/address/0xf022bbdf7605f98F07C720cB7bFa7aD7B064563e) | [`0x874e19F790915a7A4FeF4BA7E3F3cf23f94B2f36`](https://explorer.testnet.arc.io/address/0x874e19F790915a7A4FeF4BA7E3F3cf23f94B2f36) |
+| Router 实现 | [`0x01365E85fBa968b8172E9682a1cb31BF6d810238`](https://explorer.testnet.arc.io/address/0x01365E85fBa968b8172E9682a1cb31BF6d810238) | [`0xC71B154Eb543eff84bde6777e2B42D2E27eDa761`](https://explorer.testnet.arc.io/address/0xC71B154Eb543eff84bde6777e2B42D2E27eDa761) |
+| Router 代理 | [`0x852A285f6BFb3F615Cfa83C49b835c34bb4A11eF`](https://explorer.testnet.arc.io/address/0x852A285f6BFb3F615Cfa83C49b835c34bb4A11eF) | [`0x5BafBb9bf62b94BeB677fD01Db975a1254e7Ba60`](https://explorer.testnet.arc.io/address/0x5BafBb9bf62b94BeB677fD01Db975a1254e7Ba60) |
+| Router ProxyAdmin | [`0xD629D9135389C214091895F0e1E351408E122a0c`](https://explorer.testnet.arc.io/address/0xD629D9135389C214091895F0e1E351408E122a0c) | [`0x3f34bBcA591eFdAAf66f1825dD98117Ca4CB5eDb`](https://explorer.testnet.arc.io/address/0x3f34bBcA591eFdAAf66f1825dD98117Ca4CB5eDb) |
+| KismetAdaptor | [`0xA93b6876824D3641Cfc1D01cEe941B71CD11a0E5`](https://explorer.testnet.arc.io/address/0xA93b6876824D3641Cfc1D01cEe941B71CD11a0E5) | [`0xab1118637C7f472E94283b9b8c3BfaE5f035e92e`](https://explorer.testnet.arc.io/address/0xab1118637C7f472E94283b9b8c3BfaE5f035e92e) |
+| KismetBadge | [`0x30c9cDde0C9244DC868f2F163eAde30EB839Ce31`](https://explorer.testnet.arc.io/address/0x30c9cDde0C9244DC868f2F163eAde30EB839Ce31) | [`0x1D9C6F7603819Fd88c6404CE7511606fB5963211`](https://explorer.testnet.arc.io/address/0x1D9C6F7603819Fd88c6404CE7511606fB5963211) |
+| PowerCurve | [`0xB658b30119bf6f4B39699c72a92342690eD61923`](https://explorer.testnet.arc.io/address/0xB658b30119bf6f4B39699c72a92342690eD61923) | [`0x46Be2902d4366c1504217C77BdF3A3A4F13b17A3`](https://explorer.testnet.arc.io/address/0x46Be2902d4366c1504217C77BdF3A3A4F13b17A3) |
+| FTDisputeRegistry | [`0x67Ff5379916BC4972175F25DB1e642eb0cb5BFD0`](https://explorer.testnet.arc.io/address/0x67Ff5379916BC4972175F25DB1e642eb0cb5BFD0) | [`0x9Af315ab2B5E069F1b6bDf622c4621BA03eaFb3B`](https://explorer.testnet.arc.io/address/0x9Af315ab2B5E069F1b6bDf622c4621BA03eaFb3B) |
+| FTLensV2 | [`0xf47F30fF748576F775a55641E9a70DBb18A76359`](https://explorer.testnet.arc.io/address/0xf47F30fF748576F775a55641E9a70DBb18A76359) | [`0x2AFa36d217faB93EdC7d34e4993393E92a7D008c`](https://explorer.testnet.arc.io/address/0x2AFa36d217faB93EdC7d34e4993393E92a7D008c) |
+| Market 创建码数据合约（SSTORE2） | [`0xD8E59BB9B96fEC3F25764D42DFC5F895A6832B98`](https://explorer.testnet.arc.io/address/0xD8E59BB9B96fEC3F25764D42DFC5F895A6832B98) | [`0xa86f011D586726fc4d7ac4994d78c0Af30b79aa5`](https://explorer.testnet.arc.io/address/0xa86f011D586726fc4d7ac4994d78c0Af30b79aa5) |
+
+发布记录为 [5042002.json](deployments/5042002.json)，配套使用[发布广播回执](broadcast/Deploy.s.sol/5042002/run-1796609521084.json)。演练记录为 [5042002.drill.json](deployments/5042002.drill.json)，配套使用[成功的演练广播回执](broadcast/Deploy.s.sol/5042002/run-1796611196313.json)。当前 `run-latest.json` 指向演练部署。
+
+### 源码验证与工具链
+
+主持人已在 Arc Blockscout 验证发布版 **12 个合约**，包括两个透明代理和两个 ProxyAdmin。Market 创建码数据合约保存 SSTORE2 字节数据，由严格核对脚本比对创建码哈希。演练版可使用对应回执单独提交验证。
+
+Arc Blockscout 的创建交易与 `forge verify-contract` 的预检不兼容，公共 API 也有频率限制。源码验证使用 Blockscout v2 的 `POST /api/v2/smart-contracts/{addr}/verification/via/standard-input`。编译器为 `v0.8.30+commit.73712a01`。Controller 实现与 Lens 使用 `compact`（优化 200 次），Registry 及其他合约使用 `default`（优化 1,000,000 次），Controller 链接本次部署的 Registry。构造参数取自与部署地址对应的 CREATE 交易输入，先剥离匹配的本地创建码。两个代理使用 OpenZeppelin 的 `TransparentUpgradeableProxy` 源码，两个 ProxyAdmin 的构造参数为 Safe 地址。
+
+在 `contracts/` 执行。空跑按每行一个 JSON 对象打印准备提交的参数。正式提交时去掉 `--dry-run`，按 `--interval` 指定的秒数间隔发送请求（默认 45 秒），最后查询每个地址的验证状态。一次处理两套部署时，在发布命令中附加 `--drill-deployment` 和 `--drill-receipt`。
 
 ```bash
-export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
-test "$(cast chain-id --rpc-url "$RPC_URL")" = 5042002
-forge script script/Verify.s.sol:Verify --sig 'intermediate()' --rpc-url "$RPC_URL" --offline
+script/verify-blockscout.sh --deployment deployments/5042002.json \
+  --receipt broadcast/Deploy.s.sol/5042002/run-1796609521084.json --dry-run
+script/verify-blockscout.sh --deployment deployments/5042002.drill.json \
+  --receipt broadcast/Deploy.s.sol/5042002/run-1796611196313.json --dry-run
+```
 
-release=deployments/5042002.json
-safe=$(jq -er '.config.highPriv' "$release")
-accept=$(cast calldata 'acceptDefaultAdminTransfer()')
-safe_args=(--rpc-url "$RPC_URL" --safe "$safe" --owner-key SAFE_OWNER_1_PRIVATE_KEY
-  --owner-key SAFE_OWNER_2_PRIVATE_KEY --executor-key SAFE_EXECUTOR_PRIVATE_KEY)
+- Forge 的本地模拟无法执行 Arc USDC 预编译。开市、交易、结算及领奖使用 Cast。单合约部署遇到 `forge create` 的 `-32601` 时，使用 `cast send --create`。
+- EIP-1559 交易同时设置 `ETH_GAS_PRICE` 和 `ETH_PRIORITY_GAS_PRICE`，优先费须小于或等于最大费用。演练使用 `40gwei` 和 `1gwei`。
+- 公共 RPC 连续发交易时偶发 `-32601`、连接中断、TLS EOF 或 HTTP 429。两个脚本会有限次退避重试。广播重试先核对待确认交易及发送账户 nonce。仍待确认时按原参数续跑。
 
-# 可选，预览 Controller 这笔交易的 Safe 哈希与两段签名。
-script/safe-exec.sh "${safe_args[@]}" --to "$(jq -er '.addresses.controller' "$release")" --data "$accept" --dry-run
+### 常规市场与超时市场
 
-# 到达各合约的链上接受时间后，依次广播。已接受的合约会跳过。
+演练交易账户为 [`0xA7d5A412133A41D3Df32aB612A8f7853FfD878bf`](https://explorer.testnet.arc.io/address/0xA7d5A412133A41D3Df32aB612A8f7853FfD878bf)。常规市场地址为 [`0xf8a99752c8870b6e95c66dc41dfc530e3cec21da`](https://explorer.testnet.arc.io/address/0xf8a99752c8870b6e95c66dc41dfc530e3cec21da)，超时市场地址为 [`0x6faf356385af20c62f2402b042ae0a8181c1de4a`](https://explorer.testnet.arc.io/address/0x6faf356385af20c62f2402b042ae0a8181c1de4a)。授权、撤销授权和其他交易的完整记录见 [5042002.drill-state.json](deployments/5042002.drill-state.json)。
+
+| 步骤 | 常规市场 | 超时市场 |
+| --- | --- | --- |
+| 开市 | [`0xb59490fc19007910663fa660f32c26622dc864d4eb0ecb368e1fbeb96eea1221`](https://explorer.testnet.arc.io/tx/0xb59490fc19007910663fa660f32c26622dc864d4eb0ecb368e1fbeb96eea1221) | [`0x2f0cd6322516a6eff527d90418be3c76f1c581d138c18d7cc4b15d34fcb50138`](https://explorer.testnet.arc.io/tx/0x2f0cd6322516a6eff527d90418be3c76f1c581d138c18d7cc4b15d34fcb50138) |
+| 买入 | [`0x17b79ef7b56195cc6e623bca75de7d5070a8262025b26b79e0553fa366f825eb`](https://explorer.testnet.arc.io/tx/0x17b79ef7b56195cc6e623bca75de7d5070a8262025b26b79e0553fa366f825eb) | [`0x8be1b4a18e0194e9e23376a0127fb5762ea7b1ca9c2316ed56959230e6328281`](https://explorer.testnet.arc.io/tx/0x8be1b4a18e0194e9e23376a0127fb5762ea7b1ca9c2316ed56959230e6328281) |
+| 卖出 | [`0x0d86d95ad8cf28ef4a0e3b7cc06715caf193ee4522024b269127f978c98895ff`](https://explorer.testnet.arc.io/tx/0x0d86d95ad8cf28ef4a0e3b7cc06715caf193ee4522024b269127f978c98895ff) | [`0x238bcd6ff80c2a925f6aa546121df074c61d824e91af665f3872210d662103fd`](https://explorer.testnet.arc.io/tx/0x238bcd6ff80c2a925f6aa546121df074c61d824e91af665f3872210d662103fd) |
+| 判定 | [`0x2eec23dc03179401da3fb03b49223a7804b50528401812bb51247a4aada532b7`](https://explorer.testnet.arc.io/tx/0x2eec23dc03179401da3fb03b49223a7804b50528401812bb51247a4aada532b7) | — |
+| Safe 终裁 | [`0x5af5d2d53bf6e051c4ca2a99d2f871e26e21646f101fbf1531d0daa1a84a93b3`](https://explorer.testnet.arc.io/tx/0x5af5d2d53bf6e051c4ca2a99d2f871e26e21646f101fbf1531d0daa1a84a93b3) | — |
+| 领奖 | [`0x09edf7453f64558f738399d9a95302dbbd72500ce490509ac5967a142e17432c`](https://explorer.testnet.arc.io/tx/0x09edf7453f64558f738399d9a95302dbbd72500ce490509ac5967a142e17432c) | — |
+
+主持人在 Arc 测试网确认，常规市场终裁回执包含 Safe 的 `ExecutionSuccess`，交易者领奖 **1.357131 USDC**。超时市场已开市并完成买卖，待链上时间达到 **2026-12-14 11:05:27 CST（北京时间，Unix `1797217527`）** 后执行阶段 3，完成超时结算和领奖。对应 OpenSpec 任务为 9.7。
+
+| 实际演练参数 | 值 |
+| --- | --- |
+| 演练 ID | `Kismet Arc drill 1796611227` |
+| 开盘、常规截止、超时市场截止（Unix 秒） | `1796611527`、`1796612427`、`1796612727` |
+| 每个结果的种子 `DRILL_SEED_OT` | `3000000000000000000000`（3,000 OT，约 1.23 USDC/市场） |
+| 单市场种子授权上限 `DRILL_SEED_ALLOWANCE` | `2000000`（2 USDC） |
+| 单市场买入预算 `DRILL_BUY_BUDGET` | `1500000`（1.5 USDC） |
+| 每次卖出 `DRILL_SELL_OT` | `1000000000000000000`（1 OT） |
+| `ETH_GAS_PRICE` / `ETH_PRIORITY_GAS_PRICE` | `40gwei` / `1gwei` |
+
+两套部署的曲线均采用用户确认的 42 上游 `deployments/56-core.json` 中 `PowerCurve[0]`。链上种子门槛 `collateralSeedMin` 为 `1000000`（1 USDC），曲线参数见部署记录和[部署变量](#环境变量)。对应 OpenSpec 任务 9.8 已完成。
+
+### Safe 接受 Arc 发布版管理员移交
+
+对应 OpenSpec 任务 9.6。部署和源码验证已完成。主持人在 **2026-12-08 10:12 CST（北京时间）** 后接受四项 `DEFAULT_ADMIN` 移交并执行严格核对。先通过本机环境注入任意两名当前 Safe owner 的私钥和有 Gas 资金的执行者私钥，然后在 `contracts/` 运行。执行者可以是其中一名 owner。中间核对会打印各合约可接受移交的最早时间戳。
+
+```bash
 (
-  set -e
+  set +x
+  set -euo pipefail
+  : "${SAFE_OWNER_1_PRIVATE_KEY:?请注入第一名 owner 的私钥}"
+  : "${SAFE_OWNER_2_PRIVATE_KEY:?请注入第二名 owner 的私钥}"
+  : "${SAFE_EXECUTOR_PRIVATE_KEY:?请注入执行者的私钥}"
+  export SAFE_OWNER_1_PRIVATE_KEY SAFE_OWNER_2_PRIVATE_KEY SAFE_EXECUTOR_PRIVATE_KEY
+  export RPC_URL="${ARC_TESTNET_RPC_URL:-https://rpc.testnet.arc.io}"
+  export ETH_GAS_PRICE=40gwei ETH_PRIORITY_GAS_PRICE=1gwei
+  test "$(cast chain-id --rpc-url "$RPC_URL")" = 5042002
+  forge script script/Verify.s.sol:Verify --sig 'intermediate()' --rpc-url "$RPC_URL" --offline
+
+  release=deployments/5042002.json
+  safe=$(jq -er '.config.highPriv' "$release")
+  accept=$(cast calldata 'acceptDefaultAdminTransfer()')
+  safe_args=(--rpc-url "$RPC_URL" --safe "$safe" --owner-key SAFE_OWNER_1_PRIVATE_KEY
+    --owner-key SAFE_OWNER_2_PRIVATE_KEY --executor-key SAFE_EXECUTOR_PRIVATE_KEY)
+  lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+
   for name in controller router adaptor badge; do
     target=$(jq -er --arg name "$name" '.addresses[$name]' "$release")
     admin=$(cast call --rpc-url "$RPC_URL" "$target" 'defaultAdmin()(address)')
-    if [ "$admin" = "$safe" ]; then continue; fi
+    if [[ $(lower "$admin") == "$(lower "$safe")" ]]; then continue; fi
+    pending=$(cast call --rpc-url "$RPC_URL" "$target" 'pendingDefaultAdmin()(address,uint48)')
+    pending_owner=$(awk 'NR == 1 {print $1}' <<<"$pending")
+    schedule=$(awk 'NR == 2 {print $1}' <<<"$pending")
+    now=$(cast block latest --rpc-url "$RPC_URL" --json | jq -er '.timestamp' | cast to-dec)
+    if [[ $(lower "$pending_owner") != "$(lower "$safe")" || ! $schedule =~ ^[1-9][0-9]*$ ]] ||
+      (( now <= schedule )); then
+      printf '%s 的移交地址或链上接受时间尚未满足\n' "$name" >&2
+      exit 1
+    fi
     script/safe-exec.sh "${safe_args[@]}" --to "$target" --data "$accept"
   done
+  forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
 )
-forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
 ```
 
-`safe-exec.sh` 默认发送零金额的 Safe 调用。`--value` 指定 Safe 从自身余额转出的金额，单位是 wei。实发时工具校验外层交易状态和同一 Safe 交易哈希的 `ExecutionSuccess`。如果显示 `ExecutionFailure` 或交易回退，先核对目标、当前权限与 Safe nonce，再重试。
+`safe-exec.sh` 默认发送零金额的 Safe 调用。`--value` 指定 Safe 从自身余额转出的金额，单位是 wei。实发时工具校验外层交易状态和同一 Safe 交易哈希的 `ExecutionSuccess`。待确认记录默认保存在 `deployments/<chainId>.<executor>.safe-exec.pending.json`，可通过 `SAFE_EXEC_STATE_DIR` 指定目录。如果脚本报告待确认，用原命令和同一执行者恢复该笔操作。如果显示 `ExecutionFailure` 或交易回退，先核对目标、当前权限与 Safe nonce，再重试。
+
+### 完成超时市场阶段 3
+
+到 **2026-12-14 11:05:27 CST（北京时间，Unix `1797217527`）** 后运行。保留现有演练部署和状态文件，通过本机环境注入原演练的 `HOT_WALLET_KEY` 和 `DRILL_TRADER_PRIVATE_KEY`。脚本启动时会核对热钱包和交易者地址。常规市场已完成终裁和领奖，继续本轮阶段 3 只需要这两个账户。
+
+在 `contracts/` 执行以下命令。最后的检查要求状态文件包含超时结算和领奖两笔交易。
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  : "${HOT_WALLET_KEY:?请注入原演练热钱包的私钥}"
+  : "${DRILL_TRADER_PRIVATE_KEY:?请注入原演练交易账户的私钥}"
+  export HOT_WALLET_KEY DRILL_TRADER_PRIVATE_KEY
+  export RPC_URL="${ARC_TESTNET_RPC_URL:-https://rpc.testnet.arc.io}"
+  export ETH_GAS_PRICE=40gwei ETH_PRIORITY_GAS_PRICE=1gwei
+  export DRILL_ID='Kismet Arc drill 1796611227'
+  export DRILL_START=1796611527 DRILL_END=1796612427 DRILL_TIMEOUT_END=1796612727
+  export DRILL_SEED_OT=3000000000000000000000 DRILL_SEED_ALLOWANCE=2000000
+  export DRILL_BUY_BUDGET=1500000 DRILL_SELL_OT=1000000000000000000
+  test "$(cast chain-id --rpc-url "$RPC_URL")" = 5042002
+  state=deployments/5042002.drill-state.json
+  DRILL_TRADER=$(jq -er '.config.trader' "$state")
+  export DRILL_TRADER
+  now=$(cast block latest --rpc-url "$RPC_URL" --json | jq -er '.timestamp' | cast to-dec)
+  if (( now < 1797217527 )); then
+    printf '链上时间尚未到达超时结算边界 1797217527\n' >&2
+    exit 1
+  fi
+  script/arc-drill.sh 3
+  jq -e '.transactions | select(.timeout_settle and .timeout_claim)
+    | {timeout_settle, timeout_claim}' "$state"
+)
+```
 
 ### Arc Cast 演练
 
@@ -90,7 +204,7 @@ forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
 
 ```bash
 # 在 contracts/ 运行。部署前设置 PRIVATE_KEY、HIGH_PRIV、HOT_WALLET、TREASURY、INTEGRATOR 和 BADGE_SIGNER。
-export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei
+export RPC_URL="$ARC_TESTNET_RPC_URL" ETH_GAS_PRICE=30gwei ETH_PRIORITY_GAS_PRICE=1gwei
 DRILL_DEPLOYMENT=true DISPUTE_WINDOW=60 forge script script/Deploy.s.sol:Deploy \
   --rpc-url "$RPC_URL" --offline --broadcast --slow --with-gas-price "$ETH_GAS_PRICE"
 DRILL_DEPLOYMENT=true forge script script/Deploy.s.sol:Deploy --sig 'record()' --rpc-url "$RPC_URL" --offline
@@ -146,7 +260,7 @@ jq '.markets, .transactions' deployments/5042002.drill-state.json
 | `CURVE_TIME_EXPONENT`、`CURVE_GROWTH_C1` | 默认 `5000000000000000000`、`56700000000000000`。 |
 | `CURVE_GROWTH_C2`、`CURVE_TICK` | 默认 `1590000000000000000`、`10000000000000000`。 |
 
-曲线参数沿用 42 上游 `deployments/56-core.json` 的 `PowerCurve[0]`，与测试夹具一致。发布前由主持人确认曲线和种子门槛。Arc 测试网选用的 Safe 工厂为 `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`，singleton 为 `0x41675C099F32341bf84BFc5382aF534df5C7461a`。 [SafeProxy v1.4.1](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/proxies/SafeProxy.sol) · [所有者与签名门槛](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/base/OwnerManager.sol)
+曲线参数沿用 42 上游 `deployments/56-core.json` 的 `PowerCurve[0]`，与测试夹具及用户确认的发布设置一致，种子门槛为 1 USDC。Arc 测试网选用的 Safe 工厂为 `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67`，singleton 为 `0x41675C099F32341bf84BFc5382aF534df5C7461a`。 [SafeProxy v1.4.1](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/proxies/SafeProxy.sol) · [所有者与签名门槛](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/base/OwnerManager.sol)
 
 ### 发布命令
 
@@ -236,6 +350,14 @@ bash contracts/test/arc-drill-integration.sh
 本地以独立的 2/3 测试合约复用 Safe v1.4.1 的签名哈希和 ECDSA 排序校验。`--dry-run` 的两段签名分别通过 `cast wallet verify --no-hash`，且不消耗 nonce。测试合约覆盖 `ExecutionFailure` 事件分支，本地也验证了成功的管理员移交与终裁。官方 Safe v1.4.1 的链上执行由主持人在 Arc 验证。官方 Safe 在本工具的零退款配置下遇到目标回退时，外层交易也可能直接回退。
 
 一次本地运行的两个市场各买卖一笔，常规领奖到账 **9.154658 Mock USDC**，超时领奖到账 **5.952337 Mock USDC**。测试在超时边界前一秒确认结算步骤尚未执行，并在边界到达后验证结算与领奖成功。测试还验证了卖出已上链但哈希未写入时按 nonce 恢复、Safe nonce 变化后重新签名，以及全部阶段重跑后状态文件逐字节一致。交易哈希输出到终端，完整记录见测试目录中的 `deployments/31337.drill-state.json`。
+
+## 本地 Blockscout 源码验证测试
+
+测试使用两套真实回执生成验证参数，并用本地模拟接口核对提交次数、请求字段与最终状态。在仓库根目录执行。
+
+```bash
+bash contracts/test/verify-blockscout-integration.sh
+```
 
 ## 原 Foundry 脚本的本地 Anvil 演练
 
