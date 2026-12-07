@@ -10,7 +10,8 @@ import { formatUnits } from 'viem';
 import { formatOt, formatPrice, formatPriceNumber } from '../../lib/format';
 import {
   outcomeName,
-  priceRange,
+  initialHistory,
+  marketHistoryQuery,
   type Granularity,
   type HistoryRange,
   type MarketDetails,
@@ -54,11 +55,13 @@ function BrowserChart({
   const tooltip = useRef<HTMLSpanElement>(null);
   const locale = useLocale();
   const t = useTranslations('Chart');
+  const markets = useTranslations('Markets');
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const container = host.current;
     if (!container) return;
-    delete container.dataset.chartUnavailable;
     let cancelled = false;
     let chart: IChartApi | undefined;
     let updateTheme: (() => void) | undefined;
@@ -71,9 +74,12 @@ function BrowserChart({
       ...(granularity !== '1d' && { hour: '2-digit', minute: '2-digit' }),
     });
     const price = (value: number) => formatPriceNumber(value, locale);
-    const fullPrices = new Map(points.map(({ bucketStart, price }) => [
-      Number(bucketStart), `${formatOt(price, locale)} USDC`,
-    ]));
+    const fullPrices = new Map(
+      points.map(({ bucketStart, price }) => [
+        Number(bucketStart),
+        `${formatOt(price, locale)} USDC`,
+      ]),
+    );
     const formatTime = (time: Time) =>
       typeof time === 'number' ? date.format(time * 1000) : '';
 
@@ -118,9 +124,13 @@ function BrowserChart({
           })),
         );
         chart.subscribeCrosshairMove(({ time }) => {
-          container.title = (typeof time === 'number' ? fullPrices.get(time) : undefined) ?? fullPrices.get(Number(points.at(-1)?.bucketStart)) ?? '';
+          container.title =
+            (typeof time === 'number' ? fullPrices.get(time) : undefined) ??
+            fullPrices.get(Number(points.at(-1)?.bucketStart)) ??
+            '';
           if (tooltip.current) {
-            tooltip.current.textContent = typeof time === 'number' ? fullPrices.get(time) ?? '' : '';
+            tooltip.current.textContent =
+              typeof time === 'number' ? (fullPrices.get(time) ?? '') : '';
             tooltip.current.hidden = !tooltip.current.textContent;
           }
         });
@@ -153,12 +163,13 @@ function BrowserChart({
           attributeFilter: ['data-theme'],
         });
         systemTheme.addEventListener('change', updateTheme);
+        setFailed(false);
       })
       .catch(() => {
         if (cancelled) return;
         chart?.remove();
         chart = undefined;
-        container.dataset.chartUnavailable = 'true';
+        setFailed(true);
       });
 
     return () => {
@@ -167,18 +178,34 @@ function BrowserChart({
       themeObserver?.disconnect();
       if (updateTheme) systemTheme.removeEventListener('change', updateTheme);
     };
-  }, [granularity, locale, points]);
+  }, [attempt, granularity, locale, points]);
 
   return (
     <figure className="history-figure">
       <div className="chart-frame">
-        <div className="chart-canvas" ref={host} role="img" aria-label={label}
-          title={`${formatOt(points.at(-1)!.price, locale)} USDC`} />
+        <div
+          className="chart-canvas"
+          ref={host}
+          role="img"
+          aria-label={label}
+          title={`${formatOt(points.at(-1)!.price, locale)} USDC`}
+        />
         <span className="chart-price-tooltip" ref={tooltip} hidden />
+        {failed && (
+          <div className="chart-empty chart-fallback" role="status">
+            <p>{t('error')}</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setFailed(false);
+                setAttempt(attempt + 1);
+              }}
+            >
+              {markets('retry')}
+            </Button>
+          </div>
+        )}
       </div>
-      <p className="chart-fallback small-copy" aria-live="polite">
-        {t('error')}
-      </p>
       <figcaption>
         <a
           href="https://www.tradingview.com/"
@@ -192,13 +219,23 @@ function BrowserChart({
   );
 }
 
-export function PriceChart({ market }: { market: MarketDetails }) {
+export function PriceChart({
+  market,
+  initial,
+  now,
+}: {
+  market: MarketDetails;
+  initial?: ReadResponse<'priceHistory'>;
+  now: number;
+}) {
   const t = useTranslations('Chart');
   const markets = useTranslations('Markets');
   const locale = useLocale();
   const [tokenId, setTokenId] = useState(market.outcomes[0]?.tokenId ?? '');
-  const [granularity, setGranularity] = useState<Granularity>('1h');
-  const [range, setRange] = useState<HistoryRange>('week');
+  const [granularity, setGranularity] = useState<Granularity>(
+    initialHistory.granularity,
+  );
+  const [range, setRange] = useState<HistoryRange>(initialHistory.range);
   const selected =
     market.outcomes.find((outcome) => outcome.tokenId === tokenId) ??
     market.outcomes[0];
@@ -215,22 +252,26 @@ export function PriceChart({ market }: { market: MarketDetails }) {
     ],
     enabled: selectedId !== undefined,
     refetchInterval: 60_000,
+    retry: false,
+    networkMode: 'always',
+    initialData:
+      selectedId === initial?.tokenId &&
+      granularity === initialHistory.granularity &&
+      range === initialHistory.range
+        ? initial
+        : undefined,
+    initialDataUpdatedAt: now * 1000,
     queryFn: ({ signal }) =>
       readApi('priceHistory', {
         params: { market: market.market },
-        query: {
-          tokenId: selectedId!,
+        query: marketHistoryQuery(
+          market,
+          selectedId!,
           granularity,
-          ...priceRange(
-            granularity,
-            range,
-            Math.min(
-              Math.floor(Date.now() / 1000),
-              Number(market.timestampEnd),
-            ),
-          ),
-        },
-        signal,
+          range,
+          Math.floor(Date.now() / 1000),
+        ),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       }),
   });
 
@@ -304,14 +345,28 @@ export function PriceChart({ market }: { market: MarketDetails }) {
         </div>
       ) : null}
       {points && latest && selected ? (
-        <BrowserChart
-          points={points}
-          granularity={granularity}
-          label={t('summary', {
-            outcome: outcomeName(selected, locale),
-            price: formatPrice(latest.price, locale),
-          })}
-        />
+        <>
+          <BrowserChart
+            key={`${selectedId}/${granularity}/${range}`}
+            points={points}
+            granularity={granularity}
+            label={t('summary', {
+              outcome: outcomeName(selected, locale),
+              price: formatPrice(latest.price, locale),
+            })}
+          />
+          {history.isError && (
+            <p className="small-copy" role="status">
+              {t('error')}{' '}
+              <button
+                className="text-link"
+                onClick={() => void history.refetch()}
+              >
+                {markets('retry')}
+              </button>
+            </p>
+          )}
+        </>
       ) : (
         <div className="chart-empty" role="status">
           {history.isError ? (

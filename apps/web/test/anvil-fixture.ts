@@ -129,7 +129,8 @@ interface DeploymentManifest {
     | 'adaptor'
     | 'disputeRegistry'
     | 'badge'
-    | 'curve',
+    | 'curve'
+    | 'lens',
     Address
   >;
 }
@@ -250,7 +251,7 @@ async function deploy(rpcUrl: string) {
   }
 }
 
-export async function createAnvilFixture() {
+export async function createAnvilFixture({ portfolioClaims = false } = {}) {
   const { rpcUrl, stop } = await startAnvil();
   try {
     const { deployment, deployer, hotWallet, highPriv, signer } =
@@ -298,7 +299,7 @@ export async function createAnvilFixture() {
       await testClient.setNextBlockTimestamp({ timestamp });
       await testClient.mine({ blocks: 1 });
     }
-    async function openMarket(title: string) {
+    async function openMarket(title: string, outcomeNames = ['是', '否']) {
       const receipt = await confirm(
         wallet.writeContract({
           ...adaptorContract,
@@ -310,8 +311,8 @@ export async function createAnvilFixture() {
               title,
               ancillaryData: '0x',
               imageUri: '',
-              outcomeNames: ['是', '否'],
-              outcomeImageUris: ['', ''],
+              outcomeNames,
+              outcomeImageUris: outcomeNames.map(() => ''),
             },
             { timestampStart: now, parentTokenId: 0n, collateral, curve },
             SEED,
@@ -406,6 +407,14 @@ export async function createAnvilFixture() {
     const normal = await openMarket('正常终裁市场');
     const timeout = await openMarket('超时结算市场');
     const zeroSupply = await openMarket('零获胜供应市场');
+    const portfolio = portfolioClaims ? {
+      normal: await openMarket('投资组合正常领奖'),
+      timeout: await openMarket('投资组合超时领奖', ['甲', '乙', '丙']),
+    } : undefined;
+    if (portfolio) {
+      for (const tokenId of [1n, 2n]) await buyOt(portfolio.normal.address, tokenId);
+      for (const tokenId of [1n, 2n, 4n]) await buyOt(portfolio.timeout.address, tokenId);
+    }
     await approveOperator(normal.address, trader);
     const buy = await buyOt(normal.address, YES);
     const sell = await sellOt(normal.address, trader, SELL);
@@ -488,11 +497,13 @@ export async function createAnvilFixture() {
       }),
     );
     await resolve(zeroSupply.questionId, YES, 'ipfs://zero-supply');
+    if (portfolio) await resolve(portfolio.normal.questionId, YES, 'ipfs://portfolio');
     await moveTime(
       (await publicClient.getBlock()).timestamp + BigInt(DISPUTE_WINDOW),
     );
     const normalFinalise = await finalise(normal.questionId);
     await finalise(zeroSupply.questionId);
+    if (portfolio) await finalise(portfolio.normal.questionId);
 
     const claim = await confirm(
       wallet.writeContract({
@@ -520,10 +531,20 @@ export async function createAnvilFixture() {
       }),
     );
 
+    if (portfolio) {
+      await confirm(wallet.writeContract({
+        ...adaptorContract,
+        account: trader,
+        functionName: 'settleTimeout',
+        args: [portfolio.timeout.questionId],
+      }));
+    }
+
     return {
       rpcUrl,
       stop,
       deployment,
+      portfolio: portfolio && { normal: portfolio.normal.address, timeout: portfolio.timeout.address },
       curve,
       trader,
       recipient,

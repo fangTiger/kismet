@@ -541,6 +541,7 @@ describe('读 API 数据查询', () => {
       expect(await getBadge(db, deployment, user)).toMatchObject({
         eligible: true,
         claimed: true,
+        txHash: hash(80),
       });
     } finally {
       vi.unstubAllEnvs();

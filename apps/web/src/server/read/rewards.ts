@@ -44,6 +44,11 @@ function rankEntries(rows: Ranks[]): ReadResponse<'leaderboard'>['entries'] {
   }));
 }
 
+function leaderboardRanks(rows: Ranks[], viewer?: Address) {
+  const index = viewer ? rows.findIndex(({ address }) => address === viewer) : -1;
+  return { entries: rankEntries(rows), ...(index >= 0 && { viewerRank: index + 1 }) };
+}
+
 function xpWeek(
   week: Date,
   ruleVersion: string,
@@ -158,7 +163,7 @@ export async function getUserXp(
 export async function getLeaderboard(
   db: Database,
   deployment: Deployment,
-  { scope, week }: ReadQuery<'leaderboard'>,
+  { scope, week, viewer }: ReadQuery<'leaderboard'>,
   now = new Date(),
 ): Promise<ReadResponse<'leaderboard'>> {
   const { chainId } = deployment;
@@ -187,15 +192,17 @@ export async function getLeaderboard(
       ruleVersion: null,
       estimated: false,
       notice: XP_RULE_NOTICE,
-      entries: rankEntries(rows),
+      ...leaderboardRanks(rows, viewer),
     };
   }
   const current = asWeek(weekDate(now));
   if (!week || week === current) {
-    const points = await createPointsEngine({
-      db,
-      deployment,
-    }).estimateCurrentWeek(now);
+    const [points, snapshots] = await Promise.all([
+      createPointsEngine({ db, deployment }).estimateCurrentWeek(now),
+      db.select({ week: xpWeekSnapshots.weekStart }).from(xpWeekSnapshots)
+        .where(eq(xpWeekSnapshots.chainId, chainId))
+        .orderBy(desc(xpWeekSnapshots.weekStart)),
+    ]);
     const rows = [...points.results]
       .map(([address, totals]) => ({ address, ...totals }))
       .filter((row) => pointsTotal(row) > 0n)
@@ -214,7 +221,8 @@ export async function getLeaderboard(
       ruleVersion: points.ruleVersion,
       estimated: true,
       notice: XP_RULE_NOTICE,
-      entries: rankEntries(rows),
+      settledWeeks: snapshots.map(({ week }) => asWeek(week)),
+      ...leaderboardRanks(rows, viewer),
     };
   }
   const date = new Date(`${week}T00:00:00Z`);
@@ -254,6 +262,6 @@ export async function getLeaderboard(
     ruleVersion: snapshots[0].ruleVersion,
     estimated: false,
     notice: XP_RULE_NOTICE,
-    entries: rankEntries(rows),
+    ...leaderboardRanks(rows, viewer),
   };
 }

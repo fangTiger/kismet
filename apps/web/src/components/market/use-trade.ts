@@ -25,6 +25,7 @@ import type {
 } from '../../lib/trade/executor';
 import { externalTradeExecutor } from '../../lib/trade/external';
 import { indexTradeReceipt } from '../../lib/trade/index-receipt';
+import { refreshIndexedMarket, refreshUserQueries } from '../../lib/trade/refresh';
 import {
   parseSlippage,
   parseTradeAmount,
@@ -120,7 +121,7 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
   const [input, setInput] = useState('');
   const [slippage, setSlippage] = useState('1');
   const [customSlippage, setCustomSlippage] = useState('');
-  const [settledBlock, setSettledBlock] = useState(0n);
+  const settledBlock = useRef(0n);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<TradeStage>();
   const [isApproval, setIsApproval] = useState(false);
@@ -150,7 +151,6 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
       token,
       side,
       activeAmount?.toString(),
-      settledBlock.toString(),
     ],
     queryFn: () =>
       readTicket(
@@ -160,7 +160,7 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
         side,
         account,
         activeAmount,
-        settledBlock,
+        settledBlock.current,
       ),
     refetchInterval: 5_000,
     staleTime: 0,
@@ -185,33 +185,19 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
   function onConfirmation(
     receipt: TradeReceipt,
     account: Address,
-    receiptMarket: Address,
+    receiptMarket: Address | undefined,
     approved: boolean,
   ) {
-    setSettledBlock((prior) =>
-      prior < receipt.blockNumber ? receipt.blockNumber : prior,
-    );
+    if (settledBlock.current < receipt.blockNumber)
+      settledBlock.current = receipt.blockNumber;
     if (approved) return;
     const sequence = ++indexSequence.current;
     setIndexing('waiting');
     void indexTradeReceipt(receipt.transactionHash, account)
-      .then(async () => {
+      .then(async (block) => {
         await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: ['market-trades', receiptMarket],
-          }),
-          queryClient.invalidateQueries({
-            queryKey: ['market-detail', receiptMarket],
-          }),
-          queryClient.invalidateQueries({ queryKey: ['markets'] }),
-          queryClient.invalidateQueries({
-            predicate: ({ queryKey }) =>
-              queryKey.some(
-                (key) =>
-                  typeof key === 'string' &&
-                  key.toLowerCase() === account.toLowerCase(),
-              ),
-          }),
+          receiptMarket && refreshIndexedMarket(queryClient, receiptMarket, block),
+          refreshUserQueries(queryClient, account),
         ]);
         if (sequence === indexSequence.current) setIndexing(undefined);
       })
@@ -230,7 +216,8 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
     setIsApproval(approval);
     try {
       const receipt = await executor.resume(account, setStage);
-      onConfirmation(receipt, account, pending.action.request.market, approval);
+      const request = pending.action.request;
+      onConfirmation(receipt, account, 'market' in request ? request.market : undefined, approval);
     } catch (error) {
       setStage({
         phase: 'failure',
@@ -274,7 +261,7 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
         side,
         account,
         amount,
-        settledBlock,
+        settledBlock.current,
       );
       const failure =
         ticketIssue(side, amount, latest.state, latest.funds, latest.quote) ??

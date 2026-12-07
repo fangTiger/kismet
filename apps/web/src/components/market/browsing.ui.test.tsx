@@ -17,6 +17,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../messages/en.json';
 import { DataProvider } from '../data-provider';
 import { Freshness } from '../freshness';
+import { PriceChart } from './price-chart';
 import { MarketDetail } from './market-detail';
 import { MarketList } from './market-list';
 import { TradePanel } from './trade-panel';
@@ -345,4 +346,28 @@ it('从市场截止时间计算七天后的超时结算时间', () => {
   );
   expect(screen.getByText(/the market becomes eligible for timeout settlement/)).toBeVisible();
   expect(screen.getByText(/6 days 23 hrs/)).toBeVisible();
+});
+
+it('价格历史请求失败时退出加载态，并可手动重试', async () => {
+  const now = 1500;
+  const read = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({
+      market: market.market, tokenId: '1', granularity: '1h',
+      from: '0', to: '2001', points: [],
+    }));
+  vi.stubGlobal('fetch', read);
+  const detail = {
+    ...market,
+    curve: market.market,
+    collateral: market.market,
+    pool: '1',
+    resolution: { answer: '0', evidenceUri: null, resolvedAt: null, disputeWindowEndsAt: null, finalisedAt: null },
+  };
+  render(<PriceChart market={detail} now={now} />, { wrapper });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  expect(screen.getByText('Price history is unavailable.')).toBeVisible();
+  await userEvent.click(retry);
+  expect(await screen.findByText('There are no prices in this time range.')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
 });

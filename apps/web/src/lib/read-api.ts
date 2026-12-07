@@ -23,10 +23,16 @@ export class ReadApiError extends Error {
 }
 
 const userMinBlocks = new Map<string, bigint>();
+const marketMinBlocks = new Map<string, bigint>();
 
 export function rememberUserMinBlock(address: string, block: bigint) {
   const key = address.toLowerCase();
   if ((userMinBlocks.get(key) ?? 0n) < block) userMinBlocks.set(key, block);
+}
+
+export function rememberMarketMinBlock(market: string, block: bigint) {
+  const key = market.toLowerCase();
+  if ((marketMinBlocks.get(key) ?? 0n) < block) marketMinBlocks.set(key, block);
 }
 
 export async function readApi<Name extends ReadName>(
@@ -43,12 +49,14 @@ export async function readApi<Name extends ReadName>(
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined) search.set(key, String(value));
   }
-  if (endpoint.path.startsWith('/api/users/')) {
-    const address = (params as { address?: string } | undefined)?.address;
-    const block = address && userMinBlocks.get(address.toLowerCase());
-    if (block && block > BigInt(search.get('minBlock') ?? '0')) {
-      search.set('minBlock', block.toString());
-    }
+  const keys = params as { address?: string; market?: string } | undefined;
+  const block = endpoint.path.startsWith('/api/users/') && keys?.address
+    ? userMinBlocks.get(keys.address.toLowerCase())
+    : (name === 'priceHistory' || name === 'marketTrades') && keys?.market
+      ? marketMinBlocks.get(keys.market.toLowerCase())
+      : undefined;
+  if (block && block > BigInt(search.get('minBlock') ?? '0')) {
+    search.set('minBlock', block.toString());
   }
   const url = search.size ? `${path}?${search}` : path;
   const response = await fetch(url, {

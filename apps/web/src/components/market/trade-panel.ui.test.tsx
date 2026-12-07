@@ -35,6 +35,9 @@ vi.mock('../../lib/trade/external', () => ({
     approveOutcome: mocks.approveOutcome,
   }),
 }));
+vi.mock('../../lib/trade/index-receipt', () => ({
+  indexTradeReceipt: async () => 51n,
+}));
 vi.mock('../../lib/trade/chain', () => ({
   readTradeMarket: async () => ({
     tick: 10n ** 16n,
@@ -232,4 +235,25 @@ it('全部卖出在输入框保留 tick 精度', async () => {
     '3.00',
   );
   expect(mocks.sell).not.toHaveBeenCalled();
+});
+
+it('卖出确认时保留报价区域，并合并显示交易和 Gas 余额', async () => {
+  const account = await mocks.account();
+  mocks.account.mockResolvedValue({ ...account, otAllowance: account.otBalance });
+  mocks.sell.mockImplementation(async (_request, notify) => {
+    const hash = '0x1234';
+    notify({ phase: 'success', hash });
+    return { transactionHash: hash, blockNumber: 51n };
+  });
+  panel();
+  await userEvent.click(screen.getByRole('button', { name: 'Sell' }));
+  await userEvent.type(screen.getByRole('textbox', { name: 'OT quantity' }), '1');
+  const button = await screen.findByRole('button', { name: 'Submit sell' });
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(screen.getByText('Balance 20 USDC · also used for gas')).toBeVisible();
+  expect(screen.queryByText(/Gas balance/)).toBeNull();
+  expect(screen.getByText('Estimated net proceeds')).toBeVisible();
+  await userEvent.click(button);
+  expect(await screen.findByText('Trade successful')).toBeVisible();
+  expect(screen.getByText('Estimated net proceeds')).toBeVisible();
 });

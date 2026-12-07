@@ -1,4 +1,4 @@
-import type { Address, Hash } from 'viem';
+import type { Address, Hash, Hex, Log } from 'viem';
 import { TradeFailure, tradeError, type TradeIssue } from './errors';
 
 export interface TradeRequest {
@@ -15,13 +15,30 @@ export interface CollateralApproval extends TradeRequest {
   collateral: Address;
 }
 
+export type MarketClaimRequest = Pick<
+  TradeRequest,
+  'key' | 'account' | 'router' | 'market'
+>;
+
+export interface BadgeClaimRequest {
+  key: string;
+  account: Address;
+  badge: Address;
+  badgeType: bigint;
+  expiry: bigint;
+  signature: Hex;
+}
+
 export type TradeAction =
   | { kind: 'approveCollateral'; request: CollateralApproval }
-  | { kind: 'approveOutcome' | 'buy' | 'sell'; request: TradeRequest };
+  | { kind: 'approveOutcome' | 'buy' | 'sell'; request: TradeRequest }
+  | { kind: 'claim'; request: MarketClaimRequest }
+  | { kind: 'claimBadge'; request: BadgeClaimRequest };
 
 export interface TradeReceipt {
   transactionHash: Hash;
   blockNumber: bigint;
+  logs?: readonly Log[];
 }
 
 export type TradeStage =
@@ -42,6 +59,8 @@ export interface TradeExecutor {
   approveOutcome: Execute<TradeRequest>;
   buy: Execute<TradeRequest>;
   sell: Execute<TradeRequest>;
+  claim: Execute<MarketClaimRequest>;
+  claimBadge: Execute<BadgeClaimRequest>;
 }
 
 interface PendingTrade {
@@ -129,5 +148,8 @@ export function createTradeExecutor(
       execute({ kind: 'approveOutcome', request }, notify),
     buy: (request, notify) => execute({ kind: 'buy', request }, notify),
     sell: (request, notify) => execute({ kind: 'sell', request }, notify),
+    claim: (request, notify) => execute({ kind: 'claim', request }, notify),
+    claimBadge: (request, notify) =>
+      execute({ kind: 'claimBadge', request }, notify),
   };
 }

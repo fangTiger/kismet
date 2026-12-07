@@ -10,13 +10,8 @@ export default async function SecondaryPage({
     rest: [path, ...extra],
   } = await params;
   if (extra.length) notFound();
-  const [site, nav] = await Promise.all([
-    getTranslations('Site'),
-    getTranslations('Nav'),
-  ]);
+  const site = await getTranslations('Site');
   const title = {
-    leaderboard: nav('leaderboard'),
-    account: nav('account'),
     terms: site('terms'),
     risk: site('risk'),
   };

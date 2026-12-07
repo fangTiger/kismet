@@ -22,7 +22,7 @@ import { WalletButton } from './wallet/wallet-button';
 const links = [
   { href: '/', label: 'markets', icon: Layers3 },
   { href: '/leaderboard', label: 'leaderboard', icon: Trophy },
-  { href: '/account', label: 'account', icon: CircleUserRound },
+  { href: '/portfolio', label: 'account', icon: CircleUserRound },
 ] as const;
 
 export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {

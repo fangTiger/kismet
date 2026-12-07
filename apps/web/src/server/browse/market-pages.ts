@@ -3,10 +3,20 @@ import { getDeploymentFromEnv } from 'kismet-sdk';
 import { logServerError } from 'kismet-sdk/server';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
-import { initialMarketQuery } from '../../lib/market-data';
+import {
+  initialHistory,
+  initialMarketQuery,
+  marketHistoryQuery,
+  type MarketDetails,
+} from '../../lib/market-data';
 import { ApiError } from '../api/http';
 import { withReadSnapshot, type Database } from '../db/client';
-import { getMarket, listMarkets, listTrades } from '../read/markets';
+import {
+  getMarket,
+  getPriceHistory,
+  listMarkets,
+  listTrades,
+} from '../read/markets';
 
 async function readPage<T>(
   operation: string,
@@ -50,4 +60,19 @@ export function loadMarketTrades(market: `0x${string}`) {
   return readPage('recent-trades', (db) =>
     listTrades(db, chainId, { market }, { limit: '8' }),
   );
+}
+
+export async function loadMarketHistory(market: MarketDetails, now: number) {
+  const tokenId = market.outcomes[0]?.tokenId;
+  if (!tokenId) return;
+  const { chainId } = getDeploymentFromEnv();
+  const { granularity, range } = initialHistory;
+  const query = marketHistoryQuery(market, tokenId, granularity, range, now);
+  try {
+    return await withReadSnapshot((db) =>
+      getPriceHistory(db, chainId, market.market, query),
+    );
+  } catch (error) {
+    logServerError('market-page', 'price-history', error, { database: true });
+  }
 }

@@ -9,6 +9,8 @@ export type MarketStatus = MarketSummary['status'];
 export type Granularity = ReadQuery<'priceHistory'>['granularity'];
 export type HistoryRange = 'hour' | 'day' | 'week' | 'month';
 
+export const initialHistory = { granularity: '1h', range: 'week' } as const;
+
 export const marketStatuses = [
   'upcoming',
   'trading',
@@ -74,6 +76,20 @@ export function priceRange(
     rangeSeconds[range],
   );
   return { from: String(Math.max(0, now + 1 - seconds)), to: String(now + 1) };
+}
+
+export function marketHistoryQuery(
+  market: Pick<MarketDetails, 'timestampEnd'>,
+  tokenId: string,
+  granularity: Granularity,
+  range: HistoryRange,
+  now: number,
+): ReadQuery<'priceHistory'> {
+  return {
+    tokenId,
+    granularity,
+    ...priceRange(granularity, range, Math.min(now, Number(market.timestampEnd))),
+  };
 }
 
 export function externalEvidence(uri: string | null) {

@@ -1,4 +1,4 @@
-import { ftMarketV2Abi, kismetRouterAbi } from 'kismet-sdk';
+import { ftMarketV2Abi, kismetBadgeAbi, kismetRouterAbi } from 'kismet-sdk';
 import {
   encodeFunctionData,
   erc20Abi,
@@ -18,7 +18,29 @@ const executors = new WeakMap<Config, ReturnType<typeof createTradeExecutor>>();
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function transaction(action: TradeAction) {
+export function encodeTradeAction(action: TradeAction) {
+  if (action.kind === 'claim') {
+    const { router, market, account } = action.request;
+    return {
+      to: router,
+      data: encodeFunctionData({
+        abi: kismetRouterAbi,
+        functionName: 'claimAllSimple',
+        args: [market, account],
+      }),
+    };
+  }
+  if (action.kind === 'claimBadge') {
+    const { badge, badgeType, expiry, signature } = action.request;
+    return {
+      to: badge,
+      data: encodeFunctionData({
+        abi: kismetBadgeAbi,
+        functionName: 'claim',
+        args: [badgeType, expiry, signature],
+      }),
+    };
+  }
   const { router, market, tokenId, amount, account, minimum } = action.request;
   switch (action.kind) {
     case 'approveCollateral':
@@ -77,7 +99,7 @@ async function confirm(hash: Hash, action: TradeAction) {
       // 已确认回滚。只读重放用于恢复滑点等原因，RPC 故障不改变结果。
       try {
         await arcRpc.call({
-          ...transaction(action),
+          ...encodeTradeAction(action),
           account: action.request.account,
           blockNumber: receipt.blockNumber,
         });
@@ -96,7 +118,7 @@ export function externalTradeExecutor(config: Config) {
   if (existing) return existing;
   const executor = createTradeExecutor(async (action) => {
     const from = action.request.account;
-    const tx = transaction(action);
+    const tx = encodeTradeAction(action);
     const { fees } = await readTradeHead();
     await arcRpc.call({ ...tx, account: from });
     const { address, chainId, connector } = getAccount(config);

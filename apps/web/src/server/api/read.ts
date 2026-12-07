@@ -93,7 +93,7 @@ export function createReadHandler<E extends Endpoint>(
         endpoint.response,
         body,
         200,
-        minimum === undefined
+        minimum === undefined && !query?.data?.viewer
           ? {
               'Cache-Control': `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${staleSeconds}`,
             }

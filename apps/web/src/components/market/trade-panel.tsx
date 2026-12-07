@@ -11,7 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { formatNativeUsdc, roundDownToTick } from 'kismet-sdk';
+import { roundDownToTick } from 'kismet-sdk';
 import {
   formatOt,
   formatPrice,
@@ -210,13 +210,8 @@ function TradeForm({
             </div>
             {funds && (
               <div className="trade-balance small-copy">
-                <span>
-                  {t('balance', { amount: formatUsdc(funds.balance, locale) })}
-                </span>
                 <span title={t('gasHint')}>
-                  {t('gasBalance', {
-                    amount: formatNativeUsdc(funds.gasBalance),
-                  })}
+                  {t('balance', { amount: formatUsdc(funds.balance, locale) })}
                 </span>
                 {!buy && (
                   <span>

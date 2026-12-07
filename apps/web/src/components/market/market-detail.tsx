@@ -48,6 +48,7 @@ import { TimeoutNotice } from './timeout-notice';
 export type DetailProps = {
   initial: MarketDetails;
   trades: ReadResponse<'marketTrades'>;
+  history?: ReadResponse<'priceHistory'>;
   lens: Address;
   deployment?: TradeDeployment;
   now: number;
@@ -315,7 +316,7 @@ function RecentTrades({
   );
 }
 
-function MarketDetailBody({ initial, lens, trades, deployment, now }: DetailProps) {
+function MarketDetailBody({ initial, lens, trades, history, deployment, now }: DetailProps) {
   const t = useTranslations('Markets');
   const d = useTranslations('Detail');
   const locale = useLocale();
@@ -390,7 +391,7 @@ function MarketDetailBody({ initial, lens, trades, deployment, now }: DetailProp
       <div className="detail-grid">
         <div className="detail-main">
           <MarketOutcomes market={market} lens={lens} />
-          <PriceChart market={market} />
+          <PriceChart market={market} initial={history} now={now} />
           <MarketResolution market={market} />
           {status === 'closed' && <section className="surface detail-section"><TimeoutNotice timestampEnd={market.timestampEnd} /></section>}
           <section

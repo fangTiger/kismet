@@ -185,12 +185,12 @@ export const readEndpoints = {
     path: '/api/markets/{market}/prices',
     method: 'get',
     params: marketParams,
-    query: z.strictObject({
+    query: minBlockQuery.extend({
       tokenId: uintString,
       granularity: priceGranularitySchema.default('1h'),
       from: unixSecond.optional(),
       to: unixSecond.optional(),
-    }),
+    }).strict(),
     response: z.object({
       market: addressSchema,
       tokenId: uintString,
@@ -212,7 +212,7 @@ export const readEndpoints = {
     path: '/api/markets/{market}/trades',
     method: 'get',
     params: marketParams,
-    query: pagedQuery,
+    query: userPageQuery,
     response: pageOf(trade),
   },
   userHoldings: {
@@ -272,6 +272,7 @@ export const readEndpoints = {
       badgeType: uintString,
       eligible: z.boolean(),
       claimed: z.boolean(),
+      txHash: hashSchema.optional(),
     }),
   },
   userTerms: {
@@ -298,6 +299,7 @@ export const readEndpoints = {
     query: z.strictObject({
       scope: z.enum(['week', 'total']).default('week'),
       week: weekDate.optional(),
+      viewer: addressSchema.optional().describe('用于在脱敏榜单中定位当前钱包'),
     }),
     response: z.object({
       scope: z.enum(['week', 'total']),
@@ -306,6 +308,8 @@ export const readEndpoints = {
       estimated: z.boolean(),
       notice: z.string(),
       entries: z.array(leaderboardEntry).max(100),
+      viewerRank: z.number().int().positive().max(100).optional(),
+      settledWeeks: z.array(weekDate).optional(),
     }),
   },
   status: {

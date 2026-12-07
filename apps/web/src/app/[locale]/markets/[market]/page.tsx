@@ -6,6 +6,7 @@ import { marketTitle } from '../../../../lib/market-data';
 import {
   loadMarketDetails,
   loadMarketTrades,
+  loadMarketHistory,
 } from '../../../../server/browse/market-pages';
 
 type Params = Promise<{ locale: Locale; market: string }>;
@@ -39,15 +40,20 @@ export async function generateMetadata({
 export default async function MarketPage({ params }: { params: Params }) {
   const { market } = await params;
   const { details, lens, tradeDeployment } = await loadMarketDetails(market);
-  const trades = await loadMarketTrades(details.market);
+  const now = Math.floor(Date.now() / 1000);
+  const [trades, history] = await Promise.all([
+    loadMarketTrades(details.market),
+    loadMarketHistory(details, now),
+  ]);
   return (
     <MarketDetail
       key={details.market}
       initial={details}
       trades={trades}
+      history={history}
       lens={lens}
       deployment={tradeDeployment}
-      now={Math.floor(Date.now() / 1000)}
+      now={now}
     />
   );
 }

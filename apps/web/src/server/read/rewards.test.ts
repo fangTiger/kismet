@@ -140,6 +140,16 @@ describe('XP 与系统状态', () => {
     ]);
   });
 
+  it('用完整地址计算当前排名，并公开可选的已结算周', async () => {
+    const matched = await getLeaderboard(db, deployment, { scope: 'total', viewer: owner }, now);
+    expect(matched.viewerRank).toBe(1);
+    const sameMask = '0x123411111111111111111111111111111111abcd' as Address;
+    const unmatched = await getLeaderboard(db, deployment, { scope: 'total', viewer: sameMask }, now);
+    expect(unmatched.viewerRank).toBeUndefined();
+    const current = await getLeaderboard(db, deployment, { scope: 'week' }, now);
+    expect(current.settledWeeks).toEqual(['2026-07-23']);
+  });
+
   it('当前周通过真实读处理器标注预估，并按 minBlock 禁用缓存', async () => {
     const handler = createReadHandler(
       readEndpoints.userXp,

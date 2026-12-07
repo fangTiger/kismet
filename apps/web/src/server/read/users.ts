@@ -288,7 +288,7 @@ export async function getBadge(
   const [eligible, claimed] = await Promise.all([
     badgeEligibility(db, deployment, address),
     db
-      .select({ tokenId: badges.tokenId })
+      .select({ txHash: badges.txHash })
       .from(badges)
       .where(
         and(
@@ -305,6 +305,7 @@ export async function getBadge(
     badgeType: badgeType.toString(),
     eligible,
     claimed: claimed.length > 0,
+    ...(claimed[0] && { txHash: claimed[0].txHash }),
   };
 }
 

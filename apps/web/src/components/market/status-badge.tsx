@@ -1,3 +1,5 @@
+'use client';
+
 import { useTranslations } from 'next-intl';
 import type { MarketStatus } from '../../lib/market-data';
 
