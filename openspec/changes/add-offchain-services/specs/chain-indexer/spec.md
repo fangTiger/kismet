@@ -1,44 +1,58 @@
 ## ADDED Requirements
 
-### Requirement: 增量索引与断点续传
-索引器 SHALL 从数据库记录的"最后处理区块"之后开始，按可配置的固定区块跨度分段调用 `eth_getLogs`，解析 Controller、Market、KismetRouter、KismetAdaptor、DisputeRegistry、KismetBadge 的事件并写入数据库；每段写入成功后 MUST 在同一数据库事务中推进"最后处理区块"。首次运行 MUST 从部署记录的 `startBlock` 开始。
+### Requirement: 两阶段增量索引与断点续传
+索引器 SHALL 从数据库记录的"最后处理区块"之后开始，按可配置的固定区块跨度分段处理；每段 MUST 分两阶段：先查询 Controller 代理在该段的 `CreateNewMarket` 日志，把新市场加入已知市场集合；再查询该段内"已知市场 ∪ 新市场"以及 Controller、KismetRouter、KismetAdaptor、FTDisputeRegistry、KismetBadge、两个 ProxyAdmin 的日志（同一开市交易内的种子日志不得遗漏）。RPC 拉取 MUST 在数据库事务之外完成；写入时在单个事务内用事务级锁重读游标、写入原始事件与派生数据并推进游标，同时提交。首次运行 MUST 从部署记录的 `startBlock` 开始。
 
-#### Scenario: 首次运行
-- **WHEN** 数据库中没有索引进度
-- **THEN** 索引器从部署记录的 startBlock 开始索引，并在每段成功后保存进度
+#### Scenario: 同段内新建市场的种子日志
+- **WHEN** 某段内既有 `CreateNewMarket`，又有该新市场的种子 `MintSwapV2` 与 ERC-6909 `Transfer`
+- **THEN** 新市场与其种子仓位都被索引
 
 #### Scenario: 中断后续传
-- **WHEN** 索引在某一段写入中途失败
-- **THEN** 该段事务回滚，下次运行从上次成功保存的区块之后继续，不丢失也不重复事件
+- **WHEN** 写入事务失败或函数超时
+- **THEN** 游标不推进，下次从上次成功提交的区块之后继续，不丢失也不重复
 
-### Requirement: 幂等去重
-每条事件 MUST 以（链 ID, 区块号, 日志序号）为唯一键写入；重复处理同一区块范围 MUST 不产生重复记录或重复的派生数据（持仓、成交、累计量）。
+### Requirement: 幂等与有序
+每条事件 MUST 以（链 ID, 交易哈希, 日志序号）为唯一键；派生更新 MUST 按（区块号, 交易序号, 日志序号）顺序应用；重复处理同一范围 MUST 不改变任何派生结果。
 
 #### Scenario: 重复处理同一范围
 - **WHEN** 同一区块范围被处理两次
-- **THEN** 数据库中的事件、成交与持仓与只处理一次时完全一致
+- **THEN** 事件、成交、持仓、价格点、判定历史与只处理一次时完全一致
 
-### Requirement: 派生数据
-索引器 SHALL 从事件派生：市场（题目、结果、开盘/截止时间、状态：交易中/已截止/已判定/已终裁/超时结算）、成交（用户地址取自 KismetBuy/KismetSell，含实付或净回款、协议费、集成费、OT 数量）、用户持仓（按结果的 OT 余额，含 ERC-6909 转账）、价格点（每笔成交后的边际价格或成交均价）、判定历史（含依据链接、改判次数、应急改判、撤销）、争议登记、领奖记录、徽章领取。
+### Requirement: 事件到数据的映射
+索引器 SHALL 按以下口径派生数据：
+- 持仓与供应：**只由** Market 的 ERC-6909 `Transfer` 推导（`from` 或 `to` 为零地址即铸造或销毁），不得再叠加 MintSwap、RedeemSwap 或 ClaimPayout，避免重复计数。
+- 奖池：由 `MintSwapV2` / `RedeemSwapV2` / `ClaimPayout` 中的抵押金额变化推导，并与链上 `totalMarketCap` 定期对账。
+- 用户成交：取 `KismetBuy` / `KismetSell` 中的用户地址、实付或净回款、协议费、集成费与 OT 数量（Market 事件中的 caller 是 Router，不作为用户）。
+- 领奖：`ClaimPayout` 经 Router 发出时 caller 为 Router，领奖人 MUST 由同一交易内"用户 → Router"的 ERC-6909 `Transfer` 关联得到，收款人取 `ClaimPayout` 的 receiver；不得使用 `tx.from`（智能账户交易的 `tx.from` 可能是 bundler）。
+- 判定：Controller `Resolve` 的新答案为 0 表示撤销；同一交易内的 Adaptor `Resolved` / `EmergencyResolved` 提供依据链接与类型；`TimeoutSettled` 与 `Finalise` 合并为超时结算。
+- 争议：取自 FTDisputeRegistry；徽章：取自 KismetBadge `BadgeClaimed`。
+- 治理：索引 `RoleGranted`、`RoleRevoked`、`Upgraded`、`AdminChanged`、ProxyAdmin `OwnershipTransferred`、`DefaultAdminTransferScheduled`、`Paused`/`Unpaused`、`TradeLimitsSet`、`IntegratorConfigSet`、`SetTreasury`、`RouterSet`、`AdaptorSet`、徽章签名者变更等事件，供监控使用（具体事件名以 `contracts/EVENTS.md` 与 ABI 为准）。
 
-#### Scenario: 用户地址来自 Router 事件
-- **WHEN** 用户经 KismetRouter 买入
-- **THEN** 成交记录中的用户为 KismetBuy 事件中的用户地址，而非 Router 地址
+#### Scenario: 经 Router 领奖的归属
+- **WHEN** 用户经 `claimAllSimple` 领奖
+- **THEN** 领奖记录的领奖人为该用户（由同交易内用户到 Router 的 OT 转账关联），而非 Router
 
-#### Scenario: OT 转账更新持仓
-- **WHEN** 用户之间直接转移 OT
-- **THEN** 双方持仓同步更新
+#### Scenario: 撤销判定
+- **WHEN** Controller 发出新答案为 0 的 `Resolve`
+- **THEN** 市场判定状态回到未判定，判定历史记录一次撤销
 
-### Requirement: Arc 确定性终局与 RPC 容错
-索引器 MUST 只处理已出块的区块（Arc 确定性终局，无需重组处理）；对 RPC 瞬时错误（-32601、连接中断、429、超时）MUST 有限次数指数退避重试，超过上限时本轮终止并记录告警，不推进进度。
+### Requirement: 价格点由供应量计算
+价格点 SHALL 由成交后的结果供应量（由 Transfer 推导）按 PowerCurve 的不可变参数离线计算边际价格（与合约 `calMarginalPrice` 同一公式，测试以链上 `simMarginalPrice(supply)` 校验）；MUST NOT 在回补时调用依赖当前状态的视图函数作为历史价格。
 
-#### Scenario: RPC 间歇失败
-- **WHEN** 某段 `eth_getLogs` 第一次返回 -32601，重试后成功
-- **THEN** 该段正常写入，进度推进
+#### Scenario: 回补历史价格
+- **WHEN** 索引器回补一周前的成交
+- **THEN** 价格点等于按当时供应量计算的边际价格
 
-### Requirement: 索引延迟可观测
-系统 SHALL 记录链上最新区块与最后处理区块的差值及最后成功时间，供监控与系统状态接口读取。
+### Requirement: 回执即时入库
+系统 SHALL 提供接口接收交易哈希：服务端从链上读取回执，校验交易成功且涉及 Kismet 合约，然后按与索引器相同的映射、幂等写入该交易的日志（不推进全局游标）；接口 MUST 限流，非 Kismet 交易返回 400。
+
+#### Scenario: 交易后即时可见
+- **WHEN** 前端在买入确认后提交交易哈希
+- **THEN** 该成交与持仓立即出现在读 API 中，之后定时索引再次处理同一日志不产生重复
+
+### Requirement: RPC 容错与延迟可观测
+索引器对 RPC 瞬时错误（-32601、连接中断、429、超时）MUST 有限次数指数退避重试，并支持主备 RPC；超过上限时本轮终止、不推进游标并记录告警。系统 SHALL 记录链上最新区块、最后处理区块与最后成功时间。
 
 #### Scenario: 延迟超过阈值
-- **WHEN** 最后成功索引距今超过 5 分钟
+- **WHEN** 最后成功索引距今超过 45 分钟（调度周期 15 分钟的 3 倍）
 - **THEN** 监控产生"索引延迟"告警

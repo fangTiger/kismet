@@ -1,70 +1,69 @@
 ## Context
 
-合约已在 Arc 测试网发布（`contracts/deployments/5042002.json`），ABI 在 `contracts/abi/`，事件清单在 `contracts/EVENTS.md`。Arc 实测约束：USDC 同时是 18 位原生 gas 与 6 位 ERC-20（`0x3600…0000`）；EIP-1559 交易须显式设置小费；公共 RPC 偶发 -32601、连接中断与 429；确定性终局。高权限（FINALISER、GUARDIAN、DEFAULT_ADMIN 等）归 Safe 2/3，热钱包只持 CREATOR/RESOLVER。团队 1~2 人、零资金，基础设施需尽量托管、免运维。
+合约已在 Arc 测试网发布（`contracts/deployments/5042002.json`，演练部署 `5042002.drill.json`），ABI 在 `contracts/abi/`，事件清单在 `contracts/EVENTS.md`。Arc 实测约束：USDC 同为 18 位原生 gas 与 6 位 ERC-20；EIP-1559 须显式小费；公共 RPC 偶发 -32601、断连、429；确定性终局。高权限归 Safe 2/3，热钱包仅 CREATOR/RESOLVER。团队 1~2 人、**零资金**（用户已确认：Vercel Hobby + Neon Free，15 分钟调度 + 链上直读）。经 Claude 顾问与 Codex 第一轮评审修订。
 
 ## Goals / Non-Goals
 
-**Goals:**
-- 一个可部署到 Vercel 的单体应用承载读 API、定时任务与（后续）前端，链下逻辑放在可复用的 SDK 包中。
-- 索引器幂等、可断点续传、可观测；运营流程（开市、判定、终裁准备）可在后台完成；偿付与权限异常能及时告警。
-- 测试网 XP 与徽章签发可复算、防刷、口径透明。
+**Goals:** 零成本可运行；索引幂等、两阶段、可续传；运营交易不重复、不冲突；判定即时、终裁批量导出、超时自动结算；治理与偿付监控；XP 规则可复算且防刷；接口契约清晰。
 
-**Non-Goals:**
-- 前端页面与钱包接入（add-web-app）。
-- 自动执行 Safe 终裁（服务端不持有 Safe owner 私钥）。
-- 主网部署、代币与空投。
+**Non-Goals:** 分钟级新鲜度（交由链上直读与回执入库弥补）；自动执行 Safe 终裁；主网。
 
 ## Decisions
 
 ### D1：pnpm monorepo
-- `apps/web`：Next.js 16（App Router），承载 `/api/*` 读接口、`/api/cron/*` 定时任务入口、`/admin` 后台（本变更只做后台 API，页面在 add-web-app）。
-- `packages/kismet-sdk`：链配置（Arc 测试网）、从 `contracts/deployments/5042002.json` 与 `contracts/abi/` 生成的类型化地址与 ABI、viem 客户端、交易发送器、金额/时间/位掩码工具。前端复用同一 SDK。
-- 备选：独立 worker 服务（Vercel Daemons/VPS）——被否：多一套运维；当前规模下每分钟调度足够。
+- `apps/web`（Next.js 16 App Router）：`/api/*` 读写接口、`/api/cron/tick` 调度入口、后台 API；前端页面属 add-web-app。
+- `packages/kismet-sdk`：链配置（主备 RPC）、类型化地址与 ABI（由部署记录与 `contracts/abi` 生成，支持发布/演练两套）、viem 客户端、PowerCurve 数学（TS 移植，与链上 `simMarginalPrice` 对拍）、交易签名与发送工具。前端与服务端共用；签名发送模块仅服务端导入。
 
-### D2：数据库 Neon Postgres + Drizzle
-- 经 Vercel Marketplace 开通 Neon（自动注入 `DATABASE_URL`）；ORM 用 Drizzle，迁移用 drizzle-kit。
-- 需要事务（索引段写入 + 进度推进），使用 `@neondatabase/serverless` 的 Pool（WebSocket）配合 `drizzle-orm/neon-serverless`；数据库客户端惰性初始化（避免 `next build` 期无环境变量崩溃）。
-- 测试使用 PGlite（进程内 Postgres），无需网络与 Docker。
+### D2：数据库与锁
+- Neon Free（Vercel Marketplace 开通），Drizzle + drizzle-kit 迁移；测试用 PGlite。
+- 使用 Neon serverless 驱动的 Pool（WebSocket）在**单次请求内**创建并关闭；Node 版本 ≥ 22。
+- **不用会话级 advisory lock**（Neon PgBouncer 为 transaction 模式）：任务互斥用租约表 `job_lock(name, holder, locked_until)`（条件 UPDATE 抢锁，超时可接管）；关键写入段内用 `pg_try_advisory_xact_lock`。
 
-### D3：调度 Vercel Schedules
-- 每分钟：`indexer`、`operations`（开市/判定提交/终裁准备）、`monitor`；每周四 00:00 UTC：`points`。
-- 每个任务开头获取 Postgres advisory lock，防止上一次未结束时重入；任务设最大运行时长并在接近超时时安全退出、保存进度。
-- 定时任务入口校验 Vercel 调度请求凭据，拒绝外部调用。
+### D3：调度（零成本）
+- Vercel Schedules（Hobby，每 15 分钟，存在抖动、可能重叠或重复投递、失败不自动重试）触发 `/api/cron/tick`，鉴权使用 Vercel 调度请求凭据（如 `CRON_SECRET` Bearer，以官方文档为准），按顺序执行：索引 → 运营（开市、超时结算、终裁交易准备）→ 监控；每步有时间预算（总时长 < 270 秒），超时安全退出保存进度。
+- 新鲜度补偿：前端交易确认后调用"回执入库"接口；前端关键数值直接读链（经服务端 RPC 代理以减少 429）。
+- Neon Free 自动休眠可在两次调度之间生效，计算时额度在免费范围内（按 15 分钟频率估算）。
 
-### D4：交易发送器（kismet-sdk）
-- 发送前：检查发送账户 `pending` 与 `latest` nonce 一致（无待确认交易），读取 baseFee，`maxPriorityFeePerGas` 默认 1 gwei，`maxFeePerGas = max(2 × baseFee, 40 gwei)`。
-- 发送记录先写入数据库 `pending_tx`（用途、nonce、calldata、哈希），再广播；重试只针对瞬时错误（-32601、连接中断、TLS EOF、429、超时），重试前先按哈希与 nonce 查回执，已上链则沿用，**绝不重复广播**。
-- 与 `contracts/script/arc-drill.sh`、`safe-exec.sh` 的已验证策略一致。
+### D4：索引
+- 两阶段：先 Controller `CreateNewMarket` 发现新市场，再拉"已知 ∪ 新市场"及固定合约日志；RPC 在事务外，写入事务内重读游标、写事件与派生、推进游标。
+- 唯一键（chainId, txHash, logIndex）；按（block, txIndex, logIndex）有序应用。
+- 持仓只由 ERC-6909 Transfer 推导；领奖人由同交易"用户→Router"Transfer 关联；价格点由供应量经 TS 版 PowerMath 计算；所有派生表可由原始事件全量重建。
 
-### D5：事件解码与派生
-- 以 ABI 解码；成交的用户地址取 KismetBuy/KismetSell；持仓由 Market 的 ERC-6909 Transfer/Mint/Burn 与 Claim 推导；价格点在每笔成交后经 FTLensV2 或 PowerCurve 报价读取（失败时降级为成交均价）。
-- 所有派生表由事件重放得到，可在需要时全量重建。
+### D5：运营交易发送器
+- 签名 → 写 `pending_tx`（业务键唯一、发送地址、nonce、原始交易、哈希）→ 广播；同一发送地址用数据库锁串行；瞬时错误只重发同一原始交易；超时未确认按同 nonce 提价替换（记录替换链）；费用：priority 1 gwei、maxFee = max(2×baseFee, 40 gwei)。
+- 业务键示例：`open:<题目id>`、`resolve:<questionId>:<序号>`、`timeout:<questionId>`。
 
-### D6：后台鉴权
-- 白名单地址（环境变量）+ SIWE 风格签名登录（nonce、域、过期时间），会话写 HttpOnly Cookie；写操作二次确认参数（如判定结果）回显。
+### D6：Safe 终裁导出
+- 用 MultiSendCallOnly v1.4.1（`0x9641d764fc13c8B624c04430C7356C1C7C8102e2`，已确认在 Arc 测试网部署）合并多笔 `finalise`；按当前 Safe nonce 生成 safeTxHash；nonce 或集合变化即失效重生成；后台给出 `safe-exec.sh` 命令模板。
 
-### D7：机密管理
-- 热钱包私钥、徽章签名者私钥、Telegram Token 为 Vercel 敏感环境变量（Production/Preview 分离，Development 不下发真实密钥）；SDK 与日志对含 key 的对象做脱敏。
+### D7：鉴权与审计
+- 后台：ERC-4361 完整校验、nonce 一次性、HttpOnly/Secure/SameSite=Strict 会话、仅 EOA、可撤销；写操作审计表。
+- 用户写接口：EIP-191 用途绑定消息（用途、地址、chainId、nonce、过期）+ nonce 一次性 + 限流（Postgres 计数，零成本）。
+- 机密：热钱包、徽章签名者私钥、Telegram Token 为 Vercel 敏感环境变量，仅 Production；Preview 不下发热钱包私钥。
 
-### D8：积分计算
-- SQL 聚合 + TypeScript 规则函数；规则版本以常量 JSON 记录并写入每周结果；结算幂等（以周为主键覆盖写）。
+### D8：环境
+- Production：发布部署 + 主库；Preview：演练部署 + Neon 分支库，只读运营（不发交易）。由环境变量选择部署记录。
 
-### D9：可观测性
-- 告警表 + 系统状态接口；关键任务用 Vercel Custom Metrics 记录次数、耗时与失败（低基数属性）。
+### D9：积分
+- 规则见 points-engine 规范（FIFO 10 分钟配对、先抵消后封顶、时间加权持有分、邀请加成下一周生效持续 8 周）；规则以版本化常量实现；结算前检查索引水位。
+
+### D10：可观测性与备份
+- 告警表 + 系统状态接口 + 调度心跳；Vercel 运行日志。
+- 备份：题库、邀请、条款同意、审计等不可重建数据由 GitHub Actions（公开仓库免费）每周导出到仓库私有制品或用户指定位置（零成本）；派生数据可由事件重建。
 
 ## Risks / Trade-offs
 
-- [每分钟调度的索引延迟约 1 分钟] → 测试网可接受；前端用系统状态提示数据新鲜度；必要时前端对关键动作做链上直读。
-- [热钱包私钥存于托管环境变量] → 仅 CREATOR/RESOLVER 权限、资金限额、监控余额与异常改判，失陷按 README 应急手册处置。
-- [公共 RPC 不稳定与限流] → 重试、分段、可配置 RPC URL；后续可换专用 RPC。
-- [Neon 冷启动与连接数] → 使用 serverless 驱动与连接池；任务内复用连接。
-- [积分防刷仍可被多地址绕过] → 测试网 XP 无货币价值；规则版本化可调整。
+- [15 分钟调度 + 抖动，列表与历史滞后最多约 30 分钟] → 回执即时入库 + 链上直读关键数值 + 状态接口提示。
+- [调度重叠/重复投递] → 租约锁 + 幂等写入 + 业务键唯一。
+- [热钱包私钥在托管环境] → 仅 CREATOR/RESOLVER、余额监控、改判告警、应急手册。
+- [公共 RPC 不稳定] → 主备 RPC、重试、服务端代理缓存。
+- [积分仍可被多地址刷] → 测试网 XP 无货币价值、规则可调、加成有上限。
 
 ## Migration Plan
 
-全新上线：开通 Neon → 运行迁移 → 部署到 Vercel Preview 验证 → Production；索引器首次运行从 startBlock 回补。回滚：撤回部署；派生数据可由事件重建。
+开通 Neon → 迁移 → Preview（演练部署、只读）验证索引回补与读 API → 确认 Safe 已接受管理员移交 → Production 启用运营交易。回滚：撤回部署；派生数据可重建。
 
 ## Open Questions
 
-- Telegram 告警是否启用（需要 Bot Token 与 Chat ID）。
-- 后台白名单地址（默认使用 Safe owner 之外的运营 EOA，由用户提供或主持人生成）。
+- Telegram 告警是否启用（Bot Token 与 Chat ID）。
+- 后台白名单地址（运营 EOA，由用户提供或主持人生成）。

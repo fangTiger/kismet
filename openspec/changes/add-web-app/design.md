@@ -17,14 +17,18 @@
 - i18n：next-intl（中/英），文案文件集中管理并校验"信息市场"用语。
 
 ### D2：Circle 用户控制钱包
-- 服务端路由：创建 Circle 用户、获取 userToken/encryptionKey、初始化钱包（ARC-TESTNET）、为合约调用创建挑战（contract execution：授权、买入、卖出、领奖、领取徽章）；API Key 仅服务端。
-- 前端：Circle W3S Web SDK 执行挑战（邮箱 OTP / 社交登录 / PIN）。
-- 统一的"交易执行器"接口：同一笔业务（如买入）对外部钱包走 wagmi `writeContract`，对 Circle 钱包走挑战流程，界面状态一致。
-- 设计文档 7.1 的 6 项清单在 W4 前实测并记录到 `apps/web/docs/circle-wallet-findings.md`。
+- **开发前置的最小可行验证**（wallet-access 规范第一条）：EOA 钱包、邮箱 OTP 与社交登录、水龙头注资、USDC 授权 + Router 买入两次合约执行挑战、Arc 20 gwei 费用下限、异步状态、挑战过期恢复、OT 授权与徽章领取；结论决定后续实现。
+- 登录流程：邮箱 OTP 与社交登录采用 deviceId → deviceToken → userToken（官方 Web SDK 流程，邮箱 OTP 需在 Console 配置 SMTP，社交登录需 OAuth client ID 与回调域名）；PIN 流程仅作备选。userToken 有效期约 14 天，可刷新。
+- 钱包类型：EOA（Arc 以 USDC 付 gas，无需 SCA 的代付能力；避免 ERC-1271/6492 签名验证问题）。
+- 服务端路由持有 API Key，为授权、买入、卖出、领奖、领取徽章创建合约执行挑战，并绑定会话钱包、白名单合约与方法；**确认界面保持开启**（满足"用户主动触发、无静默签名"）。
+- 交易状态异步：执行器轮询 Circle 交易状态直至得到链上哈希与回执，再提交回执入库。
+- 统一交易执行器：外部钱包（wagmi 同步回执）与 Circle（挑战 + 异步轮询）对界面暴露同一状态机与业务幂等键。
 
-### D3：报价
-- 买入按金额：先调用 Router/Lens 视图计算可得 OT（与 KismetRouter `buyWithCollateral` 同口径，含集成费扣除），卖出按数量：曲线 `calRedeemValueByOtDelta` 扣两项费用；报价每 5 秒或输入变化刷新；提交时用滑点计算最小值。
-- 限额：读取 Router `tradeLimits()` 与 `cumulativePaid(user, market)`。
+### D3：报价、限额与链上直读
+- 买入按预算：与 KismetRouter `buyWithCollateral` 同口径（预算先扣集成费，费率读 `integratorConfig()`），经 eth_call 调用曲线/Lens 的模拟函数（nonpayable 也可 eth_call）得到 OT（tick 整数倍）与预计实付；卖出按数量（向下取整到 tick）计算净回款；也可用 kismet-sdk 的 TS 版 PowerMath 做即时预估，提交前以链上报价为准。
+- 限额：`tradeLimits()`；单笔最低以预计实付比较；剩余额度 = `maxPerMarket − cumulativePaid(user, market)`。
+- 价格、余额、持仓、额度直接读链，经服务端 RPC 代理（缓存与限流，减少公共 RPC 429）；列表与历史来自读 API。
+- 隐含概率 = 结果边际价格 / 全部结果边际价格之和。
 
 ### D4：交易状态机
 - 状态：待授权 → 授权确认中 → 待交易 → 交易确认中 → 成功/失败；错误码映射为可读原因（滑点、限额、截止、暂停、余额不足、网络错误）；网络瞬时错误自动重试读取回执，不重复广播。
@@ -36,13 +40,15 @@
 - `proxy.ts` 读取地理信息拦截受限国家（配置项）；条款同意记录在本地与服务端（地址 + 时间 + 条款版本）。
 
 ### D7：测试
-- 组件与工具单元测试（Vitest + Testing Library）；Playwright 端到端：本地 anvil（部署合约 + MockUSDC）+ 本地链下服务 + 测试钱包注入（外部钱包路径）；Circle 路径以手动实测清单 + 服务端路由集成测试覆盖。
+- 组件与工具单元测试（Vitest + Testing Library）；Playwright 端到端保留一条主流程：本地 anvil（部署合约 + MockUSDC）+ 本地链下服务 + 注入测试钱包：浏览 → 买入 → 卖出 → 后台判定 → 模拟 Safe 终裁 → 领奖；Circle 路径以前置验证记录 + 服务端路由集成测试 + Preview 手动实测覆盖。
 
 ## Risks / Trade-offs
 
 - [Circle 钱包确认弹窗无法按金额关闭、会话短] → 按实测降级为逐笔确认；外部钱包保留。
 - [Circle 是否支持 Arc 测试网合约执行挑战与 USDC 作 gas 的细节] → W1 先做最小可行验证（创建钱包、转账、一次合约调用），不达标则调整方案并报告用户。
-- [首笔交易需授权 + 交易两步，影响 60 秒目标] → 优化界面引导；评估 Circle 批量挑战能力。
+- [首笔交易需授权 + 交易两步，Router 无 permit] → 界面引导；60 秒指标从钱包已注资开始计时，注资单独统计。
+- [超时结算市场领奖需逐结果授权，Circle 用户多次确认] → 顺序引导与进度提示。
+- [Circle 社交登录回调域名在 Preview 动态域名上可能不可用] → 前置验证中确认，必要时为 Preview 配置固定别名域名。
 - [公共 RPC 不稳定] → 报价失败重试与降级提示；可配置 RPC。
 
 ## Migration Plan

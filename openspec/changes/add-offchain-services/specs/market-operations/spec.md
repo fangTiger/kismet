@@ -1,44 +1,58 @@
 ## ADDED Requirements
 
 ### Requirement: 题库
-系统 SHALL 维护题库：标题（中英）、2~32 个结果名称（中英）、分类、开盘时间、截止时间、判定依据要求、种子 OT 数量与种子支出上限、状态（草稿/待开市/已开市/失败）。题目标题 MUST 在题库内唯一，并与链上 `titleUsed` 保持一致校验。
-
-#### Scenario: 录入题目
-- **WHEN** 运营在后台录入一个 3 结果的题目并设为待开市
-- **THEN** 题库保存该题，状态为待开市
+系统 SHALL 维护题库：链上标题（单一字符串，用于 `createMarket` 与 `titleUsed` 去重）、中英展示标题、2~32 个结果名称（中英）、分类、开盘时间、截止时间、判定依据要求、每结果种子 OT 数量（tick 整数倍）、种子支出上限、状态（草稿/待开市/已开市/失败）。链上标题 MUST 在题库内唯一，并在保存时校验链上 `titleUsed(keccak256(标题))` 为 false。
 
 #### Scenario: 标题重复
-- **WHEN** 录入的标题与题库或链上已用标题重复
+- **WHEN** 录入的链上标题与题库或链上已用标题重复
 - **THEN** 系统拒绝保存并提示
 
 ### Requirement: 按计划开市
-定时任务 SHALL 在题目开盘时间前的可配置提前量内，由热钱包授权 USDC 并经 KismetAdaptor `createMarket` 开市（种子数量与支出上限取自题库），并从回执解析市场地址与 questionId 写回题库；开市交易 MUST 使用显式 EIP-1559 小费，发送前检查热钱包无待确认交易。
+调度任务（每 15 分钟）SHALL 对开盘时间在未来"开市提前量"（默认 2 小时）内的待开市题目，由热钱包按种子支出上限精确授权 USDC 并经 KismetAdaptor `createMarket` 开市，从回执解析市场地址与 questionId 写回题库；余额不足时不发送并告警。
 
 #### Scenario: 到点开市
-- **WHEN** 题目进入开市窗口且热钱包余额充足
+- **WHEN** 待开市题目进入开市提前量窗口且热钱包余额充足
 - **THEN** 链上创建市场，题库记录市场地址、questionId 与交易哈希
 
-#### Scenario: 余额不足
-- **WHEN** 热钱包 USDC 不足以支付种子与 gas
-- **THEN** 不发送交易，题目保持待开市，产生告警
-
-### Requirement: 判定录入与提交
-截止后，运营 SHALL 在后台为市场选择获胜结果并填写依据链接；系统由热钱包提交 `resolve`，记录交易哈希、判定时间与改判次数；改判与撤销 MUST 经后台二次确认，并在改判次数已用尽时禁止撤销（与合约一致）。
+### Requirement: 判定提交（即时）
+后台 SHALL 在运营确认后立即（不等待调度）由热钱包提交 `resolve(questionId, answer, evidenceUri)`；提交前校验已截止、答案为单一获胜结果；改判与撤销需二次确认，改判次数已用尽时禁止撤销（与合约一致）；记录交易哈希、判定时间与争议窗口截止时间。
 
 #### Scenario: 提交判定
-- **WHEN** 运营为已截止市场选择结果 A 并填写依据
-- **THEN** 链上判定成功，市场状态变为已判定，记录依据与争议窗口截止时间
+- **WHEN** 运营为已截止市场选择结果 A、填写依据并确认
+- **THEN** 链上判定成功，市场显示争议窗口截止时间
+
+### Requirement: 超时结算自动化
+调度任务 SHALL 对截止已满 7 天、当前未判定且撤销后已满争议窗口的市场调用 `settleTimeout`（无权限要求，可由热钱包发送）。
+
+#### Scenario: 超时市场被自动结算
+- **WHEN** 某市场截止已满 7 天且从未判定
+- **THEN** 下一次调度时提交 settleTimeout，市场进入超时结算状态
 
 ### Requirement: Safe 终裁交易准备
-争议窗口结束后，系统 SHALL 为每个待终裁市场生成 Safe 交易（目标 KismetAdaptor、`finalise(questionId)` calldata、当前 Safe nonce 下的 safeTxHash），在后台展示并可导出给 Safe owner 离线签名执行；服务端 MUST NOT 持有任何 Safe owner 私钥。执行完成后索引器将市场标记为已终裁。
+系统 SHALL 把所有争议窗口已满、未终裁的市场的 `finalise(questionId)` 合并为一笔 Safe 交易（经 MultiSendCallOnly v1.4.1），按当前 Safe nonce 生成 safeTxHash 与 calldata，在后台展示并提供 `safe-exec.sh` 命令模板；Safe nonce 变化或市场集合变化时 MUST 重新生成；服务端 MUST NOT 持有任何 Safe owner 私钥。
 
-#### Scenario: 生成待签交易
-- **WHEN** 某市场争议窗口已满且未终裁
-- **THEN** 后台显示该市场的 Safe 终裁交易数据与 safeTxHash
+#### Scenario: nonce 变化后重新生成
+- **WHEN** Safe 执行了其他交易使 nonce 改变
+- **THEN** 后台标记旧终裁交易失效并生成新的 safeTxHash
 
-### Requirement: 运营账户安全
-热钱包私钥与徽章签名者私钥 MUST 仅存于服务端加密环境变量；任何接口、日志、错误信息 MUST NOT 输出私钥；后台写操作 MUST 要求白名单钱包签名登录（SIWE 风格，含 nonce 与过期时间）。
+### Requirement: 交易发送器（运营账户）
+运营交易 SHALL 遵循"签名 → 落库 → 广播"：在本地签名后把原始交易与哈希写入 `pending_tx`（含业务键、发送地址、nonce），再广播；同一发送地址的发送 MUST 通过数据库锁串行；瞬时错误时只重发**同一份原始交易**；上一笔同 nonce 交易未确认前 MUST NOT 为同一业务键签发新交易；超时未确认时按同 nonce 提高费用替换并记录。
+
+#### Scenario: 广播后断线
+- **WHEN** 广播后连接中断、未拿到回执
+- **THEN** 下次运行按哈希查询回执，未上链则重发同一原始交易，不产生第二笔交易
+
+#### Scenario: 并发发送
+- **WHEN** 调度任务与后台判定同时需要热钱包发送交易
+- **THEN** 两笔交易按锁串行，nonce 不冲突
+
+### Requirement: 后台鉴权与审计
+后台写接口 MUST 要求白名单 EOA 地址按 ERC-4361（SIWE）登录：校验域名、URI、chainId、签发与过期时间，nonce 服务端保存且一次性使用；会话 Cookie 为 HttpOnly、Secure、SameSite=Strict，可撤销；所有写操作 MUST 写审计表（操作人、操作、参数、交易哈希、时间）。热钱包与徽章签名者私钥 MUST 仅存于服务端加密环境变量，任何接口、日志与错误 MUST NOT 输出私钥。
 
 #### Scenario: 非白名单访问后台
-- **WHEN** 非白名单地址尝试调用后台写接口
+- **WHEN** 非白名单地址调用后台写接口
 - **THEN** 返回 401/403，不执行任何链上操作
+
+#### Scenario: 审计记录
+- **WHEN** 运营提交一次判定
+- **THEN** 审计表记录操作人、市场、答案、依据链接、交易哈希与时间
