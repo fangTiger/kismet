@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { Link } from '../../i18n/navigation';
 import { roundDownToTick } from 'kismet-sdk';
 import {
   formatOt,
@@ -46,10 +47,11 @@ function subscribeMobile(callback: () => void) {
 
 function Risk() {
   const t = useTranslations('Detail');
+  const compliance = useTranslations('Compliance');
   return (
     <p className="risk-copy">
       <Info aria-hidden="true" className="size-4 shrink-0" />
-      {t('risk')}
+      <span>{t('risk')} <Link href="/risk" className="underline">{compliance('risk')}</Link></span>
     </p>
   );
 }

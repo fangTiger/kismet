@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { injectWallet } from './injected-wallet';
+import { continueAfterTerms } from './terms-consent';
 
 const shots = process.env.E2E_SHOT_DIR;
 
@@ -47,9 +48,9 @@ test('Arc 演练钱包查看资产、按资格领取并查看排行榜', async (
     ).toBeVisible({ timeout: 45_000 });
     if (await claim.isVisible()) {
       await claim.click();
-      await expect(region.getByText(/已到账 .* USDC/).first()).toBeVisible({
-        timeout: 90_000,
-      });
+      const received = region.getByText(/已到账 .* USDC/).first();
+      await continueAfterTerms(page, received, 90_000);
+      await expect(received).toBeVisible({ timeout: 90_000 });
       await screenshot('portfolio-02-payout');
     }
   });
@@ -63,6 +64,7 @@ test('Arc 演练钱包查看资产、按资格领取并查看排行榜', async (
     ).toBeVisible({ timeout: 45_000 });
     if (await claim.isVisible()) {
       await claim.click();
+      await continueAfterTerms(page, claimed);
       await expect(claimed).toBeVisible({ timeout: 60_000 });
       await screenshot('portfolio-03-badge');
     }

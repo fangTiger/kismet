@@ -3,6 +3,7 @@ import { ApiError } from '../api/http';
 import { requestIp } from '../api/memory';
 import type { Database } from '../db/client';
 import { takeRateLimit } from '../db/rate-limit';
+import { isRestrictedRegion } from './region';
 
 export interface WritePolicy {
   restrictedCountries?: readonly string[];
@@ -18,26 +19,8 @@ export function writeDeploymentEnabled() {
   );
 }
 
-function configuredCountries() {
-  const configured = (process.env.RESTRICTED_COUNTRIES ?? 'US').trim();
-  if (configured === '') return [];
-  const countries = configured
-    .split(',')
-    .map((value) => value.trim().toUpperCase());
-  if (countries.some((country) => !/^[A-Z]{2}$/.test(country)))
-    throw new RangeError('RESTRICTED_COUNTRIES 必须是逗号分隔的两位国家代码');
-  return countries;
-}
-
 export function checkWritePolicy(request: Request, policy: WritePolicy = {}) {
-  const country = request.headers
-    .get('x-vercel-ip-country')
-    ?.trim()
-    .toUpperCase();
-  if (
-    country &&
-    (policy.restrictedCountries ?? configuredCountries()).includes(country)
-  )
+  if (isRestrictedRegion(request, policy.restrictedCountries))
     throw new ApiError(451, 'restricted_region', '该地区暂不开放写入服务');
   if (policy.canWrite && !policy.canWrite())
     throw new ApiError(403, 'read_only_deployment', '当前部署只开放查询');

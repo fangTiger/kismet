@@ -12,9 +12,13 @@ import { arcRpc } from '../market-rpc';
 import { walletChain } from '../wallet-config';
 import { readTradeHead } from './chain';
 import { TradeFailure, tradeError } from './errors';
+import type { EnsureTermsConsent } from './terms-consent';
 import { createTradeExecutor, type TradeAction } from './executor';
 
-const executors = new WeakMap<Config, ReturnType<typeof createTradeExecutor>>();
+const executors = new WeakMap<Config, {
+  executor: ReturnType<typeof createTradeExecutor>;
+  ensureTerms: EnsureTermsConsent;
+}>();
 const delay = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -113,11 +117,15 @@ async function confirm(hash: Hash, action: TradeAction) {
   throw new TradeFailure('receiptPending');
 }
 
-export function externalTradeExecutor(config: Config) {
+export function externalTradeExecutor(config: Config, ensureTerms: EnsureTermsConsent) {
   const existing = executors.get(config);
-  if (existing) return existing;
+  if (existing) {
+    existing.ensureTerms = ensureTerms;
+    return existing.executor;
+  }
   const executor = createTradeExecutor(async (action) => {
     const from = action.request.account;
+    await entry.ensureTerms(from);
     const tx = encodeTradeAction(action);
     const { fees } = await readTradeHead();
     await arcRpc.call({ ...tx, account: from });
@@ -139,6 +147,7 @@ export function externalTradeExecutor(config: Config) {
       throw error;
     }
   }, confirm);
-  executors.set(config, executor);
+  const entry = { executor, ensureTerms };
+  executors.set(config, entry);
   return executor;
 }

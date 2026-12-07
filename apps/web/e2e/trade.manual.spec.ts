@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { isAddress } from 'viem';
 import { injectWallet } from './injected-wallet';
+import { continueAfterTerms } from './terms-consent';
 
 const market = process.env.E2E_MARKET;
 const budget = process.env.E2E_BUY_USDC;
@@ -65,14 +66,16 @@ test('Arc 演练钱包买入后卖出 1 OT', async ({ page }) => {
     await expect(executable).toBeVisible({ timeout: 45_000 });
     if (await approval.isVisible()) {
       await approval.click();
-      await expect(page.getByText(/授权成功/)).toBeVisible({ timeout: 45_000 });
+      const approved = page.getByText(/授权成功/);
+      await continueAfterTerms(page, approved, 45_000);
+      await expect(approved).toBeVisible({ timeout: 45_000 });
       await screenshot(side === 'buy' ? '03-buy-approval' : '06-sell-approval');
     }
     await expect(submit).toBeEnabled({ timeout: 45_000 });
     await submit.click();
-    await expect(page.getByText('交易成功', { exact: true })).toBeVisible({
-      timeout: 60_000,
-    });
+    const succeeded = page.getByText('交易成功', { exact: true });
+    await continueAfterTerms(page, succeeded);
+    await expect(succeeded).toBeVisible({ timeout: 60_000 });
   }
 
   await test.step('买入并等待确认', async () => {

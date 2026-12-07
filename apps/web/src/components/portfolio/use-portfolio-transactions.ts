@@ -16,6 +16,7 @@ import {
 import { postUser, UserApiError } from '../../lib/portfolio/user-api';
 import { TradeFailure, tradeError } from '../../lib/trade/errors';
 import type { TradeReceipt, TradeStage } from '../../lib/trade/executor';
+import { useTermsGate } from '../compliance/terms-gate';
 import { externalTradeExecutor } from '../../lib/trade/external';
 import { indexTradeReceipt } from '../../lib/trade/index-receipt';
 import {
@@ -40,7 +41,7 @@ export function usePortfolioTransactions(
   account: Address,
   deployment: PortfolioDeployment,
 ) {
-  const executor = externalTradeExecutor(useConfig());
+  const executor = externalTradeExecutor(useConfig(), useTermsGate());
   const queryClient = useQueryClient();
   const locked = useRef(false);
   const minBlock = useRef(0n);

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { and, eq, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import {
+  maxResolutionCorrections,
   resolutionConfirmationSchema,
   resolutionInputSchema,
 } from 'kismet-api';
@@ -25,11 +26,15 @@ import {
 } from 'viem';
 import type { z } from 'zod';
 import type { Database } from '../db/client';
+import { createDbTransactionSenderPersistence } from '../db/transaction-sender';
 import {
   auditLog,
+  markets,
+  outcomes,
   pendingTx,
   questionBank,
   questions,
+  resolutions,
   transactionAttempts,
 } from '../db/schema';
 import { OperationError } from './errors';
@@ -37,7 +42,7 @@ import { approvalKey, openKey, type BankQuestion } from './questions';
 import type { OperationsSender, ReportAlert } from './sender';
 
 const TIMEOUT_SECONDS = 7n * 86_400n;
-const MAX_CORRECTIONS = 3n;
+const MAX_CORRECTIONS = BigInt(maxResolutionCorrections);
 const MAX_RESOLUTION_RECEIPT_WAIT_MS = 8_000;
 export type ResolutionInput = z.output<typeof resolutionInputSchema>;
 export type ResolutionConfirmation = z.output<
@@ -149,7 +154,8 @@ export function createMarketOperations({
   resolutionReceiptWaitMs = MAX_RESOLUTION_RECEIPT_WAIT_MS,
 }: {
   db: Database;
-  rpc: Pick<PublicClient, 'getBlock' | 'readContract' | 'simulateContract'>;
+  rpc: Pick<PublicClient, 'getBlock' | 'readContract' | 'simulateContract'> &
+    Partial<Pick<PublicClient, 'getTransactionReceipt'>>;
   chainId: number;
   addresses: { adaptor: Address; controller: Address; curve: Address };
   collateral: Address;
@@ -181,8 +187,12 @@ export function createMarketOperations({
     return sender;
   }
 
-  async function readState(questionId: Hash): Promise<ResolutionState> {
-    const block = await rpc.getBlock();
+  async function readState(
+    questionId: Hash,
+    atBlock?: { number: bigint; timestamp: bigint },
+    window?: bigint,
+  ): Promise<ResolutionState> {
+    const block = atBlock ?? await rpc.getBlock();
     const at = { args: [questionId], blockNumber: block.number } as const;
     const [
       end,
@@ -209,7 +219,7 @@ export function createMarketOperations({
       rpc.readContract({ ...adaptor, ...at, functionName: 'resolvedAt' }),
       rpc.readContract({ ...adaptor, ...at, functionName: 'lastUnresolvedAt' }),
       rpc.readContract({ ...adaptor, ...at, functionName: 'correctionCount' }),
-      rpc.readContract({
+      window ?? rpc.readContract({
         ...adaptor,
         blockNumber: block.number,
         functionName: 'DISPUTE_WINDOW',
@@ -618,6 +628,116 @@ export function createMarketOperations({
     }
   }
 
+  function resolutionResult(
+    record: PendingTransaction,
+    fields: Awaited<ReturnType<typeof readResolutionReceiptFields>>,
+  ) {
+    return {
+      status: record.status === 'confirmed' && !fields ? ('pending' as const) : record.status,
+      txHash: transactionHash(record),
+      resolvedAt: fields?.resolvedAt ?? null,
+      disputeWindowEndsAt: fields?.disputeWindowEndsAt ?? null,
+    };
+  }
+
+  async function getResolutionStatus(questionId: Hash, fingerprint: Hash) {
+    const [audit] = await db.select().from(auditLog).where(and(
+      eq(auditLog.chainId, chainId),
+      inArray(auditLog.action, ['market.resolve', 'market.unresolve']),
+      sql`${auditLog.params}->>'questionId' = ${questionId}`,
+      sql`${auditLog.params}->>'fingerprint' = ${fingerprint}`,
+    )).limit(1);
+    if (!audit) throw new OperationError(404, '未找到此判定记录');
+    const { store } = createDbTransactionSenderPersistence(db, chainId);
+    let record = await store.findByBusinessKey(String(audit.params.businessKey));
+    if (!record)
+      return { status: 'pending' as const, txHash: audit.txHash, resolvedAt: null, disputeWindowEndsAt: null };
+
+    if (record.status === 'pending' && rpc.getTransactionReceipt) {
+      // 查询回执不广播、不替换交易，也不写入运营发送器状态。
+      const attempts = [...record.attempts].reverse();
+      for (const { hash } of attempts) {
+        const receipt = await rpc.getTransactionReceipt({ hash }).catch(() => undefined);
+        if (!receipt) continue;
+        record = { ...record, receipt, status: receipt.status === 'success' ? 'confirmed' : 'reverted' };
+        break;
+      }
+    }
+    const fields = await readResolutionReceiptFields(record, audit, Date.now() + MAX_RESOLUTION_RECEIPT_WAIT_MS);
+    return resolutionResult(record, fields);
+  }
+
+  async function listResolutions() {
+    const block = await rpc.getBlock();
+    const candidates = await db.select({
+      id: questions.questionId,
+      market: markets.market,
+      title: questions.title,
+      localizedTitle: questionBank.title,
+      localizedOutcomes: questionBank.outcomes,
+    }).from(questions).innerJoin(markets, and(
+      eq(markets.chainId, questions.chainId),
+      eq(markets.questionId, questions.questionId),
+    )).leftJoin(questionBank, eq(questionBank.market, markets.market)).where(and(
+      eq(questions.chainId, chainId),
+      eq(questions.oracle, adaptor.address.toLowerCase() as Address),
+      inArray(questions.status, ['unresolved', 'resolved']),
+      lte(questions.timestampEnd, block.timestamp),
+    )).orderBy(questions.timestampEnd, markets.market);
+    if (!candidates.length) return [];
+
+    const ids = [...new Set(candidates.map(({ id }) => id))];
+    const [names, evidenceRows, window] = await Promise.all([
+      db.select().from(outcomes).where(and(
+        eq(outcomes.chainId, chainId), inArray(outcomes.questionId, ids),
+      )).orderBy(outcomes.tokenId),
+      db.selectDistinctOn([resolutions.questionId, resolutions.answer], {
+        id: resolutions.questionId, answer: resolutions.answer, uri: resolutions.evidenceUri,
+      }).from(resolutions).where(and(
+        eq(resolutions.chainId, chainId), inArray(resolutions.questionId, ids),
+        inArray(resolutions.kind, ['resolve', 'emergency']),
+      )).orderBy(resolutions.questionId, resolutions.answer,
+        desc(resolutions.blockNumber), desc(resolutions.transactionIndex), desc(resolutions.logIndex)),
+      rpc.readContract({ ...adaptor, blockNumber: block.number, functionName: 'DISPUTE_WINDOW' }),
+    ]);
+
+    const namesByQuestion = new Map<Hash, typeof names>();
+    for (const name of names) {
+      const existing = namesByQuestion.get(name.questionId) ?? [];
+      existing.push(name);
+      namesByQuestion.set(name.questionId, existing);
+    }
+    const evidence = new Map(evidenceRows.map(({ id, answer, uri }) => [`${id}:${answer}`, uri]));
+    const states = new Map<Hash, ResolutionState>();
+    for (let index = 0; index < ids.length; index += 6) {
+      await Promise.all(ids.slice(index, index + 6).map(async (id) => {
+        states.set(id, await readState(id, block, window));
+      }));
+    }
+
+    return candidates.flatMap(({ id, market, title, localizedTitle, localizedOutcomes }) => {
+      const state = states.get(id)!;
+      if (state.finalised || state.timestamp < state.end) return [];
+      const endsAt = state.answer === 0n ? null : state.resolvedAt + state.disputeWindow;
+      const status = endsAt === null ? 'awaiting_resolution' as const
+        : state.timestamp < endsAt ? 'dispute' as const : 'awaiting_finalisation' as const;
+      return [{
+        questionId: id,
+        market,
+        title: localizedTitle ?? { zh: title, en: title },
+        outcomes: (namesByQuestion.get(id) ?? []).map(({ tokenId, name }, index) => ({
+          answer: tokenId.toString(),
+          name: localizedOutcomes?.[index] ?? { zh: name, en: name },
+        })),
+        status,
+        currentAnswer: state.answer.toString(),
+        correctionsUsed: Number(state.correctionCount),
+        disputeWindowEndsAt: endsAt?.toString() ?? null,
+        evidenceUri: evidence.get(`${id}:${state.answer}`) ?? null,
+      }];
+    });
+  }
+
   async function updateResolutionAudit(
     record: PendingTransaction,
     audit: typeof auditLog.$inferSelect,
@@ -649,15 +769,7 @@ export function createMarketOperations({
           .where(eq(auditLog.id, audit.id));
       });
     }
-    return {
-      status:
-        record.status === 'confirmed' && !fields
-          ? ('pending' as const)
-          : record.status,
-      txHash,
-      resolvedAt: fields?.resolvedAt ?? null,
-      disputeWindowEndsAt: fields?.disputeWindowEndsAt ?? null,
-    };
+    return resolutionResult(record, fields);
   }
 
   async function reconcileResolutionAudits() {
@@ -706,6 +818,8 @@ export function createMarketOperations({
   }
 
   return {
+    listResolutions,
+    getResolutionStatus,
     runOpenMarkets,
     runTimeoutSettlements,
     reconcileResolutionAudits,

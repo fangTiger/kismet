@@ -28,8 +28,10 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | `HOT_WALLET_PRIVATE_KEY` | 是 | 发布钱包，Safe 接受移交后配置 | 独立演练钱包，限本分支 | 留空 |
 | `BADGE_SIGNER_PRIVATE_KEY` | 是 | 发布签名者 | 独立演练签名者，限本分支 | 留空 |
 | `FINALISER_SAFE_ADDRESS` | 否 | 发布终裁 Safe | 演练终裁 Safe | 可沿用 Preview 配置 |
-| `RESTRICTED_COUNTRIES` | 否 | 逗号分隔国家代码，默认 `US` | 同口径 | 同口径 |
-| `TERMS_VERSION`、`TERMS_CONTENT_HASH` | 否 | 当前官方条款版本及 `0x` 开头的 32 字节内容哈希，缺任一值时拒绝条款同意 | 配置当前演练条款 | 与演练读口径一致 |
+| `RESTRICTED_COUNTRIES` | 否 | 逗号分隔国家代码，默认 `US`，空值允许所有地区 | 同口径 | 同口径 |
+| `TRUST_PROXY` | 否 | Vercel 自动信任平台地理头，本地可信反代可用 `true` 启用 | 同口径 | 本地默认关闭 |
+| `RESTRICT_READS` | 否 | 默认拦截受限地区的全部页面，`false` 允许条款、风险提示、排行榜页面。读 API 保持可用 | 同口径 | 同口径 |
+| `TERMS_VERSION`、`TERMS_CONTENT_HASH` | 否 | 同时未配置时使用仓库正文派生值。若覆盖须同时配置，版本或哈希不一致时服务端记录告警，页面暂停签署 | 同口径 | 同口径 |
 | `ADMIN_SIWE_URI` | 否 | 后台实际访问的 HTTPS URI | 演练后台固定的 HTTPS URI | 留空 |
 | `ADMIN_ALLOWED_ADDRESSES` | 否 | 逗号分隔的运营 EOA 白名单 | 演练 EOA 白名单 | 留空 |
 | `ARC_TESTNET_RPC_URL`、`ARC_TESTNET_FALLBACK_RPC_URL` | 含凭据时是 | 可选主备 RPC，主地址默认 Arc 公共 RPC | 可选独立配额 | 公共 RPC 或单独的读配额 |
@@ -69,7 +71,7 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | 服务和调度 | `DATABASE_URL` 指向 Development Neon，`KISMET_DEPLOYMENT=drill`，`CRON_SECRET` 用本地演练凭据 |
 | 后台登录 | `ADMIN_SIWE_URI=https://localhost:3001`，`ADMIN_ALLOWED_ADDRESSES` 包含本地后台账号 EOA |
 | 链上运营和徽章 | `HOT_WALLET_PRIVATE_KEY`、`BADGE_SIGNER_PRIVATE_KEY` 使用链上已授权的演练密钥。若演练终裁 Safe 与部署记录不同，设置 `FINALISER_SAFE_ADDRESS` |
-| 条款和 RPC | 设置 `TERMS_VERSION`、`TERMS_CONTENT_HASH`，脚本与服务端使用相同值。可选 `ARC_RPC_URL`、`ARC_RPC_FALLBACK_URL`，主地址默认 Arc 公共 RPC |
+| 条款和 RPC | 调用本地端到端脚本时设置 `TERMS_VERSION`、`TERMS_CONTENT_HASH`，与服务端使用相同值。可选 `ARC_RPC_URL`、`ARC_RPC_FALLBACK_URL`，主地址默认 Arc 公共 RPC |
 | 脚本账号 | `E2E_ADMIN_KEY` 对应后台白名单 EOA，`E2E_USER_KEY` 对应尚无交易的演练账号，`DRILL_TRADER_PRIVATE_KEY` 对应已有索引成交的演练账号。可选 `E2E_BASE`，默认 `https://localhost:3001` |
 
 后台 SIWE 要求 HTTPS。本机启动进程时取消 `VERCEL_ENV` 设置，使本地后台和调度可用。以下命令从仓库根目录运行。
@@ -80,7 +82,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 7 \
   -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
   -keyout "$cert_dir/localhost-key.pem" -out "$cert_dir/localhost.pem"
 
-env -u VERCEL_ENV ADMIN_SIWE_URI=https://localhost:3001 \
+env -u VERCEL_ENV TRUST_PROXY=true ADMIN_SIWE_URI=https://localhost:3001 \
   pnpm --filter web dev --experimental-https \
   --experimental-https-key "$cert_dir/localhost-key.pem" \
   --experimental-https-cert "$cert_dir/localhost.pem" -p 3001
@@ -95,6 +97,12 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 node --experimental-strip-types apps/web/scripts/
 ```
 
 `NODE_TLS_REJECT_UNAUTHORIZED=0` 只为本地单次脚本进程接受自签证书。脚本检查后台 SIWE、用户签名写入、RPC 代理和读接口，失败后继续运行后续独立分组，最后汇总检查结果。
+
+## 条款正文与后台演练
+
+`content/terms/v1.zh.md` 与 `content/terms/v1.en.md` 是条款正文。版本取中文文件名的 `.zh.md` 前缀。分别移除两份正文开头的 UTF-8 BOM，将换行统一为 LF，做 Unicode NFC 规范化并去掉首尾空白。对 `JSON.stringify([中文正文, 英文正文])` 的 UTF-8 字节计算 Keccak-256。发布正文变更时同步更新文件版本，同一版本的签名覆盖中英两份正文。
+
+`/[locale]/admin` 使用本站发出的 ERC-4361 消息登录。本地通过 HTTPS 访问后，可用 `E2E_BASE_URL`、`E2E_ADMIN_PRIVATE_KEY`、`E2E_RPC_URL` 和 `E2E_SHOT_DIR` 运行 `pnpm --filter web exec playwright test admin.manual.spec.ts`，依次截取题库、判定、终裁、告警和偿付面板。只有显式设置 `E2E_ADMIN_WRITE=1` 才会创建一条供检查的演练草稿。
 
 ## 调度与数据新鲜度
 

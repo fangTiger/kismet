@@ -18,6 +18,8 @@ type Operations = Pick<
   | 'getQuestion'
   | 'saveQuestion'
   | 'deleteQuestion'
+  | 'listResolutions'
+  | 'getResolutionStatus'
   | 'previewResolution'
   | 'submitResolution'
   | 'exportFinalisations'
@@ -115,6 +117,25 @@ export function createAdminOperationHandlers(
           deleted: true,
         });
       });
+    },
+
+    listResolutions(request: Request) {
+      return execute(request, async ({ db }) => {
+        const items = await loadOperations(db).listResolutions();
+        return adminJson(adminEndpoints.resolutions.response, { items });
+      }, { readOnly: true });
+    },
+
+    resolutionStatus(request: Request) {
+      return execute(request, async ({ db }) => {
+        const query = adminEndpoints.resolutionStatus.query.safeParse(
+          Object.fromEntries(new URL(request.url).searchParams),
+        );
+        if (!query.success) return adminError(400, '判定状态查询参数无效');
+        const { questionId, fingerprint } = query.data;
+        return adminJson(adminEndpoints.resolutionStatus.response,
+          await loadOperations(db).getResolutionStatus(questionId, fingerprint));
+      }, { readOnly: true });
     },
 
     previewResolution(request: Request) {

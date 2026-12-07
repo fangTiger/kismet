@@ -99,6 +99,46 @@ const resolutionPreview = z.object({
   confirmation: resolutionConfirmationSchema,
 });
 
+export const maxResolutionCorrections = 3;
+
+const resolutionResult = z.object({
+  status: z.enum(['pending', 'confirmed', 'reverted', 'superseded_external']),
+  txHash: hashSchema.nullable(),
+  resolvedAt: uintString.nullable(),
+  disputeWindowEndsAt: uintString.nullable(),
+});
+
+const resolutionMarket = z.object({
+  questionId: hashSchema,
+  market: address,
+  title: localized,
+  outcomes: z.array(z.object({ answer: uintString, name: localized })),
+  status: z.enum(['awaiting_resolution', 'dispute', 'awaiting_finalisation']),
+  currentAnswer: uintString,
+  correctionsUsed: z.int().nonnegative(),
+  disputeWindowEndsAt: uintString.nullable(),
+  evidenceUri: z.string().nullable(),
+});
+
+const solvencyItem = z
+  .object({
+    market: address,
+    balance: uintString.nullable(),
+    totalMarketCap: uintString.nullable(),
+    difference: z
+      .string()
+      .regex(/^-?(0|[1-9]\d*)$/)
+      .nullable(),
+  })
+  .refine(({ balance, totalMarketCap, difference }) =>
+    balance === null || totalMarketCap === null || difference === null
+      ? balance === null && totalMarketCap === null && difference === null
+      : /^\d+$/.test(balance) &&
+        /^\d+$/.test(totalMarketCap) &&
+        /^-?\d+$/.test(difference) &&
+        BigInt(balance) - BigInt(totalMarketCap) === BigInt(difference),
+  );
+
 const safeTransaction = z.object({
   safe: address,
   questionIds: z.array(hashSchema).min(1).max(10),
@@ -221,11 +261,26 @@ export const adminEndpoints = {
       input: resolutionInputSchema,
       confirmation: resolutionConfirmationSchema,
     }),
+    response: resolutionResult,
+  },
+  resolutions: {
+    path: '/api/admin/resolutions',
+    method: 'get',
+    response: z.object({ items: z.array(resolutionMarket) }),
+  },
+  resolutionStatus: {
+    path: '/api/admin/resolutions/status',
+    method: 'get',
+    query: z.object({ questionId: hashSchema, fingerprint: hashSchema }),
+    response: resolutionResult,
+    errors: [400, 401, 403, 404, 503],
+  },
+  solvency: {
+    path: '/api/admin/solvency',
+    method: 'get',
     response: z.object({
-      status: z.enum(['pending', 'confirmed', 'reverted', 'superseded_external']),
-      txHash: hashSchema.nullable(),
-      resolvedAt: uintString.nullable(),
-      disputeWindowEndsAt: uintString.nullable(),
+      blockNumber: uintString.nullable(),
+      items: z.array(solvencyItem),
     }),
   },
   finalisations: {

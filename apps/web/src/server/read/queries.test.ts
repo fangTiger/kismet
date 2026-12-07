@@ -1,3 +1,4 @@
+import { readPublishedTerms } from '../users/terms';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   getDeployment,
@@ -549,8 +550,7 @@ describe('读 API 数据查询', () => {
   });
 
   it('getTerms 在官方条款更新后返回尚未同意新版本', async () => {
-    const version = 'v1';
-    const contentHash = hash(81);
+    const { version, contentHash } = readPublishedTerms();
     await db.insert(termsConsents).values({
       chainId,
       address: user,

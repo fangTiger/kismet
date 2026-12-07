@@ -1,6 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { createArcTestnet } from 'kismet-sdk';
+import { classifyRpcError } from 'kismet-sdk/server';
 import {
   createPublicClient,
   createWalletClient,
@@ -37,8 +39,33 @@ const readMethods = new Set([
   'eth_syncing',
 ]);
 
-export async function injectWallet(page: Page) {
-  const key = process.env.E2E_WALLET_PRIVATE_KEY;
+export async function sendWithNonceRetry(
+  pendingNonce: () => Promise<number>,
+  send: (nonce: number) => Promise<Hex>,
+  backoff: (ms: number) => Promise<unknown> = delay,
+) {
+  try {
+    const nonce = await pendingNonce();
+    for (let retry = 0; ; retry++) {
+      try {
+        return await send(nonce);
+      } catch (error) {
+        const kind = classifyRpcError(error);
+        if (retry >= 3 || (kind !== 'transient' && kind !== 'rate-limit'))
+          throw error;
+        await backoff(500 * 2 ** retry);
+        if ((await pendingNonce()) !== nonce) throw error;
+      }
+    }
+  } catch {
+    throw new Error('测试钱包 RPC 请求失败。');
+  }
+}
+
+export async function injectWallet(
+  page: Page,
+  key = process.env.E2E_WALLET_PRIVATE_KEY,
+) {
   const rpc = process.env.E2E_RPC_URL;
   if (!key || !isHash(key) || !rpc)
     throw new Error('需要有效的 E2E 钱包私钥和 RPC 环境变量。');
@@ -118,14 +145,38 @@ export async function injectWallet(page: Page) {
               value === undefined ? undefined : BigInt(value);
             const data = tx.data ?? tx.input ?? '0x';
             if (!isHex(data)) break;
-            const hash = await wallet.sendTransaction({
-              to: getAddress(tx.to),
-              data,
-              value: quantity(tx.value),
-              gas: quantity(tx.gas),
-              maxFeePerGas: quantity(tx.maxFeePerGas),
-              maxPriorityFeePerGas: quantity(tx.maxPriorityFeePerGas),
-            });
+            const to = getAddress(tx.to);
+            let raw: Hex | undefined;
+            const hash = await sendWithNonceRetry(
+              () =>
+                publicClient.getTransactionCount({
+                  address: account.address,
+                  blockTag: 'pending',
+                }),
+              async (nonce) => {
+                // 首次准备并签名，重试时重发相同的原始交易。
+                if (!raw) {
+                  const prepared = await wallet.prepareTransactionRequest({
+                    type: 'eip1559',
+                    to,
+                    data,
+                    nonce,
+                    value: quantity(tx.value),
+                    gas: quantity(tx.gas),
+                    maxFeePerGas: quantity(tx.maxFeePerGas),
+                    maxPriorityFeePerGas: quantity(tx.maxPriorityFeePerGas),
+                  });
+                  raw = await account.signTransaction({
+                    ...prepared,
+                    type: 'eip1559',
+                    chainId: chain.id,
+                  });
+                }
+                return wallet.sendRawTransaction({
+                  serializedTransaction: raw,
+                });
+              },
+            );
             return { result: hash };
           }
           case 'personal_sign': {

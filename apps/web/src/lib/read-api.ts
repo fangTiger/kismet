@@ -50,7 +50,7 @@ export async function readApi<Name extends ReadName>(
     if (value !== undefined) search.set(key, String(value));
   }
   const keys = params as { address?: string; market?: string } | undefined;
-  const block = endpoint.path.startsWith('/api/users/') && keys?.address
+  const block = name !== 'userTerms' && endpoint.path.startsWith('/api/users/') && keys?.address
     ? userMinBlocks.get(keys.address.toLowerCase())
     : (name === 'priceHistory' || name === 'marketTrades') && keys?.market
       ? marketMinBlocks.get(keys.market.toLowerCase())
@@ -61,6 +61,7 @@ export async function readApi<Name extends ReadName>(
   const url = search.size ? `${path}?${search}` : path;
   const response = await fetch(url, {
     signal,
+    ...(name === 'userTerms' && { cache: 'no-store' as const }),
     headers: { Accept: 'application/json' },
   });
   if (!response.ok) {

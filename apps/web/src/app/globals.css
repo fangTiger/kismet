@@ -1354,3 +1354,263 @@ select {
   border-radius: 6px;
   background: var(--subtle);
 }
+
+.legal-document {
+  display: grid;
+  gap: 1rem;
+  max-width: 48rem;
+  margin-inline: auto;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  overflow-wrap: anywhere;
+}
+
+.legal-document h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  font-weight: 700;
+}
+
+.legal-document h2 {
+  margin-top: 0.5rem;
+  font-size: 1.2rem;
+  font-weight: 650;
+}
+
+.consent-overlay {
+  z-index: 89;
+}
+
+.consent-dialog {
+  position: fixed;
+  z-index: 90;
+  inset: 50% auto auto 50%;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem;
+}
+
+.admin-console {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.admin-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.admin-console h1 {
+  font-size: clamp(1.8rem, 5vw, 2.5rem);
+  font-weight: 700;
+}
+
+.admin-console h2 {
+  font-size: 1.2rem;
+  font-weight: 680;
+}
+
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-nav a {
+  padding: 0.65rem 0.85rem;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  font-size: 0.9rem;
+}
+
+.admin-nav a[aria-current="page"] {
+  color: var(--foreground);
+  border-color: var(--primary);
+  font-weight: 650;
+}
+
+.admin-section {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.admin-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 0.875rem;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.admin-table thead th,
+.admin-table small,
+.admin-confirmation dt,
+.admin-decision-summary dt {
+  color: var(--muted);
+}
+
+.admin-table small {
+  display: block;
+  margin-top: 0.2rem;
+}
+
+.admin-priority {
+  background: color-mix(in srgb, #e78425 18%, var(--panel));
+}
+
+.admin-feedback {
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-feedback[role="alert"] {
+  border-inline-start: 3px solid #bd5624;
+}
+
+.admin-editor,
+.admin-outcomes,
+.admin-decision-group {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.admin-form-grid {
+  display: grid;
+  min-width: 0;
+  gap: 0.8rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.admin-wide {
+  grid-column: 1 / -1;
+}
+
+.admin-outcome-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.admin-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.admin-filter {
+  max-width: 15rem;
+}
+
+.admin-field :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.65rem;
+  color: var(--foreground);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  font-weight: 400;
+}
+
+.admin-field [aria-invalid="true"] {
+  border-color: #bd5624;
+}
+
+.admin-question-preview {
+  max-width: 30rem;
+  min-height: auto;
+  overflow-wrap: anywhere;
+}
+
+.admin-decision-group {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+
+.admin-decision {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-decision-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  font-size: 0.875rem;
+}
+
+.admin-confirmation {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-confirmation dd {
+  margin-bottom: 0.35rem;
+}
+
+.admin-safe,
+.admin-copy-row dd {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.admin-copy-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.25fr) 1fr;
+  gap: 0.5rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-copy-row dd {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.admin-copy-row code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow-y: auto;
+  user-select: all;
+}
+
+@media (max-width: 550px) {
+  .admin-form-grid,
+  .admin-copy-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

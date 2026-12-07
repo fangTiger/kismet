@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
+import type { Address } from 'viem';
 import { useAccount } from 'wagmi';
 import { readApi } from '../../lib/read-api';
 import { Select } from '../ui/select';
@@ -12,11 +13,18 @@ const scopes = ['current', 'settled', 'total'] as const;
 type Scope = (typeof scopes)[number];
 
 export function Leaderboard() {
+  const wallet = useAccount();
+  return (
+    <LeaderboardTable
+      viewer={wallet.isConnected ? wallet.address : undefined}
+    />
+  );
+}
+
+export function LeaderboardTable({ viewer }: { viewer?: Address }) {
   const t = useTranslations('Leaderboard');
   const portfolio = useTranslations('Portfolio');
   const locale = useLocale();
-  const wallet = useAccount();
-  const viewer = wallet.isConnected ? wallet.address : undefined;
   const [scope, setScope] = useState<Scope>('current');
   const [selectedWeek, setSelectedWeek] = useState('');
   const current = useQuery({

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { hasLocale, NextIntlClientProvider } from 'next-intl';
 import {
@@ -8,6 +8,12 @@ import {
   setRequestLocale,
 } from 'next-intl/server';
 import type { ReactNode } from 'react';
+import { TermsGate } from '../../components/compliance/terms-gate';
+import { isRestrictedRegion } from '../../server/users/region';
+import {
+  readOfficialTerms,
+  readPublishedTerms,
+} from '../../server/users/terms';
 import { DataProvider } from '../../components/data-provider';
 import { Freshness } from '../../components/freshness';
 import { SiteFooter } from '../../components/site-footer';
@@ -43,13 +49,40 @@ export default async function LocaleLayout({
   const { locale } = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const [t, messages, cookieStore] = await Promise.all([
+  const [t, messages, cookieStore, requestHeaders] = await Promise.all([
     getTranslations('Site'),
     getMessages(),
     cookies(),
+    headers(),
   ]);
   const wagmiCookie = cookieStore.get('wagmi.store');
   const theme = resolveTheme(cookieStore.get(themeCookie)?.value);
+
+  if (isRestrictedRegion({ headers: requestHeaders })) {
+    return (
+      <html lang={locale} data-theme={theme}>
+        <body>
+          <NextIntlClientProvider
+            locale={locale}
+            messages={messages}
+            timeZone="UTC"
+          >
+            <DataProvider>
+              <main className="shell main-content">{children}</main>
+            </DataProvider>
+          </NextIntlClientProvider>
+        </body>
+      </html>
+    );
+  }
+
+  const published = readPublishedTerms();
+  const official = readOfficialTerms();
+  const terms =
+    official?.version === published.version &&
+    official.contentHash === published.contentHash
+      ? official
+      : undefined;
 
   return (
     <html lang={locale satisfies Locale} data-theme={theme}>
@@ -63,15 +96,17 @@ export default async function LocaleLayout({
             <WalletProvider
               cookie={wagmiCookie && `wagmi.store=${wagmiCookie.value}`}
             >
-              <a href="#main-content" className="skip-link">
-                {t('skip')}
-              </a>
-              <SiteNavigation initialTheme={theme} />
-              <main id="main-content" className="shell main-content">
-                <Freshness />
-                {children}
-              </main>
-              <SiteFooter />
+              <TermsGate official={terms}>
+                <a href="#main-content" className="skip-link">
+                  {t('skip')}
+                </a>
+                <SiteNavigation initialTheme={theme} />
+                <main id="main-content" className="shell main-content">
+                  <Freshness />
+                  {children}
+                </main>
+                <SiteFooter />
+              </TermsGate>
             </WalletProvider>
           </DataProvider>
         </NextIntlClientProvider>

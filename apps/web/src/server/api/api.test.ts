@@ -89,6 +89,17 @@ describe('公共 API 基础设施', () => {
     );
   });
 
+  it('禁用缓存时不允许边缘节点重放过期的用户状态', async () => {
+    const get = createReadHandler(endpoint, async () => ({ result: 'fresh' }), {
+      withDb: (task) => task(fixture.db),
+      chainId: () => chainId,
+      cacheSeconds: 0,
+    });
+    const result = await get(new Request('https://api.test/test'));
+    expect(result.status).toBe(200);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('拒绝使用同链另一套部署的游标满足 minBlock', async () => {
     const { get, work } = readRoute(
       () => true,

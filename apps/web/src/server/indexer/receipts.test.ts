@@ -258,6 +258,7 @@ describe('回执即时入库', () => {
     const handlers = createReceiptHandlers((task) => task(context), {
       writePolicy: { restrictedCountries: ['US'], addressLimit: 1 },
     });
+    vi.stubEnv('TRUST_PROXY', 'true');
     const blocked = postRequest(hash);
     blocked.headers.set('x-vercel-ip-country', 'US');
     expect((await handlers.post(blocked)).status).toBe(451);

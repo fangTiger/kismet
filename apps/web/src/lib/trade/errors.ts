@@ -44,7 +44,9 @@ export type TradeIssue =
   | 'walletChanged'
   | 'sendUnknown'
   | 'receiptPending'
-  | 'busy';
+  | 'busy'
+  | 'termsDeclined'
+  | 'termsUnavailable';
 
 export class TradeFailure extends Error {
   constructor(readonly issue: TradeIssue) {

@@ -8,6 +8,7 @@ const handler = createReadHandler(
   readEndpoints.userTerms,
   ({ db, chainId, params, query }) =>
     getTerms(db, chainId, params.address, query),
+  { cacheSeconds: 0 },
 );
 
 export async function GET(

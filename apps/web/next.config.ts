@@ -7,6 +7,8 @@ import createNextIntlPlugin from 'next-intl/plugin';
 const cdpStub = './src/lib/stubs/cdp-sdk.ts';
 
 const config: NextConfig = {
+  // 保留监听来源，避免 HTTPS 反代后的地区改写被识别为外部请求。
+  skipProxyUrlNormalize: true,
   turbopack: {
     resolveAlias: { '@coinbase/cdp-sdk': cdpStub },
   },

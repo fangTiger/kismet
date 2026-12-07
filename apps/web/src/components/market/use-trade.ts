@@ -23,6 +23,7 @@ import type {
   TradeRequest,
   TradeStage,
 } from '../../lib/trade/executor';
+import { useTermsGate } from '../compliance/terms-gate';
 import { externalTradeExecutor } from '../../lib/trade/external';
 import { indexTradeReceipt } from '../../lib/trade/index-receipt';
 import { refreshIndexedMarket, refreshUserQueries } from '../../lib/trade/refresh';
@@ -114,7 +115,7 @@ let intentSequence = 0;
 export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
   const wallet = useAccount();
   const config = useConfig();
-  const executor = externalTradeExecutor(config);
+  const executor = externalTradeExecutor(config, useTermsGate());
   const queryClient = useQueryClient();
   const [side, setSide] = useState<TradeSide>('buy');
   const [token, setToken] = useState(market.outcomes[0]?.tokenId ?? '');

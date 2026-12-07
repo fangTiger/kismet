@@ -54,6 +54,8 @@ describe('后台运营接口', () => {
     });
     handlers = createAdminOperationHandlers(auth.protect, () => ({
       ...bank,
+      listResolutions: fail,
+      getResolutionStatus: fail,
       previewResolution: fail,
       submitResolution: fail,
       exportFinalisations: fail,

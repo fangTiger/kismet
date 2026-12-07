@@ -125,7 +125,12 @@ export function listAlerts(
     .select()
     .from(alerts)
     .where(includeAcknowledged ? undefined : isNull(alerts.acknowledgedAt))
-    .orderBy(desc(alerts.lastSeenAt), desc(alerts.id))
+    .orderBy(
+      desc(sql`${alerts.acknowledgedAt} is null and
+        (${alerts.level} = 'critical' or ${alerts.type} like 'solvency-%')`),
+      desc(alerts.lastSeenAt),
+      desc(alerts.id),
+    )
     .limit(limit);
 }
 

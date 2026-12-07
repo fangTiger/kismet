@@ -1,12 +1,11 @@
 import { and, eq, lte, sql } from 'drizzle-orm';
-import { ftMarketV2Abi } from 'kismet-sdk';
 import { logServerError } from 'kismet-sdk/server';
-import { erc20Abi, type Address } from 'viem';
+import type { Address } from 'viem';
 import type { Database } from '../db/client';
 import { indexCursor, pendingTx, transactionAttempts } from '../db/schema';
-import { selectUnsettledMarkets } from '../indexer/indexer';
 import { createAlertSink, type AlertSink } from './alerts';
-import { readSnapshot, type MonitorRpc } from './chain';
+import type { MonitorRpc } from './chain';
+import { readSolvency } from './solvency';
 import {
   checkGovernanceState,
   checkIndexedChanges,
@@ -55,32 +54,9 @@ export async function checkSolvency({
   rpc: Pick<MonitorRpc, 'multicall'>;
   report: AlertSink;
 }) {
-  const monitored = await selectUnsettledMarkets(db, chainId);
-  if (!monitored.length) return;
-
-  const calls = monitored.flatMap(({ market, collateral }) => [
-    {
-      address: collateral,
-      abi: erc20Abi,
-      functionName: 'balanceOf',
-      args: [market],
-    },
-    { address: market, abi: ftMarketV2Abi, functionName: 'totalMarketCap' },
-  ]);
-  const readings =
-    blockNumber === undefined
-      ? []
-      : await readSnapshot(rpc, blockNumber, calls, 'solvency-multicall');
-  for (const [index, { market }] of monitored.entries()) {
-    const balance = readings[index * 2];
-    const pool = readings[index * 2 + 1];
-    const block = blockNumber?.toString() ?? null;
-    if (
-      balance?.status !== 'success' ||
-      pool?.status !== 'success' ||
-      typeof balance.result !== 'bigint' ||
-      typeof pool.result !== 'bigint'
-    ) {
+  const { blockNumber: block, items } = await readSolvency({ db, chainId, blockNumber, rpc });
+  for (const { market, balance, totalMarketCap, difference } of items) {
+    if (difference === null) {
       await report({
         level: 'warning',
         type: 'solvency-unknown',
@@ -90,15 +66,15 @@ export async function checkSolvency({
           blockNumber: block,
         },
       });
-    } else if (balance.result < pool.result) {
+    } else if (BigInt(difference) < 0n) {
       await report({
         level: 'critical',
         type: 'solvency-shortfall',
         subject: market,
         details: {
           blockNumber: block,
-          balance: balance.result.toString(),
-          totalMarketCap: pool.result.toString(),
+          balance,
+          totalMarketCap,
           recommendation: '请 GUARDIAN 暂停 Controller 并核查市场 USDC 缺口',
         },
       });

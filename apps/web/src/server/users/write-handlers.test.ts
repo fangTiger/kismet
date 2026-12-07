@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   isAddressEqual,
   recoverMessageAddress,
@@ -331,6 +331,7 @@ describe('用户写接口', () => {
   });
 
   it('普通 nonce 按 IP 限流，不因他人提供地址消耗地址配额，并按受信国家头拦截', async () => {
+    vi.stubEnv('TRUST_PROXY', 'true');
     const f = await fixture({ ipLimit: 3, addressLimit: 1 });
     try {
       const body = { address: alice.address, purpose: 'invite_code' };
@@ -348,6 +349,7 @@ describe('用户写接口', () => {
         }),
       ]);
     } finally {
+      vi.unstubAllEnvs();
       await f.close();
     }
   });
