@@ -1,0 +1,48 @@
+{
+  "chainId": 5042002,
+  "marketCreationCodeHash": "0x56b9671733d7376ea08dfa4b53a9bb2a9483302cbe3b4f7d124bda978c5aecee",
+  "blockNumber": 76008715,
+  "startBlock": 76008598,
+  "config": {
+    "minBuy": 1000000,
+    "collateralSeedMin": 1000000,
+    "integrator": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "treasury": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "collateral": "0x3600000000000000000000000000000000000000",
+    "adminDelay": 86400,
+    "maxBuy": 500000000,
+    "badgeSigner": "0xF1BA95B3ab4B5747BAbBc03ebE6893A3126FB661",
+    "hotWallet": "0x72A7f1224CffC04d66E3d0Ce7B8F04e1b762Af8f",
+    "deployer": "0xC352F55c875e80BDA985844458379f2fd68aE4C4",
+    "curveParams": [
+      750000000000000000,
+      "2000000000000000000000000",
+      8888888888888888888,
+      500000000000000000,
+      5000000000000000000,
+      56700000000000000,
+      1590000000000000000,
+      10000000000000000
+    ],
+    "highPriv": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+    "disputeWindow": 60,
+    "protocolFeeRate": 10000000000000000,
+    "integratorFeeBps": 100,
+    "maxPerMarket": 2000000000
+  },
+  "addresses": {
+    "lens": "0x2AFa36d217faB93EdC7d34e4993393E92a7D008c",
+    "badge": "0x1D9C6F7603819Fd88c6404CE7511606fB5963211",
+    "controller": "0x7BD007D3Abdd7B7FceAFfe737661365A13D51853",
+    "marketCodeStore": "0xa86f011D586726fc4d7ac4994d78c0Af30b79aa5",
+    "routerImplementation": "0xC71B154Eb543eff84bde6777e2B42D2E27eDa761",
+    "curve": "0x46Be2902d4366c1504217C77BdF3A3A4F13b17A3",
+    "registry": "0xabc50f1BB3459d4B0Fd9aFE4c6fFf8b103e7336b",
+    "controllerProxyAdmin": "0x874e19F790915a7A4FeF4BA7E3F3cf23f94B2f36",
+    "controllerImplementation": "0xa014de34f0e6F19695775d580845024250AFFcAe",
+    "adaptor": "0xab1118637C7f472E94283b9b8c3BfaE5f035e92e",
+    "router": "0x5BafBb9bf62b94BeB677fD01Db975a1254e7Ba60",
+    "routerProxyAdmin": "0x3f34bBcA591eFdAAf66f1825dD98117Ca4CB5eDb",
+    "disputeRegistry": "0x9Af315ab2B5E069F1b6bDf622c4621BA03eaFb3B"
+  }
+}

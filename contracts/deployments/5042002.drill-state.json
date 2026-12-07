@@ -1,0 +1,89 @@
+{
+  "config": {
+    "chainId": 5042002,
+    "deployment": {
+      "addresses": {
+        "lens": "0x2AFa36d217faB93EdC7d34e4993393E92a7D008c",
+        "badge": "0x1D9C6F7603819Fd88c6404CE7511606fB5963211",
+        "controller": "0x7BD007D3Abdd7B7FceAFfe737661365A13D51853",
+        "marketCodeStore": "0xa86f011D586726fc4d7ac4994d78c0Af30b79aa5",
+        "routerImplementation": "0xC71B154Eb543eff84bde6777e2B42D2E27eDa761",
+        "curve": "0x46Be2902d4366c1504217C77BdF3A3A4F13b17A3",
+        "registry": "0xabc50f1BB3459d4B0Fd9aFE4c6fFf8b103e7336b",
+        "controllerProxyAdmin": "0x874e19F790915a7A4FeF4BA7E3F3cf23f94B2f36",
+        "controllerImplementation": "0xa014de34f0e6F19695775d580845024250AFFcAe",
+        "adaptor": "0xab1118637C7f472E94283b9b8c3BfaE5f035e92e",
+        "router": "0x5BafBb9bf62b94BeB677fD01Db975a1254e7Ba60",
+        "routerProxyAdmin": "0x3f34bBcA591eFdAAf66f1825dD98117Ca4CB5eDb",
+        "disputeRegistry": "0x9Af315ab2B5E069F1b6bDf622c4621BA03eaFb3B"
+      },
+      "config": {
+        "minBuy": 1000000,
+        "collateralSeedMin": 1000000,
+        "integrator": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+        "treasury": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+        "collateral": "0x3600000000000000000000000000000000000000",
+        "adminDelay": 86400,
+        "maxBuy": 500000000,
+        "badgeSigner": "0xF1BA95B3ab4B5747BAbBc03ebE6893A3126FB661",
+        "hotWallet": "0x72A7f1224CffC04d66E3d0Ce7B8F04e1b762Af8f",
+        "deployer": "0xC352F55c875e80BDA985844458379f2fd68aE4C4",
+        "curveParams": [
+          750000000000000000,
+          "2000000000000000000000000",
+          8888888888888888888,
+          500000000000000000,
+          5000000000000000000,
+          56700000000000000,
+          1590000000000000000,
+          10000000000000000
+        ],
+        "highPriv": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
+        "disputeWindow": 60,
+        "protocolFeeRate": 10000000000000000,
+        "integratorFeeBps": 100,
+        "maxPerMarket": 2000000000
+      }
+    },
+    "id": "Kismet Arc drill 1796611227",
+    "trader": "0xA7d5A412133A41D3Df32aB612A8f7853FfD878bf",
+    "start": "1796611527",
+    "end": "1796612427",
+    "timeoutEnd": "1796612727",
+    "seed": "3000000000000000000000",
+    "seedCap": "2000000",
+    "budget": "1500000",
+    "sellOt": "1000000000000000000"
+  },
+  "markets": {
+    "normal": {
+      "address": "0xf8a99752c8870b6e95c66dc41dfc530e3cec21da",
+      "questionId": "0x356f471d8b7232f8e410c7a27a8bae308263c486244072ea8bed3ac9c79507a0"
+    },
+    "timeout": {
+      "address": "0x6faf356385af20c62f2402b042ae0a8181c1de4a",
+      "questionId": "0x20cc6d8ed5bae5d778397bbd2dc4b3d41322b22ed8b548c6598a5b34678988f9"
+    }
+  },
+  "transactions": {
+    "normal_seed_approve": "0x9fe81fbebba0d12840fbb5f6993c10abdc7022a11ef68b46f3a97b37cbf92ae2",
+    "normal_create": "0xb59490fc19007910663fa660f32c26622dc864d4eb0ecb368e1fbeb96eea1221",
+    "timeout_seed_approve": "0x7caab01330263509470f4557e5c9d94bd6c9a5534e880205775d39c3822a38ea",
+    "timeout_create": "0x2f0cd6322516a6eff527d90418be3c76f1c581d138c18d7cc4b15d34fcb50138",
+    "normal_buy_approve": "0x487f8bd230fb1600a63d2a2729bc7c163360f3499d5d6c1297c4b6159b25b9b0",
+    "normal_buy": "0x17b79ef7b56195cc6e623bca75de7d5070a8262025b26b79e0553fa366f825eb",
+    "normal_buy_revoke": "0xd690297f4dcc92a9296681401a72a21fad5bd8a44ccfeaf3987a843d0baa7bfa",
+    "normal_sell_approve": "0x7756d8a961c692b37b06d8718e255f2816aef2b87f5b3c7a1f1d95250c01dae0",
+    "normal_sell": "0x0d86d95ad8cf28ef4a0e3b7cc06715caf193ee4522024b269127f978c98895ff",
+    "timeout_buy_approve": "0xd618807146ca5f7e251ab73f07e23708837386154068fd1a96db338f62ebf18c",
+    "timeout_buy": "0x8be1b4a18e0194e9e23376a0127fb5762ea7b1ca9c2316ed56959230e6328281",
+    "timeout_buy_revoke": "0x29091ffa1f07ba4a840464f499b66f6476dd304e4eb55a8baf6c2a30eb5709c1",
+    "timeout_sell_approve": "0xafb03c4b8e3710ba449c1c485cdef4500b55513062146f394bd7cf5d2cc7958f",
+    "timeout_sell": "0x238bcd6ff80c2a925f6aa546121df074c61d824e91af665f3872210d662103fd",
+    "normal_resolve": "0x2eec23dc03179401da3fb03b49223a7804b50528401812bb51247a4aada532b7",
+    "normal_finalise": "0x5af5d2d53bf6e051c4ca2a99d2f871e26e21646f101fbf1531d0daa1a84a93b3",
+    "normal_claim_approve_1": "0x44db89ecd4de032af8bea50d94296ccb21f1fbddce2a7aceffd13eae467d4e90",
+    "normal_claim": "0x09edf7453f64558f738399d9a95302dbbd72500ce490509ac5967a142e17432c"
+  },
+  "pending": null
+}
