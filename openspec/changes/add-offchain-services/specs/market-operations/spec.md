@@ -29,14 +29,14 @@
 - **THEN** 下一次调度时提交 settleTimeout，市场进入超时结算状态
 
 ### Requirement: Safe 终裁交易准备
-系统 SHALL 把所有争议窗口已满、未终裁的市场的 `finalise(questionId)` 合并为一笔 Safe 交易（经 MultiSendCallOnly v1.4.1），按当前 Safe nonce 生成 safeTxHash 与 calldata，在后台展示并提供 `safe-exec.sh` 命令模板；Safe nonce 变化或市场集合变化时 MUST 重新生成；服务端 MUST NOT 持有任何 Safe owner 私钥。
+系统 SHALL 把所有争议窗口已满、未终裁的市场的 `finalise(questionId)` 合并为一笔 Safe 交易（经 MultiSendCallOnly v1.4.1），Safe 交易的 operation 为 DELEGATECALL（1）、目标为 MultiSendCallOnly，按当前 Safe nonce 生成 safeTxHash 与 calldata，在后台展示并提供 `safe-exec.sh` 命令模板（`safe-exec.sh` 需扩展 operation 参数，且仅允许对 MultiSendCallOnly 使用 DELEGATECALL）；Safe nonce 变化或市场集合变化时 MUST 重新生成；服务端 MUST NOT 持有任何 Safe owner 私钥。
 
 #### Scenario: nonce 变化后重新生成
 - **WHEN** Safe 执行了其他交易使 nonce 改变
 - **THEN** 后台标记旧终裁交易失效并生成新的 safeTxHash
 
 ### Requirement: 交易发送器（运营账户）
-运营交易 SHALL 遵循"签名 → 落库 → 广播"：在本地签名后把原始交易与哈希写入 `pending_tx`（含业务键、发送地址、nonce），再广播；同一发送地址的发送 MUST 通过数据库锁串行；瞬时错误时只重发**同一份原始交易**；上一笔同 nonce 交易未确认前 MUST NOT 为同一业务键签发新交易；超时未确认时按同 nonce 提高费用替换并记录。
+运营交易 SHALL 遵循"签名 → 落库 → 广播"：在本地签名后把原始交易与哈希写入 `pending_tx`（含业务键、发送地址、nonce），再广播；同一发送地址的发送 MUST 通过数据库锁串行；瞬时错误时只重发**同一份原始交易**；上一笔同 nonce 交易未确认前 MUST NOT 为同一业务键签发新交易；超时未确认时按同 nonce 提高费用替换并记录替换链；`pending_tx` MUST 对（发送地址, nonce）建立唯一约束，同一 nonce 的原交易与替换交易中**以实际上链者为准**，其余标记为已替换。
 
 #### Scenario: 广播后断线
 - **WHEN** 广播后连接中断、未拿到回执

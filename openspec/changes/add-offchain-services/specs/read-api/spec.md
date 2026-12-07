@@ -21,8 +21,15 @@
 - **WHEN** 索引延迟超过阈值
 - **THEN** 状态接口返回滞后标记
 
+### Requirement: 接口契约共享
+读接口与用户写接口、后台接口的请求与响应 SHALL 以 zod 模式定义，放在共享包中导出 TypeScript 类型与 OpenAPI 文档，前端 MUST 使用该契约调用；契约变更需同步更新两端测试。
+
+#### Scenario: 契约不一致
+- **WHEN** 服务端响应字段与契约不符
+- **THEN** 契约测试失败
+
 ### Requirement: 缓存、限流与错误
-读接口 SHALL 设置 CDN 缓存（`s-maxage` 与 `stale-while-revalidate`），并对单 IP 设合理速率限制；参数非法返回 400、不存在返回 404；时间跨度与页长超过上限返回 400。
+读接口 SHALL 设置 CDN 缓存（`s-maxage` 与 `stale-while-revalidate`）；读接口与 RPC 代理的限流使用函数实例内存令牌桶（尽力而为、不访问数据库，以免唤醒 Neon），用户写接口使用数据库计数限流；参数非法返回 400、不存在返回 404；时间跨度与页长超过上限返回 400。
 
 #### Scenario: 非法地址
 - **WHEN** 请求的用户地址格式错误

@@ -20,9 +20,9 @@
 - **不用会话级 advisory lock**（Neon PgBouncer 为 transaction 模式）：任务互斥用租约表 `job_lock(name, holder, locked_until)`（条件 UPDATE 抢锁，超时可接管）；关键写入段内用 `pg_try_advisory_xact_lock`。
 
 ### D3：调度（零成本）
-- Vercel Schedules（Hobby，每 15 分钟，存在抖动、可能重叠或重复投递、失败不自动重试）触发 `/api/cron/tick`，鉴权使用 Vercel 调度请求凭据（如 `CRON_SECRET` Bearer，以官方文档为准），按顺序执行：索引 → 运营（开市、超时结算、终裁交易准备）→ 监控；每步有时间预算（总时长 < 270 秒），超时安全退出保存进度。
-- 新鲜度补偿：前端交易确认后调用"回执入库"接口；前端关键数值直接读链（经服务端 RPC 代理以减少 429）。
-- Neon Free 自动休眠可在两次调度之间生效，计算时额度在免费范围内（按 15 分钟频率估算）。
+- Vercel Schedules（Hobby，每 15 分钟，存在抖动、可能重叠或重复投递、失败不自动重试）触发 `/api/cron/tick`，鉴权使用 Vercel 调度请求凭据（如 `CRON_SECRET` Bearer，以官方文档为准），按顺序执行：索引（含待处理回执队列）→ 运营（开市、超时结算、终裁交易准备）→ 监控 → 积分（结算所有已满足水位条件的未结算周）；每步有时间预算（总时长 < 270 秒），超时安全退出保存进度。
+- 新鲜度补偿：前端交易确认后调用"回执入库"接口（在租约锁内把有序索引推进到该区块，超限则入队）；前端关键数值直接读链（经服务端 RPC 代理以减少 429）。
+- Neon Free 自动休眠可在两次调度之间生效；读接口靠 CDN 缓存与内存限流尽量不唤醒数据库；**计算时用量需在 Preview 运行一周实测**，接近免费额度时降低调度频率或调整缓存。
 
 ### D4：索引
 - 两阶段：先 Controller `CreateNewMarket` 发现新市场，再拉"已知 ∪ 新市场"及固定合约日志；RPC 在事务外，写入事务内重读游标、写事件与派生、推进游标。
@@ -34,7 +34,7 @@
 - 业务键示例：`open:<题目id>`、`resolve:<questionId>:<序号>`、`timeout:<questionId>`。
 
 ### D6：Safe 终裁导出
-- 用 MultiSendCallOnly v1.4.1（`0x9641d764fc13c8B624c04430C7356C1C7C8102e2`，已确认在 Arc 测试网部署）合并多笔 `finalise`；按当前 Safe nonce 生成 safeTxHash；nonce 或集合变化即失效重生成；后台给出 `safe-exec.sh` 命令模板。
+- 用 MultiSendCallOnly v1.4.1（`0x9641d764fc13c8B624c04430C7356C1C7C8102e2`，已确认在 Arc 测试网部署）合并多笔 `finalise`，Safe 交易 operation = DELEGATECALL（否则 `finalise` 的调用者会变成 MultiSend 而非 Safe）；扩展 `contracts/script/safe-exec.sh` 支持 operation 参数且仅对该地址允许 DELEGATECALL；按当前 Safe nonce 生成 safeTxHash；nonce 或集合变化即失效重生成；后台给出 `safe-exec.sh` 命令模板。
 
 ### D7：鉴权与审计
 - 后台：ERC-4361 完整校验、nonce 一次性、HttpOnly/Secure/SameSite=Strict 会话、仅 EOA、可撤销；写操作审计表。
@@ -42,14 +42,16 @@
 - 机密：热钱包、徽章签名者私钥、Telegram Token 为 Vercel 敏感环境变量，仅 Production；Preview 不下发热钱包私钥。
 
 ### D8：环境
-- Production：发布部署 + 主库；Preview：演练部署 + Neon 分支库，只读运营（不发交易）。由环境变量选择部署记录。
+- Production：发布部署 + 主库 + 发布热钱包（仅 Production 下发私钥）。
+- Preview：演练部署 + Neon 分支库 + **独立的演练热钱包**（新生成，由主持人用部署者当前仍持有的演练合约 DEFAULT_ADMIN 授予其演练 Adaptor 的 CREATOR/RESOLVER，并撤销演练合约上发布热钱包的这两个角色），Preview 可完整运行开市、判定与超时结算，与 Production 的 nonce 互不干扰；Preview 使用 Circle 测试环境凭据（与 Production 隔离）。
+- 由环境变量选择部署记录。
 
 ### D9：积分
 - 规则见 points-engine 规范（FIFO 10 分钟配对、先抵消后封顶、时间加权持有分、邀请加成下一周生效持续 8 周）；规则以版本化常量实现；结算前检查索引水位。
 
 ### D10：可观测性与备份
 - 告警表 + 系统状态接口 + 调度心跳；Vercel 运行日志。
-- 备份：题库、邀请、条款同意、审计等不可重建数据由 GitHub Actions（公开仓库免费）每周导出到仓库私有制品或用户指定位置（零成本）；派生数据可由事件重建。
+- 备份：题库、邀请、条款同意、审计等不可重建数据由 GitHub Actions（公开仓库免费）每周导出为 workflow 制品（零成本；注意公开仓库制品可被下载，导出内容不含任何密钥，地址类数据本就公开）；**恢复演练**：每次结构变更后把最近导出恢复到 Neon 分支库并校验；派生数据可由事件重建。
 
 ## Risks / Trade-offs
 

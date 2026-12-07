@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Circle 钱包最小可行验证（开发前置）
-在实现统一交易执行器之前，SHALL 在 Arc 测试网完成并记录以下验证：EOA 类型用户控制钱包创建；邮箱 OTP 与社交登录（deviceId → deviceToken 流程，Preview 域名回调是否可用）；从 Circle 测试水龙头注资；USDC 授权 + KismetRouter 买入两次合约执行挑战；feeLevel 估算的费用是否满足 Arc 最低 20 gwei；交易状态异步轮询或 webhook；取消与挑战过期后的恢复；ERC-6909 OT 授权与徽章领取挑战。结论写入 `apps/web/docs/circle-wallet-findings.md`，任一关键项不可行时 MUST 报告并调整方案后再继续。
+在实现统一交易执行器之前，SHALL 在 Arc 测试网完成并记录以下验证：EOA 类型用户控制钱包创建；邮箱 OTP 与社交登录（deviceId → deviceToken 流程，Preview 域名回调是否可用）；从 Circle 测试水龙头注资；USDC 授权 + KismetRouter 买入两次合约执行挑战；feeLevel 估算的费用是否满足 Arc 最低 20 gwei；交易状态异步轮询或 webhook；取消与挑战过期后的恢复；ERC-6909 OT 授权与徽章领取挑战；EIP-191 消息签名挑战（用于条款同意与邀请绑定）及其签名可被服务端校验。结论写入 `apps/web/docs/circle-wallet-findings.md`，任一关键项不可行时 MUST 报告并调整方案后再继续。
 
 #### Scenario: 估费不足
 - **WHEN** Circle 默认 feeLevel 的 maxFee 低于 Arc 下限
@@ -22,7 +22,7 @@
 - **THEN** 授权与买入两次挑战完成，交易状态由异步轮询确认成功
 
 ### Requirement: 新用户注资引导
-系统 SHALL 在钱包余额不足时显示"领取测试 USDC"引导：展示钱包地址（一键复制）与 Circle 测试水龙头链接（ARC-TESTNET、USDC），并在余额到账后自动刷新进入交易。60 秒首笔交易指标 MUST 从钱包已注资开始计时，注资耗时单独统计。
+系统 SHALL 在钱包余额不足时显示"领取测试 USDC"引导：展示钱包地址（一键复制）与 Circle 测试水龙头链接（ARC-TESTNET、USDC），并在余额到账后自动刷新进入交易。验收口径统一为：**注资到账后至首笔交易成功 ≤ 60 秒**；注资耗时与含注资总耗时单独统计、不纳入 60 秒验收。
 
 #### Scenario: 余额为零
 - **WHEN** 新钱包余额为 0 时点击买入
