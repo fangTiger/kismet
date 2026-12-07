@@ -38,7 +38,7 @@ export async function generateMetadata({
 
 export default async function MarketPage({ params }: { params: Params }) {
   const { market } = await params;
-  const { details, lens } = await loadMarketDetails(market);
+  const { details, lens, tradeDeployment } = await loadMarketDetails(market);
   const trades = await loadMarketTrades(details.market);
   return (
     <MarketDetail
@@ -46,6 +46,7 @@ export default async function MarketPage({ params }: { params: Params }) {
       initial={details}
       trades={trades}
       lens={lens}
+      deployment={tradeDeployment}
       now={Math.floor(Date.now() / 1000)}
     />
   );

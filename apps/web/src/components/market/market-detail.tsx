@@ -13,7 +13,6 @@ import {
   Layers3,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { isWinner } from 'kismet-sdk';
 import type { ReadResponse } from 'kismet-api';
 import type { Address } from 'viem';
 import { Link } from '../../i18n/navigation';
@@ -24,27 +23,33 @@ import {
   formatProbability,
   formatRelativeTime,
   formatUsdc,
+  formatTickOt,
 } from '../../lib/format';
 import {
   arcscan,
   externalEvidence,
   marketTitle,
   outcomeName,
+  outcomeResult,
+  isSettled,
   withImpliedProbabilities,
   type MarketDetails,
 } from '../../lib/market-data';
-import { readMarketSnapshot } from '../../lib/market-rpc';
+import { readCurveTick, readMarketSnapshot } from '../../lib/market-rpc';
+import type { TradeDeployment } from '../../lib/trade/chain';
 import { readApi } from '../../lib/read-api';
 import { CategoryIcon, useCategoryLabel } from './category';
 import { Countdown, MarketClock, useMarketTime } from './clock';
 import { PriceChart } from './price-chart';
 import { StatusBadge } from './status-badge';
 import { TradePanel } from './trade-panel';
+import { TimeoutNotice } from './timeout-notice';
 
 export type DetailProps = {
   initial: MarketDetails;
   trades: ReadResponse<'marketTrades'>;
   lens: Address;
+  deployment?: TradeDeployment;
   now: number;
 };
 
@@ -65,6 +70,7 @@ function MarketOutcomes({
     refetchInterval: 15_000,
     staleTime: 10_000,
   });
+  const settled = isSettled(market.status);
   const live = snapshot.data;
   const quotes = new Map(
     live
@@ -107,7 +113,7 @@ function MarketOutcomes({
           <thead>
             <tr>
               <th scope="col">{d('outcomes')}</th>
-              <th scope="col">{t('probability')}</th>
+              <th scope="col">{t(settled ? 'result' : 'probability')}</th>
               <th scope="col">{t('price')}</th>
               <th scope="col">{d('supply')}</th>
             </tr>
@@ -116,13 +122,17 @@ function MarketOutcomes({
             {market.outcomes.map((outcome) => {
               const quote =
                 (useLive ? quotes.get(outcome.tokenId) : undefined) ?? outcome;
+              const result = outcomeResult(market.status, outcome.tokenId, market.resolution.answer);
               return (
-                <tr key={outcome.tokenId}>
-                  <th scope="row">{outcomeName(outcome, locale)}</th>
+                <tr key={outcome.tokenId} data-result={result}>
+                  <th scope="row">
+                    {outcomeName(outcome, locale)}
+                    {result && <small className="result-label">{t(result)}</small>}
+                  </th>
                   <td className="outcome-probability">
-                    {formatProbability(quote.impliedProbability, locale)}
+                    {settled ? t('settled') : formatProbability(quote.impliedProbability, locale)}
                   </td>
-                  <td>
+                  <td className="outcome-price" title={`${formatOt(quote.price, locale)} USDC`}>
                     {formatPrice(quote.price, locale)} <small>USDC</small>
                   </td>
                   <td>
@@ -136,10 +146,10 @@ function MarketOutcomes({
       ) : (
         <p className="small-copy">{t('noOutcomes')}</p>
       )}
-      <p className="probability-note detail-note">
+      {!settled && <p className="probability-note detail-note">
         <CircleHelp aria-hidden="true" className="size-4 shrink-0" />
         {t('probabilityHelp')}
-      </p>
+      </p>}
     </section>
   );
 }
@@ -153,7 +163,7 @@ function MarketResolution({ market }: { market: MarketDetails }) {
 
   const evidence = externalEvidence(resolution.evidenceUri);
   const winners = outcomes.filter(({ tokenId }) =>
-    isWinner(BigInt(resolution.answer), BigInt(tokenId)),
+    outcomeResult(status, tokenId, resolution.answer),
   );
   const inDisputeWindow =
     status === 'resolved' && resolution.disputeWindowEndsAt;
@@ -176,10 +186,10 @@ function MarketResolution({ market }: { market: MarketDetails }) {
         <>
           {winners.length > 0 ? (
             <div className="resolution-answer">
-              <strong>{t('answer')}</strong>
+              <strong>{t(status === 'resolved' ? 'provisional' : 'answer')}</strong>
               {winners.map((outcome) => (
                 <span key={outcome.tokenId}>
-                  <CheckCircle2 aria-hidden="true" className="size-4" />
+                  {status !== 'resolved' && <CheckCircle2 aria-hidden="true" className="size-4" />}
                   {outcomeName(outcome, locale)}
                 </span>
               ))}
@@ -248,6 +258,12 @@ function RecentTrades({
     initialDataUpdatedAt: now * 1000,
     refetchInterval: 60_000,
   });
+  const { data: tick } = useQuery({
+    queryKey: ['curve-tick', market.curve],
+    queryFn: () => readCurveTick(market.curve),
+    staleTime: Infinity,
+    enabled: data.items.length > 0,
+  });
   const outcomes = new Map(
     market.outcomes.map((outcome) => [
       outcome.tokenId,
@@ -277,10 +293,16 @@ function RecentTrades({
                   <strong data-side={trade.side}>{t(trade.side)}</strong>{' '}
                   {outcomes.get(trade.tokenId) ?? trade.tokenId}
                 </span>
-                <span>{formatUsdc(trade.collateralAmount, locale)} USDC</span>
-                <span className="small-copy">
-                  {formatRelativeTime(trade.blockTimestamp, clock, locale)}
+                <span className="trade-value">
+                  {tick ? formatTickOt(trade.otAmount, tick, locale) : formatOt(trade.otAmount, locale)} OT
                 </span>
+                <span className="trade-value">{formatUsdc(trade.collateralAmount, locale)} USDC</span>
+                <span className="small-copy trade-address" title={trade.user}>
+                  {trade.user.slice(0, 6)}…{trade.user.slice(-4)}
+                </span>
+                <time className="small-copy" dateTime={new Date(Number(trade.blockTimestamp) * 1000).toISOString()} title={`${formatDate(trade.blockTimestamp, locale)} UTC`}>
+                  {formatRelativeTime(trade.blockTimestamp, clock, locale)}
+                </time>
                 <ArrowUpRight aria-hidden="true" className="size-4" />
               </a>
             </li>
@@ -293,7 +315,7 @@ function RecentTrades({
   );
 }
 
-function MarketDetailBody({ initial, lens, trades, now }: DetailProps) {
+function MarketDetailBody({ initial, lens, trades, deployment, now }: DetailProps) {
   const t = useTranslations('Markets');
   const d = useTranslations('Detail');
   const locale = useLocale();
@@ -370,6 +392,7 @@ function MarketDetailBody({ initial, lens, trades, now }: DetailProps) {
           <MarketOutcomes market={market} lens={lens} />
           <PriceChart market={market} />
           <MarketResolution market={market} />
+          {status === 'closed' && <section className="surface detail-section"><TimeoutNotice timestampEnd={market.timestampEnd} /></section>}
           <section
             className="surface detail-section rules-panel"
             aria-labelledby="rules-title"
@@ -391,7 +414,7 @@ function MarketDetailBody({ initial, lens, trades, now }: DetailProps) {
           <RecentTrades market={market} initial={trades} now={now} />
         </div>
         <div className="detail-sidebar">
-          <TradePanel status={status} />
+          <TradePanel status={status} market={market} deployment={deployment} />
           <section
             className="surface detail-section contract-panel"
             aria-labelledby="contract-title"

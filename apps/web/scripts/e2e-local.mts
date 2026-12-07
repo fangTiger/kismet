@@ -135,5 +135,18 @@ await section('读接口', async () => {
   const bad = await call('/api/users/0x123/holdings');
   check('非法地址 400', bad.status === 400, bad);
 });
+
+// ---- 页面首屏服务端渲染 ----
+// 客户端兜底渲染会掩盖 SSR 失败，这里直接检查文档请求的状态码
+await section('页面 SSR', async () => {
+  const first = (await call('/api/markets')).body?.items?.[0]?.market;
+  const pages = ['/zh', '/en', ...(first ? [`/zh/markets/${first}`, `/en/markets/${first}`] : [])];
+  for (const path of pages) {
+    const page = await call(path);
+    check(`页面 ${path} SSR 200`, page.status === 200, page.status);
+  }
+  const missing = await call('/zh/markets/0x0000000000000000000000000000000000000001');
+  check('未知市场 404', missing.status === 404, missing.status);
+});
 console.log(`\n合计 通过 ${pass} 失败 ${fail}`);
 process.exitCode = fail > 0 ? 1 : 0;

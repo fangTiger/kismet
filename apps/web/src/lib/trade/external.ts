@@ -1,0 +1,122 @@
+import { ftMarketV2Abi, kismetRouterAbi } from 'kismet-sdk';
+import {
+  encodeFunctionData,
+  erc20Abi,
+  isAddressEqual,
+  TransactionReceiptNotFoundError,
+  type Hash,
+} from 'viem';
+import type { Config } from 'wagmi';
+import { getAccount, sendTransaction } from 'wagmi/actions';
+import { arcRpc } from '../market-rpc';
+import { walletChain } from '../wallet-config';
+import { readTradeHead } from './chain';
+import { TradeFailure, tradeError } from './errors';
+import { createTradeExecutor, type TradeAction } from './executor';
+
+const executors = new WeakMap<Config, ReturnType<typeof createTradeExecutor>>();
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function transaction(action: TradeAction) {
+  const { router, market, tokenId, amount, account, minimum } = action.request;
+  switch (action.kind) {
+    case 'approveCollateral':
+      return {
+        to: action.request.collateral,
+        data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'approve',
+          args: [router, amount],
+        }),
+      };
+    case 'approveOutcome':
+      return {
+        to: market,
+        data: encodeFunctionData({
+          abi: ftMarketV2Abi,
+          functionName: 'approve',
+          args: [router, tokenId, amount],
+        }),
+      };
+    case 'buy':
+      return {
+        to: router,
+        data: encodeFunctionData({
+          abi: kismetRouterAbi,
+          functionName: 'buyWithCollateral',
+          args: [market, account, tokenId, amount, minimum, '0x', '0x'],
+        }),
+      };
+    case 'sell':
+      return {
+        to: router,
+        data: encodeFunctionData({
+          abi: kismetRouterAbi,
+          functionName: 'sellExactOt',
+          args: [market, account, tokenId, amount, minimum, '0x'],
+        }),
+      };
+  }
+}
+
+async function confirm(hash: Hash, action: TradeAction) {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const receipt = await arcRpc
+      .getTransactionReceipt({ hash })
+      .catch((error: unknown) => {
+        if (
+          !(error instanceof TransactionReceiptNotFoundError) &&
+          tradeError(error) !== 'network'
+        )
+          throw error;
+      });
+    if (receipt?.status === 'success') return receipt;
+    if (receipt?.status === 'reverted') {
+      // 已确认回滚。只读重放用于恢复滑点等原因，RPC 故障不改变结果。
+      try {
+        await arcRpc.call({
+          ...transaction(action),
+          account: action.request.account,
+          blockNumber: receipt.blockNumber,
+        });
+      } catch (error) {
+        if (tradeError(error) !== 'network') throw error;
+      }
+      throw new TradeFailure('failed');
+    }
+    await delay(2_000);
+  }
+  throw new TradeFailure('receiptPending');
+}
+
+export function externalTradeExecutor(config: Config) {
+  const existing = executors.get(config);
+  if (existing) return existing;
+  const executor = createTradeExecutor(async (action) => {
+    const from = action.request.account;
+    const tx = transaction(action);
+    const { fees } = await readTradeHead();
+    await arcRpc.call({ ...tx, account: from });
+    const { address, chainId, connector } = getAccount(config);
+    if (!address || !isAddressEqual(address, from))
+      throw new TradeFailure('walletChanged');
+    if (chainId !== walletChain.id) throw new TradeFailure('wrongChain');
+    try {
+      return await sendTransaction(config, {
+        ...tx,
+        ...fees,
+        account: from,
+        chainId,
+        connector,
+      });
+    } catch (error) {
+      if (tradeError(error) === 'network')
+        throw new TradeFailure('sendUnknown');
+      throw error;
+    }
+  }, confirm);
+  executors.set(config, executor);
+  return executor;
+}

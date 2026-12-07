@@ -5,9 +5,13 @@ export const rpcQuantity = z
   .string()
   .regex(/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})$/);
 export const RPC_MAX_BLOCK_AGE = 1_000n;
+// 公共 RPC 负载均衡节点之间存在少量同步差，客户端从较快节点取得的区块可能略高于代理看到的链头
+export const RPC_MAX_BLOCK_LEAD = 64n;
 const RPC_MAX_CALL_DATA_BYTES = 8_192;
 const block = z.union([
-  rpcQuantity.describe(`仅接受链头及之前 ${RPC_MAX_BLOCK_AGE} 个区块`),
+  rpcQuantity.describe(
+    `仅接受链头之前 ${RPC_MAX_BLOCK_AGE} 个区块至链头之后 ${RPC_MAX_BLOCK_LEAD} 个区块`,
+  ),
   z.enum(['latest', 'pending', 'safe', 'finalized']),
 ]);
 const callData = hexData.max(2 + RPC_MAX_CALL_DATA_BYTES * 2);
@@ -57,6 +61,11 @@ export const rpcRequestSchema = z.discriminatedUnion('method', [
   }),
   z.strictObject({
     ...envelope,
+    method: z.literal('eth_getBlockByNumber'),
+    params: z.tuple([z.literal('latest'), z.literal(false)]),
+  }),
+  z.strictObject({
+    ...envelope,
     method: z.literal('eth_chainId'),
     params: z.tuple([]).default([]),
   }),
@@ -97,6 +106,12 @@ const rpcReceipt = z
   })
   .nullable();
 
+const latestBlock = z.object({
+  number: rpcQuantity,
+  timestamp: rpcQuantity,
+  baseFeePerGas: rpcQuantity,
+});
+
 export const rpcResultSchemas = {
   eth_call: hexData,
   eth_getBalance: rpcQuantity,
@@ -104,6 +119,7 @@ export const rpcResultSchemas = {
   eth_getTransactionCount: rpcQuantity,
   eth_blockNumber: rpcQuantity,
   eth_chainId: rpcQuantity,
+  eth_getBlockByNumber: latestBlock,
   eth_getTransactionReceipt: rpcReceipt,
 } as const satisfies Record<
   z.output<typeof rpcRequestSchema>['method'],
@@ -126,7 +142,7 @@ export const rpcEndpoint = {
   response: z.union([
     z.object({
       ...envelope,
-      result: z.union([hexData, rpcQuantity, rpcReceipt]),
+      result: z.union([hexData, rpcQuantity, rpcReceipt, latestBlock]),
     }),
     rpcErrorSchema,
   ]),

@@ -12,29 +12,36 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import type { ReadQuery, ReadResponse } from 'kismet-api';
 import { Link } from '../../i18n/navigation';
-import { formatPrice, formatProbability, formatUsdc } from '../../lib/format';
+import { formatOt, formatPrice, formatProbability, formatUsdc } from '../../lib/format';
 import {
   initialMarketQuery,
   marketSorts,
   marketStatuses,
   marketTitle,
   outcomeName,
+  outcomeResult,
+  isSettled,
   type MarketSummary,
 } from '../../lib/market-data';
 import { readApi } from '../../lib/read-api';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
 import { CategoryIcon, useCategoryLabel } from './category';
-import { Countdown, MarketClock } from './clock';
+import { Countdown, MarketClock, useMarketTime } from './clock';
 import { MarketSkeleton } from './market-skeleton';
 import { StatusBadge } from './status-badge';
+import { TimeoutNotice } from './timeout-notice';
 
 function MarketCard({ market }: { market: MarketSummary }) {
   const t = useTranslations('Markets');
   const locale = useLocale();
   const categoryLabel = useCategoryLabel();
   const title = marketTitle(market, locale);
-  const { status, outcomes } = market;
+  const now = useMarketTime();
+  const { outcomes } = market;
+  const status = (market.status === 'trading' || market.status === 'upcoming') && now >= Number(market.timestampEnd)
+    ? 'closed' : market.status;
+  const settled = isSettled(status);
 
   return (
     <article className="surface market-card">
@@ -56,26 +63,32 @@ function MarketCard({ market }: { market: MarketSummary }) {
       </h2>
       {outcomes.length > 0 ? (
         <div className="card-outcomes">
-          {outcomes.map((outcome) => (
-            <div className="card-outcome" key={outcome.tokenId}>
-              <span className="outcome-name">
-                {outcomeName(outcome, locale)}
-              </span>
-              <span className="outcome-price">
-                {formatPrice(outcome.price, locale)} USDC
-              </span>
-              <strong className="outcome-probability">
-                {formatProbability(outcome.impliedProbability, locale)}
-              </strong>
-              <span className="probability-track" aria-hidden="true">
-                <span
-                  style={{
-                    width: formatProbability(outcome.impliedProbability, 'en'),
-                  }}
-                />
-              </span>
-            </div>
-          ))}
+          {outcomes.map((outcome) => {
+            const result = outcomeResult(status, outcome.tokenId, market.answer);
+            return (
+              <div className="card-outcome" data-result={result} key={outcome.tokenId}>
+                <span className="outcome-name">
+                  {outcomeName(outcome, locale)}
+                  {result && <small className="result-label">{t(result)}</small>}
+                </span>
+                <span className="outcome-price" title={`${formatOt(outcome.price, locale)} USDC`}>
+                  {formatPrice(outcome.price, locale)} USDC
+                </span>
+                {settled ? (
+                  <span className="small-copy">{t('settled')}</span>
+                ) : (
+                  <>
+                    <strong className="outcome-probability">
+                      {formatProbability(outcome.impliedProbability, locale)}
+                    </strong>
+                    <span className="probability-track" aria-hidden="true">
+                      <span style={{ width: formatProbability(outcome.impliedProbability, 'en') }} />
+                    </span>
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <p className="small-copy card-outcomes">{t('noOutcomes')}</p>
@@ -114,6 +127,8 @@ function MarketCard({ market }: { market: MarketSummary }) {
           )}
         </div>
       </dl>
+      {status === 'closed' && <TimeoutNotice timestampEnd={market.timestampEnd} />}
+      {status === 'timeout' && <p className="small-copy timeout-notice">{t('allWin')}</p>}
     </article>
   );
 }

@@ -1,4 +1,4 @@
-import { impliedProbabilities } from 'kismet-sdk';
+import { impliedProbabilities, isWinner, MARKET_TIMEOUT_SECONDS } from 'kismet-sdk';
 import type { ReadQuery, ReadResponse } from 'kismet-api';
 import type { Locale } from '../i18n/routing';
 
@@ -24,6 +24,19 @@ export const arcscan = 'https://testnet.arcscan.app';
 export function marketTitle(market: MarketSummary, locale: Locale) {
   return market.titleTranslations?.[locale]?.trim() || market.title;
 }
+
+export function outcomeResult(status: MarketStatus, tokenId: string, answer?: string) {
+  if (status === 'timeout') return 'winner';
+  if (!answer || !isWinner(BigInt(answer), BigInt(tokenId))) return;
+  if (status === 'resolved') return 'provisional';
+  if (status === 'finalised') return 'winner';
+}
+
+export function marketTimeoutAt(timestampEnd: string) {
+  return (BigInt(timestampEnd) + MARKET_TIMEOUT_SECONDS).toString();
+}
+
+export const isSettled = (status: MarketStatus) => status === 'finalised' || status === 'timeout';
 
 export function outcomeName(outcome: Outcome, locale: Locale) {
   return outcome.nameTranslations?.[locale]?.trim() || outcome.name;

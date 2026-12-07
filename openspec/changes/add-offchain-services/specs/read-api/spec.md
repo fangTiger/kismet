@@ -36,10 +36,10 @@
 - **THEN** 返回 400
 
 ### Requirement: 只读 RPC 代理的请求边界
-RPC 代理 SHALL 只转发既有白名单内的单条只读 JSON-RPC 请求。区块参数只接受 `latest`、`pending`、`safe`、`finalized` 和 JSON-RPC 十六进制区块号。数字区块必须介于当前链头及其之前 1000 块之间（含端点），读取缓存前也必须校验。`eth_call` 的 `data` 和 `input` 各不得超过 8 KiB，并禁止状态覆盖。
+RPC 代理 SHALL 只转发既有白名单内的单条只读 JSON-RPC 请求。区块参数只接受 `latest`、`pending`、`safe`、`finalized` 和 JSON-RPC 十六进制区块号。数字区块必须介于当前链头之前 1000 块至链头之后 64 块之间（含端点；领先容差用于吸收公共 RPC 负载均衡节点之间的同步差），读取缓存前也必须校验。`eth_call` 的 `data` 和 `input` 各不得超过 8 KiB，并禁止状态覆盖。
 
 #### Scenario: 区块超出允许范围
-- **WHEN** 数字区块比链头早超过 1000 块，或区块号高于链头
+- **WHEN** 数字区块比链头早超过 1000 块，或比链头晚超过 64 块
 - **THEN** 代理 SHALL 返回 400，且不转发目标查询
 
 #### Scenario: 链头读取失败

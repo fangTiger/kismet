@@ -21,7 +21,23 @@ export const formatUsdc = (amount: string | bigint, locale: Locale) =>
   localizedUnits(amount, USDC_DECIMALS, locale);
 export const formatOt = (amount: string | bigint, locale: Locale) =>
   localizedUnits(amount, OT_DECIMALS, locale);
-export const formatPrice = formatOt;
+export function formatPriceNumber(price: number, locale: Locale) {
+  return new Intl.NumberFormat(locale, { minimumSignificantDigits: 4, maximumSignificantDigits: 4 }).format(price);
+}
+
+export function formatPrice(amount: string | bigint, locale: Locale) {
+  return formatPriceNumber(Number(formatUnits(BigInt(amount), OT_DECIMALS)), locale);
+}
+
+export function formatTickOt(amount: string | bigint, tick: bigint, locale: Locale) {
+  const decimals = formatUnits(tick, OT_DECIMALS).split('.')[1]?.length ?? 0;
+  const formatted = formatOt(amount, locale);
+  const separator = new Intl.NumberFormat(locale).formatToParts(1.1)
+    .find(({ type }) => type === 'decimal')?.value ?? '.';
+  if (decimals === 0) return formatted;
+  const [integer, fraction = ''] = formatted.split(separator);
+  return `${integer}${separator}${fraction.padEnd(decimals, '0')}`;
+}
 
 export function formatProbability(amount: string, locale: Locale) {
   return new Intl.NumberFormat(locale, {

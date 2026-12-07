@@ -304,6 +304,7 @@ function summary(
     imageUri: string;
     category: string | null;
     status: MarketStatus;
+    answer: bigint;
     timestampStart: bigint;
     timestampEnd: bigint;
     volume24h: bigint;
@@ -331,6 +332,7 @@ function summary(
     imageUri: item.imageUri,
     category: item.category,
     status: item.status,
+    ...(item.answer !== 0n && { answer: item.answer.toString() }),
     timestampStart: item.timestampStart.toString(),
     timestampEnd: item.timestampEnd.toString(),
     volume24h: item.volume24h.toString(),
@@ -352,6 +354,7 @@ function marketSummaryColumns(table: ReturnType<typeof marketRows>) {
     imageUri: table.imageUri,
     category: table.category,
     status: table.status,
+    answer: table.answer,
     timestampStart: table.timestampStart,
     timestampEnd: table.timestampEnd,
     volume24h: table.volume24h,
@@ -453,7 +456,6 @@ export async function getMarket(
       evidenceRequirements: table.evidenceRequirements,
       curve: table.curve,
       collateral: table.collateral,
-      answer: table.answer,
       resolvedAt: table.resolvedAt,
       finalisedAt: table.finalisedAt,
     })
@@ -495,7 +497,7 @@ export async function getMarket(
     evidenceRequirements?.trim() || metadata?.evidenceRequirements?.trim();
   const rules = metadata?.rules?.trim();
   return {
-    ...summary(marketRow, output.get(market) ?? []),
+    ...summary({ ...marketRow, answer }, output.get(market) ?? []),
     ...(requirements && { evidenceRequirements: requirements }),
     ...(rules && { rules }),
     curve,

@@ -7,7 +7,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { priceGranularitySchema, type ReadResponse } from 'kismet-api';
 import { formatUnits } from 'viem';
-import { formatPrice } from '../../lib/format';
+import { formatOt, formatPrice, formatPriceNumber } from '../../lib/format';
 import {
   outcomeName,
   priceRange,
@@ -51,6 +51,7 @@ function BrowserChart({
   granularity: Granularity;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
   const locale = useLocale();
   const t = useTranslations('Chart');
 
@@ -69,9 +70,10 @@ function BrowserChart({
       timeZone: 'UTC',
       ...(granularity !== '1d' && { hour: '2-digit', minute: '2-digit' }),
     });
-    const price = new Intl.NumberFormat(locale, {
-      maximumSignificantDigits: 5,
-    });
+    const price = (value: number) => formatPriceNumber(value, locale);
+    const fullPrices = new Map(points.map(({ bucketStart, price }) => [
+      Number(bucketStart), `${formatOt(price, locale)} USDC`,
+    ]));
     const formatTime = (time: Time) =>
       typeof time === 'number' ? date.format(time * 1000) : '';
 
@@ -83,7 +85,7 @@ function BrowserChart({
           localization: {
             locale,
             timeFormatter: formatTime,
-            priceFormatter: price.format,
+            priceFormatter: price,
           },
           layout: {
             background: { type: ColorType.Solid, color: 'transparent' },
@@ -103,7 +105,7 @@ function BrowserChart({
           lineWidth: 2,
           priceFormat: {
             type: 'custom',
-            formatter: price.format,
+            formatter: price,
             minMove: 1e-18,
             // 显式提供十进制基数，避免浮点倒数让刻度计算偏离十进制。
             base: 1e18,
@@ -115,6 +117,13 @@ function BrowserChart({
             value: Number(formatUnits(BigInt(price), 18)),
           })),
         );
+        chart.subscribeCrosshairMove(({ time }) => {
+          container.title = (typeof time === 'number' ? fullPrices.get(time) : undefined) ?? fullPrices.get(Number(points.at(-1)?.bucketStart)) ?? '';
+          if (tooltip.current) {
+            tooltip.current.textContent = typeof time === 'number' ? fullPrices.get(time) ?? '' : '';
+            tooltip.current.hidden = !tooltip.current.textContent;
+          }
+        });
         chart.timeScale().fitContent();
         updateTheme = () => {
           const probe = document.createElement('span');
@@ -162,7 +171,11 @@ function BrowserChart({
 
   return (
     <figure className="history-figure">
-      <div className="chart-canvas" ref={host} role="img" aria-label={label} />
+      <div className="chart-frame">
+        <div className="chart-canvas" ref={host} role="img" aria-label={label}
+          title={`${formatOt(points.at(-1)!.price, locale)} USDC`} />
+        <span className="chart-price-tooltip" ref={tooltip} hidden />
+      </div>
       <p className="chart-fallback small-copy" aria-live="polite">
         {t('error')}
       </p>

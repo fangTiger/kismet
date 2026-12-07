@@ -22,6 +22,13 @@ export class ReadApiError extends Error {
   }
 }
 
+const userMinBlocks = new Map<string, bigint>();
+
+export function rememberUserMinBlock(address: string, block: bigint) {
+  const key = address.toLowerCase();
+  if ((userMinBlocks.get(key) ?? 0n) < block) userMinBlocks.set(key, block);
+}
+
 export async function readApi<Name extends ReadName>(
   name: Name,
   { params, query, signal }: Options<Name> = {},
@@ -35,6 +42,13 @@ export async function readApi<Name extends ReadName>(
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined) search.set(key, String(value));
+  }
+  if (endpoint.path.startsWith('/api/users/')) {
+    const address = (params as { address?: string } | undefined)?.address;
+    const block = address && userMinBlocks.get(address.toLowerCase());
+    if (block && block > BigInt(search.get('minBlock') ?? '0')) {
+      search.set('minBlock', block.toString());
+    }
   }
   const url = search.size ? `${path}?${search}` : path;
   const response = await fetch(url, {

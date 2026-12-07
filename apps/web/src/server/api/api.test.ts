@@ -249,7 +249,7 @@ describe('只读 RPC 代理', () => {
     expect(send).toHaveBeenCalledTimes(4);
   });
 
-  it('按链头校验所有数字区块参数，允许恰好落后 1000 块', async () => {
+  it('按链头校验所有数字区块参数，允许恰好落后 1000 块或领先 64 块', async () => {
     const send = vi.fn(async ({ method }: { method: string }) =>
       method === 'eth_blockNumber' ? '0x7d0' : '0x00',
     );
@@ -257,17 +257,24 @@ describe('只读 RPC 代理', () => {
     expect(
       (await post(rpcRequest('eth_getCode', [controller, '0x3e8']))).status,
     ).toBe(200);
+    // 负载均衡节点同步差：领先链头 64 块以内仍转发
+    expect(
+      (await post(rpcRequest('eth_getCode', [controller, '0x810']))).status,
+    ).toBe(200);
     for (const [method, args] of [
       ['eth_call', [{ to: controller }, '0x3e7']],
       ['eth_getBalance', [controller, '0x3e7']],
-      ['eth_getCode', [controller, '0x7d1']],
+      ['eth_getCode', [controller, '0x811']],
       ['eth_getTransactionCount', [controller, '0x3e7']],
     ] as const) {
       expect((await post(rpcRequest(method, [...args]))).status).toBe(400);
     }
     expect(
       send.mock.calls.filter(([input]) => input.method !== 'eth_blockNumber'),
-    ).toEqual([[{ method: 'eth_getCode', params: [controller, '0x3e8'] }]]);
+    ).toEqual([
+      [{ method: 'eth_getCode', params: [controller, '0x3e8'] }],
+      [{ method: 'eth_getCode', params: [controller, '0x810'] }],
+    ]);
   });
 
   it('链头推进后拒绝已移出窗口的缓存区块查询', async () => {
@@ -477,4 +484,19 @@ describe('共享契约', () => {
       '/api/rpc': { post: expect.any(Object) },
     });
   });
+});
+
+it('仅代理最新区块的费用和时间，不允许读取完整交易列表', async () => {
+  const send = vi.fn(async () => ({ number: '0x10', timestamp: '0xab', baseFeePerGas: '0x123', transactions: ['0x1234'] }));
+  const handler = createRpcHandler({ send });
+  const request = (params: unknown[]) => new Request('http://localhost/api/rpc', {
+    method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params }),
+  });
+  expect(await (await handler(request(['latest', false]))).json()).toEqual({
+    jsonrpc: '2.0', id: 1, result: { number: '0x10', timestamp: '0xab', baseFeePerGas: '0x123' },
+  });
+  expect((await handler(request(['latest', true]))).status).toBe(400);
+  expect((await handler(request(['0x10', false]))).status).toBe(400);
+  expect(send).toHaveBeenCalledTimes(1);
 });

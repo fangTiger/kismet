@@ -34,7 +34,15 @@ export const loadMarketDetails = cache(async (market: string) => {
   const details = await readPage('detail', (db) =>
     getMarket(db, deployment, address.data),
   );
-  return { details, lens: deployment.addresses.lens };
+  return {
+    details,
+    lens: deployment.addresses.lens,
+    tradeDeployment: {
+      router: deployment.addresses.router,
+      controller: deployment.addresses.controller,
+      collateral: deployment.config.collateral,
+    },
+  };
 });
 
 export function loadMarketTrades(market: `0x${string}`) {

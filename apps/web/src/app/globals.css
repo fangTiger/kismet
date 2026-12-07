@@ -1,3 +1,4 @@
+@import '@rainbow-me/rainbowkit/styles.css';
 @import 'tailwindcss';
 
 @theme inline {
@@ -1052,4 +1053,177 @@ select {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.outcome-price,
+.trade-value,
+.trade-address {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+.card-outcome[data-result] {
+  background: var(--wash);
+  border-radius: 7px;
+  padding-inline: 5px;
+}
+.outcome-table tr[data-result] {
+  background: var(--wash);
+}
+.result-label,
+.outcome-table .result-label {
+  display: block;
+  color: var(--quote);
+  white-space: nowrap;
+  font-weight: 650;
+}
+.timeout-notice { margin-top: 8px; }
+.chart-frame { position: relative; }
+.chart-price-tooltip {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: .78rem;
+  pointer-events: none;
+}
+.recent-trades a {
+  grid-template-columns: minmax(0, 1.3fr) repeat(4, auto) 16px;
+  gap: 9px;
+}
+.trade-form,
+.trade-fields,
+.trade-field {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.trade-fields { gap: 12px; }
+.trade-field { gap: 5px; font-size: .82rem; font-weight: 600; }
+.trade-field select { width: 100%; }
+.trade-input-heading,
+.trade-input,
+.trade-quote-heading,
+.trade-faucet,
+.trade-sheet-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.trade-side,
+.trade-slippage {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+  background: var(--subtle);
+}
+.trade-side button,
+.trade-slippage button {
+  border-radius: 5px;
+  padding: 6px 4px;
+  font-size: .83rem;
+}
+.trade-side button[aria-pressed='true'],
+.trade-slippage button[aria-pressed='true'] {
+  background: var(--panel);
+  color: var(--quote);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.trade-input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding-inline: 9px;
+  color: var(--muted);
+}
+.trade-input:focus-within { border-color: var(--quote); }
+.trade-input input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  outline: none;
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+.trade-balance { display: flex; flex-wrap: wrap; gap: 2px 10px; font-weight: 400; }
+.trade-quote {
+  padding: 9px;
+  background: var(--subtle);
+  border-radius: 8px;
+}
+.trade-quote-heading { font-size: .84rem; }
+.trade-quote dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 8px;
+  margin-top: 8px;
+  font-size: .77rem;
+}
+.trade-quote dt { color: var(--muted); }
+.trade-quote dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.trade-warning {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  font-size: .81rem;
+}
+.trade-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgb(0 0 0 / .52);
+}
+.trade-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 71;
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  background: var(--panel);
+  padding: 12px 16px max(16px, env(safe-area-inset-bottom));
+}
+.trade-sheet-heading { margin-bottom: 8px; font-size: 1.12rem; font-weight: 700; }
+.mobile-trade-entry {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(60px + env(safe-area-inset-bottom));
+  z-index: 20;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+@media (width < 800px) {
+  .trade-desktop { display: none; }
+  .main-content:has(.mobile-trade-entry) { padding-bottom: 64px; }
+}
+@media (width < 560px) {
+  .recent-trades a {
+    grid-template-columns: minmax(0, 1fr) auto auto 16px;
+    gap: 2px 6px;
+  }
+  .recent-trades a > :first-child { grid-column: 1 / 5; }
+}
+
+@media (width < 480px) {
+  .outcome-table .outcome-price small { display: block; }
+  .outcome-table :is(th, td) { overflow-wrap: normal; }
+  .outcome-table tbody th { overflow-wrap: anywhere; }
 }

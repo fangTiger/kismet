@@ -2,6 +2,7 @@ import {
   hexData,
   RPC_CALL_GAS_LIMIT,
   RPC_MAX_BLOCK_AGE,
+  RPC_MAX_BLOCK_LEAD,
   rpcEndpoint,
   rpcErrorSchema,
   rpcResultSchemas,
@@ -66,6 +67,15 @@ export function createRpcHandler({
     rateLimit ?? ((request: Request) => bucket.take(requestIp(request)));
   const cache = new Map<string, { result: unknown; expiresAt: number }>();
 
+  let headRequest: Promise<bigint> | undefined;
+  function currentHead() {
+    // 同一批区块快照查询共享正在进行的链头校验。
+    headRequest ??= send({ method: 'eth_blockNumber', params: [] })
+      .then((value) => BigInt(rpcResultSchemas.eth_blockNumber.parse(value)))
+      .finally(() => { headRequest = undefined; });
+    return headRequest;
+  }
+
   return async (request: Request) => {
     if (!take(request)) return rpcError(null, 429, -32005, '请求过于频繁');
     let payload: unknown;
@@ -97,14 +107,10 @@ export function createRpcHandler({
       params = [{ ...call, gas: call.gas ?? defaultCallGas }, block];
     }
     const block = params[1];
-    if (block?.startsWith('0x')) {
+    if (typeof block === 'string' && block.startsWith('0x')) {
       let head: bigint;
       try {
-        head = BigInt(
-          rpcResultSchemas.eth_blockNumber.parse(
-            await send({ method: 'eth_blockNumber', params: [] }),
-          ),
-        );
+        head = await currentHead();
       } catch (error) {
         logServerError('rpc-api', 'eth_blockNumber', error, {
           responseStatus: 503,
@@ -112,12 +118,15 @@ export function createRpcHandler({
         return rpcError(id, 503, -32000, '链头查询暂时不可用');
       }
       const requested = BigInt(block);
-      if (requested > head || head - requested > RPC_MAX_BLOCK_AGE) {
+      if (
+        requested > head + RPC_MAX_BLOCK_LEAD ||
+        head - requested > RPC_MAX_BLOCK_AGE
+      ) {
         return rpcError(
           id,
           400,
           -32602,
-          `区块必须位于链头及之前 ${RPC_MAX_BLOCK_AGE} 块范围内`,
+          `区块必须位于链头之前 ${RPC_MAX_BLOCK_AGE} 块至之后 ${RPC_MAX_BLOCK_LEAD} 块范围内`,
         );
       }
     }

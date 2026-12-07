@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { getDeployment } from 'kismet-sdk';
+import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import messages from '../../../messages/en.json';
+import type { MarketDetails } from '../../lib/market-data';
+import { DataProvider } from '../data-provider';
+import { TradePanel } from './trade-panel';
+
+const mocks = vi.hoisted(() => ({
+  connect: vi.fn(),
+  buy: vi.fn(),
+  sell: vi.fn(),
+  approveCollateral: vi.fn(),
+  approveOutcome: vi.fn(),
+  quote: vi.fn(),
+  account: vi.fn(),
+  wallet: vi.fn(),
+}));
+
+vi.mock('wagmi', () => ({ useAccount: mocks.wallet, useConfig: () => ({}) }));
+vi.mock('@rainbow-me/rainbowkit', () => ({
+  useConnectModal: () => ({ openConnectModal: mocks.connect }),
+}));
+vi.mock('../wallet/wallet-button', () => ({ SwitchNetworkButton: () => null }));
+vi.mock('../../lib/trade/external', () => ({
+  externalTradeExecutor: () => ({
+    pendingConfirmation: () => undefined,
+    buy: mocks.buy,
+    sell: mocks.sell,
+    approveCollateral: mocks.approveCollateral,
+    approveOutcome: mocks.approveOutcome,
+  }),
+}));
+vi.mock('../../lib/trade/chain', () => ({
+  readTradeMarket: async () => ({
+    tick: 10n ** 16n,
+    feeBps: 100n,
+    gasPrice: 20n * 10n ** 9n,
+    blockNumber: 50n,
+    limits: {
+      minBuy: 1_000_000n,
+      maxBuy: 500_000_000n,
+      maxPerMarket: 2_000_000_000n,
+    },
+  }),
+  readTradeQuote: mocks.quote,
+  readTradeAccount: mocks.account,
+}));
+
+const deployment = getDeployment('drill');
+const addresses = {
+  ...deployment.addresses,
+  collateral: deployment.config.collateral,
+};
+const market = {
+  market: addresses.curve,
+  curve: addresses.curve,
+  collateral: addresses.collateral,
+  questionId: `0x${'0'.repeat(64)}`,
+  title: 'Test market',
+  imageUri: '',
+  category: null,
+  status: 'trading',
+  timestampStart: '1',
+  timestampEnd: '100',
+  volume24h: '0',
+  pool: '0',
+  outcomes: [
+    {
+      tokenId: '1',
+      name: 'June',
+      imageUri: '',
+      price: '0',
+      supply: '0',
+      impliedProbability: '0',
+    },
+  ],
+  resolution: {
+    answer: '0',
+    evidenceUri: null,
+    resolvedAt: null,
+    disputeWindowEndsAt: null,
+    finalisedAt: null,
+  },
+} satisfies MarketDetails;
+
+function panel() {
+  return render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <DataProvider>
+        <TradePanel status="trading" market={market} deployment={addresses} />
+      </DataProvider>
+    </NextIntlClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.wallet.mockReturnValue({
+    address: addresses.controller,
+    chainId: 5042002,
+    isConnected: true,
+  });
+  mocks.account.mockResolvedValue({
+    balance: 20_000_000n,
+    gasBalance: 20n * 10n ** 18n,
+    otBalance: 3_005_000_000_000_000_000n,
+    cumulative: 0n,
+    usdcAllowance: 20_000_000n,
+    otAllowance: 0n,
+  });
+  mocks.quote.mockResolvedValue({
+    ot: 10n ** 18n,
+    collateral: 999_900n,
+    averagePrice: 10n ** 18n,
+    priceImpactBps: 10n,
+    protocolFee: 1_000n,
+    integratorFee: 10_000n,
+  });
+});
+
+afterEach(cleanup);
+
+it('按预计实付禁用低于最低限额的买入，刷新报价不调用签名', async () => {
+  panel();
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'USDC budget' }),
+    '1',
+  );
+  expect(await screen.findByText(/Estimated minimum budget/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Submit buy' })).toBeDisabled();
+  expect(mocks.buy).not.toHaveBeenCalled();
+  expect(mocks.approveCollateral).not.toHaveBeenCalled();
+});
+
+it('按市场剩余额度禁用超限买入', async () => {
+  const account = await mocks.account();
+  mocks.account.mockResolvedValue({ ...account, cumulative: 1_995_000_000n });
+  const quote = await mocks.quote();
+  mocks.quote.mockResolvedValue({ ...quote, collateral: 9_999_000n });
+  panel();
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'USDC budget' }),
+    '10',
+  );
+  expect(
+    await screen.findByText(/exceeds the remaining market limit/),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Submit buy' })).toBeDisabled();
+  expect(mocks.buy).not.toHaveBeenCalled();
+});
+
+it('连接钱包保留草稿，连接本身不请求交易签名', async () => {
+  mocks.wallet.mockReturnValue({ isConnected: false });
+  const { rerender } = panel();
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'USDC budget' }),
+    '10',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Connect wallet' }));
+  expect(mocks.connect).toHaveBeenCalledOnce();
+  mocks.wallet.mockReturnValue({
+    address: addresses.controller,
+    chainId: 5042002,
+    isConnected: true,
+  });
+  rerender(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <DataProvider>
+        <TradePanel status="trading" market={market} deployment={addresses} />
+      </DataProvider>
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole('textbox', { name: 'USDC budget' })).toHaveValue(
+    '10',
+  );
+  expect(mocks.approveCollateral).not.toHaveBeenCalled();
+  expect(mocks.buy).not.toHaveBeenCalled();
+});
+
+it('只授权本笔买入预算，确认授权后等待用户再次点击', async () => {
+  const account = await mocks.account();
+  const quote = await mocks.quote();
+  mocks.account.mockResolvedValue({ ...account, usdcAllowance: 0n });
+  mocks.quote.mockResolvedValue({ ...quote, collateral: 9_997_810n });
+  mocks.approveCollateral.mockImplementation(async (_request, notify) => {
+    const hash = '0x1234';
+    mocks.account.mockResolvedValue({ ...account, usdcAllowance: 10_000_000n });
+    notify({ phase: 'success', hash });
+    return { transactionHash: hash, blockNumber: 50n };
+  });
+  panel();
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'USDC budget' }),
+    '10',
+  );
+  const approve = await screen.findByRole('button', {
+    name: 'Approve this USDC budget',
+  });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'USDC budget' }),
+    '{enter}',
+  );
+  expect(mocks.approveCollateral).not.toHaveBeenCalled();
+  await userEvent.click(approve);
+  expect(await screen.findByText(/Approval confirmed/)).toBeVisible();
+  expect(mocks.approveCollateral).toHaveBeenCalledOnce();
+  expect(mocks.approveCollateral).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: 10_000_000n,
+      collateral: addresses.collateral,
+    }),
+    expect.any(Function),
+  );
+  expect(mocks.buy).not.toHaveBeenCalled();
+});
+
+it('全部卖出在输入框保留 tick 精度', async () => {
+  panel();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Sell' }),
+  );
+  const sellAll = screen.getByRole('button', { name: 'Sell all' });
+  await waitFor(() => expect(sellAll).toBeEnabled());
+  await userEvent.click(sellAll);
+  expect(screen.getByRole('textbox', { name: 'OT quantity' })).toHaveValue(
+    '3.00',
+  );
+  expect(mocks.sell).not.toHaveBeenCalled();
+});

@@ -1,3 +1,6 @@
+// 与 KismetAdaptor.TIMEOUT_PERIOD 一致。
+export const MARKET_TIMEOUT_SECONDS = 7n * 24n * 60n * 60n;
+
 export function toUnixSeconds(date: Date): bigint {
   const timestamp = date.getTime();
   if (!Number.isFinite(timestamp)) throw new RangeError('无效日期');

@@ -11,6 +11,7 @@ import type { ReactNode } from 'react';
 import { DataProvider } from '../../components/data-provider';
 import { Freshness } from '../../components/freshness';
 import { SiteFooter } from '../../components/site-footer';
+import { WalletProvider } from '../../components/wallet/wallet-provider';
 import { SiteNavigation } from '../../components/site-navigation';
 import { routing, type Locale } from '../../i18n/routing';
 import { resolveTheme, themeCookie } from '../../lib/theme';
@@ -47,6 +48,7 @@ export default async function LocaleLayout({
     getMessages(),
     cookies(),
   ]);
+  const wagmiCookie = cookieStore.get('wagmi.store');
   const theme = resolveTheme(cookieStore.get(themeCookie)?.value);
 
   return (
@@ -58,15 +60,19 @@ export default async function LocaleLayout({
           timeZone="UTC"
         >
           <DataProvider>
-            <a href="#main-content" className="skip-link">
-              {t('skip')}
-            </a>
-            <SiteNavigation initialTheme={theme} />
-            <main id="main-content" className="shell main-content">
-              <Freshness />
-              {children}
-            </main>
-            <SiteFooter />
+            <WalletProvider
+              cookie={wagmiCookie && `wagmi.store=${wagmiCookie.value}`}
+            >
+              <a href="#main-content" className="skip-link">
+                {t('skip')}
+              </a>
+              <SiteNavigation initialTheme={theme} />
+              <main id="main-content" className="shell main-content">
+                <Freshness />
+                {children}
+              </main>
+              <SiteFooter />
+            </WalletProvider>
           </DataProvider>
         </NextIntlClientProvider>
       </body>

@@ -5,3 +5,4 @@ export * from './math/index.js';
 export * from './outcomes.js';
 export * from './time.js';
 export * from './units.js';
+export * from './fees.js';

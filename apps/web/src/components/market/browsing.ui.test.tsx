@@ -235,7 +235,7 @@ it('继续显示索引滞后，同时用链上供应与 18 位链上价格刷新
   expect(await screen.findByText('Data is syncing')).toBeVisible();
   expect(await screen.findByText('Live on-chain')).toBeVisible();
   expect(
-    screen.getByText('0.300000000000000001', { exact: false }),
+    screen.getByTitle('0.300000000000000001 USDC'),
   ).toBeVisible();
   expect(screen.getByRole('cell', { name: /^7\s*OT$/ })).toBeVisible();
   expect(screen.getByText('37.5%')).toBeVisible();
@@ -316,3 +316,33 @@ function rpcFixture(marketAddress: Address, curve: Address) {
     },
   };
 }
+
+it.each([
+  ['resolved', '1', 'Provisional', 1],
+  ['finalised', '2', '✓ Winner', 1],
+  ['timeout', '3', '✓ Winner', 2],
+] as const)('在 %s 卡片标注暂定或获胜结果', (status, answer, label, count) => {
+  render(
+    <MarketList
+      initial={{ items: [{ ...market, status, answer }], nextCursor: null }}
+      now={Math.floor(Date.now() / 1000)}
+    />,
+    { wrapper },
+  );
+  expect(screen.getAllByText(label)).toHaveLength(count);
+  if (status !== 'resolved') expect(screen.queryByText('37.5%')).toBeNull();
+  if (status === 'timeout') expect(screen.getByText('All outcomes win in timeout settlement.')).toBeVisible();
+});
+
+it('从市场截止时间计算七天后的超时结算时间', () => {
+  const now = Math.floor(Date.now() / 1000);
+  render(
+    <MarketList
+      initial={{ items: [{ ...market, status: 'closed', timestampEnd: String(now - 60) }], nextCursor: null }}
+      now={now}
+    />,
+    { wrapper },
+  );
+  expect(screen.getByText(/the market becomes eligible for timeout settlement/)).toBeVisible();
+  expect(screen.getByText(/6 days 23 hrs/)).toBeVisible();
+});

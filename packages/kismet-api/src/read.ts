@@ -65,6 +65,7 @@ const marketSummary = z.object({
   timestampEnd: uintString,
   volume24h: uintString,
   pool: uintString.optional(),
+  answer: uintString.optional().describe('判定结果的位掩码'),
   outcomes: z.array(marketOutcome),
 });
 const marketDetails = marketSummary.extend({

@@ -10,7 +10,6 @@ import {
   Moon,
   Sun,
   Trophy,
-  Wallet,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -18,6 +17,7 @@ import { DropdownMenu } from 'radix-ui';
 import { Link, usePathname } from '../i18n/navigation';
 import { themeCookie, themes, type Theme } from '../lib/theme';
 import { Button } from './ui/button';
+import { WalletButton } from './wallet/wallet-button';
 
 const links = [
   { href: '/', label: 'markets', icon: Layers3 },
@@ -123,15 +123,7 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            <Button
-              variant="outline"
-              className="wallet-button"
-              disabled
-              title={site('pending')}
-            >
-              <Wallet aria-hidden="true" className="size-4" />
-              <span>{t('wallet')}</span>
-            </Button>
+            <WalletButton />
           </div>
         </div>
       </header>

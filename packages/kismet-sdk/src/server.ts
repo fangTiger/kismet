@@ -4,7 +4,6 @@ import {
   http,
   isAddressEqual,
   keccak256,
-  parseGwei,
   parseTransaction,
   TransactionReceiptNotFoundError,
   type Address,
@@ -26,6 +25,13 @@ import {
   withinRpcDeadline,
 } from './rpc.js';
 import { logServerError } from './server-log.js';
+import {
+  arcTransactionFees,
+  ARC_PRIORITY_FEE,
+  ARC_MAX_FEE_FLOOR,
+  ARC_BASE_FEE_MULTIPLIER,
+  type TransactionFees,
+} from './fees.js';
 
 export {
   classifyRpcError,
@@ -37,10 +43,7 @@ export {
 export { databaseErrorDetails } from './database-error.js';
 export { logServerError, redactMessage } from './server-log.js';
 
-export interface TransactionFees {
-  readonly maxFeePerGas: bigint;
-  readonly maxPriorityFeePerGas: bigint;
-}
+export type { TransactionFees } from './fees.js';
 
 export interface TransactionAttempt extends TransactionFees {
   readonly hash: Hash;
@@ -238,9 +241,9 @@ export function createTransactionSender(
     chainId,
     store,
     lock,
-    maxPriorityFeePerGas = parseGwei('1'),
-    maxFeeFloorPerGas = parseGwei('40'),
-    baseFeeMultiplier = 2n,
+    maxPriorityFeePerGas = ARC_PRIORITY_FEE,
+    maxFeeFloorPerGas = ARC_MAX_FEE_FLOOR,
+    baseFeeMultiplier = ARC_BASE_FEE_MULTIPLIER,
     maxRetries = 3,
     retryDelayMs = 250,
     rpcTimeoutMs = DEFAULT_RPC_TIMEOUT_MS,
@@ -388,12 +391,11 @@ export function createTransactionSender(
     const priority = previous
       ? max(maxPriorityFeePerGas, bumpFee(previous.maxPriorityFeePerGas))
       : maxPriorityFeePerGas;
-    let feeCap = max(maxFeeFloorPerGas, baseFeeMultiplier * baseFeePerGas);
-    if (previous) feeCap = max(feeCap, bumpFee(previous.maxFeePerGas));
-    return {
-      maxPriorityFeePerGas: priority,
-      maxFeePerGas: max(feeCap, priority),
-    };
+    return arcTransactionFees(baseFeePerGas, {
+      priority,
+      floor: previous ? max(maxFeeFloorPerGas, bumpFee(previous.maxFeePerGas)) : maxFeeFloorPerGas,
+      multiplier: baseFeeMultiplier,
+    });
   }
 
   async function sign(

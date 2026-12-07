@@ -1,0 +1,133 @@
+import type { Address, Hash } from 'viem';
+import { TradeFailure, tradeError, type TradeIssue } from './errors';
+
+export interface TradeRequest {
+  key: string;
+  account: Address;
+  router: Address;
+  market: Address;
+  tokenId: bigint;
+  amount: bigint;
+  minimum: bigint;
+}
+
+export interface CollateralApproval extends TradeRequest {
+  collateral: Address;
+}
+
+export type TradeAction =
+  | { kind: 'approveCollateral'; request: CollateralApproval }
+  | { kind: 'approveOutcome' | 'buy' | 'sell'; request: TradeRequest };
+
+export interface TradeReceipt {
+  transactionHash: Hash;
+  blockNumber: bigint;
+}
+
+export type TradeStage =
+  | { phase: 'awaitingApproval' | 'awaitingTrade' }
+  | { phase: 'confirmingApproval' | 'confirmingTrade'; hash: Hash }
+  | { phase: 'success'; hash: Hash }
+  | { phase: 'failure'; issue: TradeIssue; hash?: Hash };
+
+type Notify = (stage: TradeStage) => void;
+type Execute<Request> = (
+  request: Request,
+  notify: Notify,
+) => Promise<TradeReceipt>;
+
+// Circle 可用相同接口把挑战与异步确认转换为这一组阶段。
+export interface TradeExecutor {
+  approveCollateral: Execute<CollateralApproval>;
+  approveOutcome: Execute<TradeRequest>;
+  buy: Execute<TradeRequest>;
+  sell: Execute<TradeRequest>;
+}
+
+interface PendingTrade {
+  action: TradeAction;
+  hash: Hash;
+}
+
+interface ResumableTradeExecutor extends TradeExecutor {
+  pendingConfirmation(account: Address): PendingTrade | undefined;
+  resume(account: Address, notify: Notify): Promise<TradeReceipt>;
+}
+
+export function createTradeExecutor(
+  send: (action: TradeAction) => Promise<Hash>,
+  wait: (hash: Hash, action: TradeAction) => Promise<TradeReceipt>,
+): ResumableTradeExecutor {
+  const operations = new Map<string, Promise<TradeReceipt>>();
+  const activeAccounts = new Set<string>();
+  const pending = new Map<string, PendingTrade>();
+
+  function pendingConfirmation(account: Address) {
+    return pending.get(account.toLowerCase());
+  }
+
+  function execute(action: TradeAction, notify: Notify, knownHash?: Hash) {
+    const { key, account } = action.request;
+    const sender = account.toLowerCase();
+    const existing = operations.get(key);
+    if (existing) return existing;
+    if (activeAccounts.has(sender))
+      return Promise.reject(new TradeFailure('busy'));
+    if (!knownHash && pending.has(sender))
+      return Promise.reject(new TradeFailure('receiptPending'));
+    activeAccounts.add(sender);
+    const approval =
+      action.kind === 'approveCollateral' || action.kind === 'approveOutcome';
+    let hash = knownHash;
+    const promise = Promise.resolve().then(async () => {
+      try {
+        if (!hash) {
+          notify({ phase: approval ? 'awaitingApproval' : 'awaitingTrade' });
+          hash = await send(action);
+        }
+        notify({
+          phase: approval ? 'confirmingApproval' : 'confirmingTrade',
+          hash,
+        });
+        const receipt = await wait(hash, action);
+        pending.delete(sender);
+        notify({ phase: 'success', hash: receipt.transactionHash });
+        return receipt;
+      } catch (error) {
+        const issue = tradeError(error);
+        if (issue === 'receiptPending' && hash) {
+          pending.set(sender, { action, hash });
+          operations.delete(key);
+        } else {
+          pending.delete(sender);
+        }
+        notify({ phase: 'failure', issue, hash });
+        throw error;
+      } finally {
+        activeAccounts.delete(sender);
+      }
+    });
+    operations.set(key, promise);
+    // 只保留最近的业务键，回执轮询期间不会淘汰正在执行的操作。
+    if (operations.size > 64) {
+      const oldest = operations.keys().next().value;
+      if (oldest !== undefined) operations.delete(oldest);
+    }
+    return promise;
+  }
+
+  return {
+    pendingConfirmation,
+    resume(account: Address, notify: Notify) {
+      const saved = pendingConfirmation(account);
+      if (!saved) throw new TradeFailure('busy');
+      return execute(saved.action, notify, saved.hash);
+    },
+    approveCollateral: (request, notify) =>
+      execute({ kind: 'approveCollateral', request }, notify),
+    approveOutcome: (request, notify) =>
+      execute({ kind: 'approveOutcome', request }, notify),
+    buy: (request, notify) => execute({ kind: 'buy', request }, notify),
+    sell: (request, notify) => execute({ kind: 'sell', request }, notify),
+  };
+}

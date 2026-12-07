@@ -8,6 +8,8 @@ import {
   kismetBadgeAbi,
   kismetRouterAbi,
   powerCurveAbi,
+  powerCurveParams,
+  quoteBuyWithCollateral,
 } from 'kismet-sdk';
 import {
   createPublicClient,
@@ -16,6 +18,8 @@ import {
   http,
   parseEventLogs,
   parseGwei,
+  parseEther,
+  type EIP1193RequestFn,
   type Address,
   type Hash,
 } from 'viem';
@@ -64,6 +68,9 @@ import {
   questionInputSchema,
 } from '../src/server/operations/questions';
 import { createAlertSink } from '../src/server/monitoring/alerts';
+import { createRpcHandler } from '../src/server/api/rpc';
+import { readTradeQuote } from '../src/lib/trade/chain';
+import { tradeError } from '../src/lib/trade/errors';
 
 let fixture: Awaited<ReturnType<typeof createAnvilFixture>>;
 
@@ -1020,3 +1027,72 @@ it('Anvil 库外 nonce 消耗在数据库留下终态及严重告警，后续运
     await close();
   }
 });
+
+it('交易面板经同源 RPC 报价，与 PowerMath 和部署的 Router 逐单位匹配', async () => {
+  const rpc = createPublicClient({ chain: foundry, transport: http(fixture.rpcUrl) });
+  const proxy = createRpcHandler({ send: (input) => (rpc.request as EIP1193RequestFn)(input) });
+  const originalFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) =>
+    String(input) === '/api/rpc'
+      ? proxy(new Request('http://localhost/api/rpc', init))
+      : originalFetch(input, init),
+  );
+  try {
+    const market = {
+      market: fixture.normal.address,
+      curve: fixture.curve,
+      collateral: fixture.deployment.config.collateral,
+    };
+    const router = {
+      address: fixture.deployment.addresses.router,
+      abi: kismetRouterAbi,
+      account: fixture.trader,
+    } as const;
+    const tokenId = 1n;
+    const budget = 10_000_000n;
+    const blockNumber = fixture.buy.blockNumber - 1n;
+    const [[, feeBps], feeRate] = await Promise.all([
+      rpc.readContract({ ...router, blockNumber, functionName: 'integratorConfig' }),
+      rpc.readContract({
+        address: fixture.deployment.addresses.controller, abi: ftControllerV2Abi,
+        blockNumber, functionName: 'getFeeRate', args: [market.market],
+      }),
+    ]);
+    const curve = powerCurveParams(fixture.deployment.config.curveParams);
+    const quote = await readTradeQuote(market, tokenId, 'buy', budget, { blockNumber, feeBps, tick: curve.tick });
+    const expected = quoteBuyWithCollateral(curve, {
+      supply: fixture.seed,
+      feeRate,
+    }, budget, feeBps);
+    expect(quote).toMatchObject({
+      ot: expected.otDelta,
+      collateral: expected.totalCollateral,
+      protocolFee: expected.collateralToTreasury,
+      integratorFee: expected.integratorFee,
+    });
+    const checkBuy = (min: bigint) => rpc.simulateContract({
+      ...router, blockNumber, functionName: 'buyWithCollateral',
+      args: [market.market, fixture.trader, tokenId, budget, min, '0x', '0x'],
+    });
+    await expect(checkBuy(quote.ot)).resolves.toBeDefined();
+    await expect(checkBuy(quote.ot + 1n)).rejects.toSatisfy((error: unknown) => tradeError(error) === 'slippage');
+    await expect(rpc.simulateContract({
+      ...router, blockNumber, functionName: 'buyWithCollateral',
+      args: [market.market, fixture.trader, tokenId, 1_000_000n, 0n, '0x', '0x'],
+    })).rejects.toSatisfy((error: unknown) => tradeError(error) === 'belowMinimum');
+
+    const sellBlock = fixture.sell.blockNumber - 1n;
+    const sell = await readTradeQuote(market, tokenId, 'sell', parseEther('3.005'), {
+      blockNumber: sellBlock, feeBps, tick: curve.tick,
+    });
+    expect(sell.ot).toBe(parseEther('3'));
+    const checkSell = (min: bigint) => rpc.simulateContract({
+      ...router, blockNumber: sellBlock, functionName: 'sellExactOt',
+      args: [market.market, fixture.trader, tokenId, sell.ot, min, '0x'],
+    });
+    await expect(checkSell(sell.collateral)).resolves.toBeDefined();
+    await expect(checkSell(sell.collateral + 1n)).rejects.toSatisfy((error: unknown) => tradeError(error) === 'slippage');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 20_000);
