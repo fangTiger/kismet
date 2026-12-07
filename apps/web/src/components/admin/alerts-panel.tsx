@@ -70,7 +70,7 @@ export function AlertsPanel({ actor }: { actor: string }) {
         {alerts.data?.items.length === 0 && <p>{t('emptyAlerts')}</p>}
         {!!alerts.data?.items.length && (
           <div className="admin-table-wrap">
-            <table className="admin-table">
+            <table className="admin-table admin-alert-table">
               <thead>
                 <tr>
                   <th>{t('level')}</th>
@@ -80,7 +80,7 @@ export function AlertsPanel({ actor }: { actor: string }) {
                   <th>{t('lastSeen')}</th>
                   <th>{t('ackStatus')}</th>
                   <th>{t('ackActor')}</th>
-                  <th>{t('actions')}</th>
+                  <th className="admin-alert-actions">{t('actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -98,7 +98,10 @@ export function AlertsPanel({ actor }: { actor: string }) {
                     <td>{t(alert.level)}</td>
                     <th scope="row">
                       <code>{alert.type}</code>
-                      <small>{alert.subject}</small>
+                      <details className="admin-alert-subject">
+                        <summary title={alert.subject}>{alert.subject}</summary>
+                        <small>{alert.subject}</small>
+                      </details>
                     </th>
                     <td>{alert.count}</td>
                     <td>
@@ -119,7 +122,7 @@ export function AlertsPanel({ actor }: { actor: string }) {
                     <td>
                       <code>{alert.acknowledgedBy ?? '—'}</code>
                     </td>
-                    <td>
+                    <td className="admin-alert-actions">
                       {!alert.acknowledgedAt && (
                         <Button
                           variant="outline"

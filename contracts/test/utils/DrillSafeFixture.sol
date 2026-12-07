@@ -25,6 +25,11 @@ contract DrillSafeFixture {
         return 2;
     }
 
+    // 本地 Anvil 使用 Arc chain id 时，部署脚本会核对代理 singleton 地址。
+    function masterCopy() external pure returns (address) {
+        return 0x41675C099F32341bf84BFc5382aF534df5C7461a;
+    }
+
     function getTransactionHash(
         address to,
         uint256 value,

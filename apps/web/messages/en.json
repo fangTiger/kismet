@@ -216,7 +216,7 @@
     "gas": "The USDC balance is too low to cover gas and the estimated payment.",
     "rejected": "You cancelled in your wallet.",
     "wrongChain": "Switch to Arc Testnet before submitting.",
-    "network": "On-chain data is temporarily unavailable. Refreshing…",
+    "network": "The network is temporarily unstable. Please try again.",
     "failed": "The transaction failed. Check your wallet or the on-chain receipt.",
     "invalidAmount": "Enter a valid amount with up to 6 decimal places for USDC or 18 for OT.",
     "invalidSlippage": "Enter a slippage percentage from 0 to 99.99, with at most two decimal places.",

@@ -11,6 +11,7 @@ import { formatPrice, formatTickOt } from '../format';
 import { createWalletConfig } from '../wallet-config';
 import { createTradeExecutor } from './executor';
 import { TradeFailure, tradeError } from './errors';
+import { createWalletNonceGuard } from './wallet-nonce';
 import {
   getQuote,
   minimumBuyBudget,
@@ -164,6 +165,41 @@ describe('外部钱包交易', () => {
   it('边际价格保留四位有效数字', () => {
     expect(formatPrice('355512345678901', 'zh')).toBe('0.0003555');
   });
+});
+
+it.each([{ code: -32601 }, { code: -32005 }, { status: 429 }, { message: 'Failed to fetch' }])(
+  '识别钱包的瞬时 RPC 错误 %j',
+  (cause) => expect(tradeError({ cause })).toBe('network'),
+);
+
+it('钱包瞬时失败后使用原 nonce 重试，已占用时停止发送', async () => {
+  const pending = vi.fn().mockResolvedValue(7);
+  const send = vi.fn().mockRejectedValueOnce({ code: -32601 })
+    .mockResolvedValueOnce('0x1234').mockRejectedValueOnce({ code: -32005 });
+  const run = createWalletNonceGuard(pending);
+  const tx = { to: market, data: '0x1234' } as const;
+  await expect(run(market, tx, send)).rejects.toThrow('network');
+  await expect(run(market, { ...tx, data: '0x5678' }, send)).rejects.toThrow('sendUnknown');
+  await expect(run(market, tx, send)).resolves.toBe('0x1234');
+  expect(send.mock.calls).toEqual([[7], [7]]);
+  pending.mockResolvedValue(8);
+  await expect(run(market, tx, send)).rejects.toThrow('network');
+  pending.mockResolvedValue(9);
+  await expect(run(market, tx, send)).rejects.toThrow('sendUnknown');
+  expect(send).toHaveBeenCalledTimes(3);
+});
+
+it('已广播后读回执遭遇瞬时错误只恢复确认', async () => {
+  const hash = '0x1234';
+  const send = vi.fn().mockResolvedValue(hash);
+  const wait = vi.fn().mockRejectedValueOnce({ code: -32601 })
+    .mockResolvedValueOnce({ transactionHash: hash, blockNumber: 51n });
+  const executor = createTradeExecutor(send, wait);
+  const notify = vi.fn();
+  const request = { key: 'retry-confirmation', account: market, router: market, market, tokenId, amount: budget, minimum: 1n };
+  await expect(executor.buy(request, notify)).rejects.toThrow('receiptPending');
+  await expect(executor.resume(market, notify)).resolves.toMatchObject({ blockNumber: 51n });
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it('拿到哈希后只恢复回执轮询', async () => {

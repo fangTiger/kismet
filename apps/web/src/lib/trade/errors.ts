@@ -57,12 +57,14 @@ export class TradeFailure extends Error {
 export function tradeError(error: unknown): TradeIssue {
   const seen = new Set<unknown>();
   const messages: string[] = [];
+  let transient = false;
   while (typeof error === 'object' && error !== null && !seen.has(error)) {
     if (error instanceof TradeFailure) return error.issue;
     seen.add(error);
     const info = error as {
       cause?: unknown;
       code?: unknown;
+      status?: unknown;
       name?: string;
       data?: unknown;
       message?: string;
@@ -71,6 +73,8 @@ export function tradeError(error: unknown): TradeIssue {
     };
     if (Number(info.code) === 4001 || info.name === 'UserRejectedRequestError')
       return 'rejected';
+    transient ||= [-32601, -32005, 429, 4200].includes(Number(info.code)) ||
+      [429, 502, 503, 504].includes(Number(info.status));
     if (
       Number(info.code) === 4902 ||
       info.name === 'ChainMismatchError' ||
@@ -116,7 +120,7 @@ export function tradeError(error: unknown): TradeIssue {
     return 'gas';
   if (/transfer amount exceeds balance/i.test(message)) return 'balance';
   if (
-    /network|fetch|timed?\s*out|timeout|HttpRequestError|rate.?limit|\b429\b|\b50[234]\b/i.test(
+    transient || /network|fetch|timed?\s*out|timeout|HttpRequestError|MethodNotFoundRpcError|LimitExceededRpcError|too many requests|rate.?limit|\b429\b|\b50[234]\b|\bECONN(?:RESET|REFUSED|ABORTED)\b/i.test(
       message,
     )
   )

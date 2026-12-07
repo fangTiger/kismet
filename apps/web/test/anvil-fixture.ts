@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  createArcTestnet,
+  ARC_TESTNET_CHAIN_ID,
   ftControllerV2Abi,
   ftDisputeRegistryAbi,
   ftMarketV2Abi,
@@ -48,8 +50,10 @@ const mockCollateralAbi = [
   ...erc20Abi,
   ...parseAbi(['function mint(address, uint256)']),
 ];
+const ARC_USDC = '0x3600000000000000000000000000000000000000';
+const MULTISEND = '0x9641d764fc13c8B624c04430C7356C1C7C8102e2';
 
-async function startAnvil() {
+async function startAnvil(chainId: number = foundry.id) {
   const child = spawn(
     'anvil',
     [
@@ -58,7 +62,7 @@ async function startAnvil() {
       '--port',
       '0',
       '--chain-id',
-      foundry.id.toString(),
+      chainId.toString(),
       '--hardfork',
       'cancun',
       '--mnemonic',
@@ -114,8 +118,14 @@ async function startAnvil() {
   }
 }
 
-function testAccount(addressIndex: number) {
+export function testAccount(addressIndex: number) {
   return mnemonicToAccount(TEST_MNEMONIC, { addressIndex });
+}
+
+export function testAccountKey(addressIndex: number) {
+  const key = testAccount(addressIndex).getHdKey().privateKey;
+  if (!key) throw new Error('本地 Anvil 测试账户缺少私钥');
+  return toHex(key);
 }
 
 interface DeploymentManifest {
@@ -135,11 +145,12 @@ interface DeploymentManifest {
   >;
 }
 
-async function deploy(rpcUrl: string) {
+async function deploy(rpcUrl: string, chainId: number = foundry.id) {
   const root = await mkdtemp(join(tmpdir(), 'kismet-indexer-forge-'));
   const deployer = testAccount(0);
   const hotWallet = testAccount(1).address;
-  const highPriv = testAccount(2).address;
+  let highPriv = testAccount(2).address;
+  const arc = chainId === ARC_TESTNET_CHAIN_ID;
   const treasury = testAccount(4).address;
   const integrator = testAccount(5).address;
   const signer = testAccount(6);
@@ -152,6 +163,7 @@ async function deploy(rpcUrl: string) {
       'script/Deploy.s.sol',
       'script/Deployment.s.sol',
       'test/utils/MockCollateral.sol',
+      ...(arc ? ['test/utils/DrillSafeFixture.sol'] : []),
       'lib/forge-std/src',
       'lib/solady/src',
       'lib/openzeppelin-contracts/contracts',
@@ -175,34 +187,38 @@ async function deploy(rpcUrl: string) {
       maxBuffer: 2 * 1024 * 1024,
     };
     const rpcOptions = ['--offline', '--use', '0.8.30', '--rpc-url', rpcUrl];
-    const { stdout } = await exec(
-      'forge',
-      [
-        'create',
-        'test/utils/MockCollateral.sol:MockCollateral',
-        ...rpcOptions,
-        '--broadcast',
-        '--unlocked',
-        '--from',
-        deployer.address,
-        '--json',
-        '--constructor-args',
-        'Mock USDC',
-        'mUSDC',
-        '6',
-      ],
-      options,
-    );
-    const collateral = getAddress(
-      (JSON.parse(stdout) as { deployedTo: string }).deployedTo,
-    );
-    const key = deployer.getHdKey().privateKey;
-    if (!key) throw new Error('本地 Anvil 测试账户缺少私钥');
+    async function create(contract: string, ...args: string[]) {
+      const { stdout } = await exec('forge', [
+        'create', contract, ...rpcOptions, '--broadcast', '--unlocked',
+        '--from', deployer.address, '--json',
+        ...(args.length ? ['--constructor-args', ...args] : []),
+      ], options);
+      return getAddress((JSON.parse(stdout) as { deployedTo: string }).deployedTo);
+    }
+
+    let collateral = await create('test/utils/MockCollateral.sol:MockCollateral', 'Mock USDC', 'mUSDC', '6');
+    if (arc) {
+      const chain = createArcTestnet({ rpcUrl, env: {} });
+      const rpc = createPublicClient({ chain, transport: http(rpcUrl) });
+      const anvil = createTestClient({ chain, mode: 'anvil', transport: http(rpcUrl) });
+      async function copyRuntime(from: Address, address: Address) {
+        const bytecode = await rpc.getCode({ address: from });
+        if (!bytecode || bytecode === '0x') throw new Error(`本地夹具缺少合约代码：${from}`);
+        await anvil.setCode({ address, bytecode });
+      }
+      // Arc 部署入口核对抵押品及 Safe；只在本地链布置这些夹具。
+      await copyRuntime(collateral, ARC_USDC);
+      collateral = ARC_USDC;
+      const owners = [5, 8, 9].map((index) => testAccount(index).address);
+      highPriv = await create('test/utils/DrillSafeFixture.sol:DrillSafeFixture', `[${owners.join(',')}]`);
+      const multisend = await create('test/utils/DrillSafeFixture.sol:MultiSendCallOnlyFixture');
+      await copyRuntime(multisend, MULTISEND);
+    }
     const localDeployment = {
       ...options,
       env: {
         ...localEnv,
-        PRIVATE_KEY: toHex(key),
+        PRIVATE_KEY: testAccountKey(0),
         HIGH_PRIV: highPriv,
         HOT_WALLET: hotWallet,
         TREASURY: treasury,
@@ -223,12 +239,8 @@ async function deploy(rpcUrl: string) {
     ];
     await exec('forge', [...script, '--broadcast', '--slow'], localDeployment);
     await exec('forge', [...script, '--sig', 'record()'], localDeployment);
-    const manifest = JSON.parse(
-      await readFile(
-        join(root, 'deployments', `${foundry.id}.drill.json`),
-        'utf8',
-      ),
-    ) as DeploymentManifest;
+    const record = await readFile(join(root, 'deployments', `${chainId}.drill.json`), 'utf8');
+    const manifest = JSON.parse(record) as DeploymentManifest;
     const { curveParams } = getDeployment('release').config;
     const deployment = {
       ...manifest,
@@ -241,6 +253,7 @@ async function deploy(rpcUrl: string) {
     };
     return {
       deployment,
+      record,
       deployer: deployer.address,
       hotWallet,
       highPriv,
@@ -248,6 +261,38 @@ async function deploy(rpcUrl: string) {
     };
   } finally {
     await rm(root, { force: true, recursive: true });
+  }
+}
+
+export async function createArcAnvilFixture() {
+  const { rpcUrl, stop } = await startAnvil(ARC_TESTNET_CHAIN_ID);
+  try {
+    const { record, deployment, deployer, hotWallet, highPriv } = await deploy(rpcUrl, ARC_TESTNET_CHAIN_ID);
+    const chain = createArcTestnet({ rpcUrl, env: {} });
+    const rpc = createPublicClient({ chain, transport: http(rpcUrl) });
+    const wallet = createWalletClient({ chain, transport: http(rpcUrl) });
+    const trader = testAccount(7).address;
+    for (const account of [hotWallet, trader]) {
+      const hash = await wallet.writeContract({
+        account: deployer, address: deployment.config.collateral,
+        abi: mockCollateralAbi, functionName: 'mint',
+        args: [account, 10_000_000_000n],
+      });
+      const receipt = await rpc.waitForTransactionReceipt({ hash });
+      if (receipt.status !== 'success') throw new Error('本地测试账户注资失败');
+    }
+    // 保留 Foundry JSON 中超过 JS 安全整数范围的原始十进制字面量。
+    const manifest = JSON.parse(record, (key, value, context?: { source: string }) => {
+      if (typeof value !== 'number') return value;
+      if (Number.isSafeInteger(value)) return key === 'protocolFeeRate' ? String(value) : value;
+      if (!context) throw new Error('当前 Node.js 无法精确保留 Foundry 部署记录的大整数');
+      return context.source;
+    });
+    manifest.config.curveParams = manifest.config.curveParams.map(String);
+    return { rpcUrl, stop, manifest: JSON.stringify(manifest), safe: highPriv };
+  } catch (error) {
+    await stop();
+    throw error;
   }
 }
 

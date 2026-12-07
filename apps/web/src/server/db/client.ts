@@ -1,7 +1,9 @@
-import { Pool } from '@neondatabase/serverless';
-import { drizzle } from 'drizzle-orm/neon-serverless';
+import { Pool as NeonPool } from '@neondatabase/serverless';
+import { drizzle as neonDrizzle } from 'drizzle-orm/neon-serverless';
+import { drizzle as pgDrizzle } from 'drizzle-orm/node-postgres';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { databaseErrorDetails, logServerError } from 'kismet-sdk/server';
+import { Pool as PgPool } from 'pg';
 import * as schema from './schema';
 
 export type Database = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -13,9 +15,19 @@ export type DatabaseTransaction = Parameters<
 export async function withDb<T>(fn: (db: Database) => Promise<T>): Promise<T> {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('未配置数据库连接');
-  const pool = new Pool({ connectionString });
+  const usePg =
+    process.env.DATABASE_DRIVER === 'pg' ||
+    ['localhost', '127.0.0.1', '[::1]'].includes(
+      new URL(connectionString).hostname.toLowerCase(),
+    );
+  const pool = usePg
+    ? new PgPool({ connectionString })
+    : new NeonPool({ connectionString });
   try {
-    return await fn(drizzle(pool, { schema }));
+    const db = pool instanceof PgPool
+      ? pgDrizzle(pool, { schema })
+      : neonDrizzle(pool, { schema });
+    return await fn(db);
   } finally {
     await pool.end();
   }

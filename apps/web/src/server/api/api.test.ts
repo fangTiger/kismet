@@ -15,6 +15,19 @@ import { MemoryTokenBucket } from './memory';
 import { createReadHandler } from './read';
 import { createRpcHandler } from './rpc';
 
+it('待处理 nonce 每次从 RPC 读取，连续授权和成交不会共用旧 nonce', async () => {
+  const send = vi.fn().mockResolvedValueOnce('0x7').mockResolvedValueOnce('0x8');
+  const post = createRpcHandler({ send, rateLimit: () => true });
+  const request = () => new Request('https://api.test/api/rpc', {
+    method: 'POST',
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionCount',
+      params: ['0x0000000000000000000000000000000000000001', 'pending'] }),
+  });
+  expect(await (await post(request())).json()).toMatchObject({ result: '0x7' });
+  expect(await (await post(request())).json()).toMatchObject({ result: '0x8' });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 const chainId = 5042002;
 const controller = '0x0000000000000000000000000000000000000001';
 const query = z.object({ minBlock: z.string().regex(/^\d+$/).optional() });

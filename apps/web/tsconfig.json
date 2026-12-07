@@ -19,6 +19,7 @@
     "test/**/*.ts",
     "e2e/**/*.ts",
     "playwright.config.ts",
+    "playwright.e2e.config.ts",
     "drizzle.config.ts"
   ]
 }

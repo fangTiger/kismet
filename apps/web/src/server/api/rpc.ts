@@ -132,8 +132,10 @@ export function createRpcHandler({
     }
 
     try {
-      const key = JSON.stringify([method, params]);
-      const entry = cache.get(key);
+      // 钱包的下一笔交易和广播重试必须使用最新的待处理 nonce。
+      const key = method === 'eth_getTransactionCount' && block === 'pending'
+        ? undefined : JSON.stringify([method, params]);
+      const entry = key === undefined ? undefined : cache.get(key);
       if (entry && entry.expiresAt > now()) {
         return contractJson(rpcEndpoint.response, {
           jsonrpc: '2.0',
@@ -145,11 +147,13 @@ export function createRpcHandler({
       const result = rpcResultSchemas[method].parse(
         await send({ method, params }),
       );
-      if (cache.size >= MAX_CACHE_ENTRIES) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
+      if (key !== undefined) {
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+          const oldest = cache.keys().next().value;
+          if (oldest !== undefined) cache.delete(oldest);
+        }
+        cache.set(key, { result, expiresAt: now() + CACHE_MS });
       }
-      cache.set(key, { result, expiresAt: now() + CACHE_MS });
       return contractJson(rpcEndpoint.response, { jsonrpc: '2.0', id, result });
     } catch (error) {
       if (method === 'eth_call' && error instanceof BaseError) {

@@ -7,7 +7,7 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | 路径 | 职责 |
 | --- | --- |
 | `src/app/api/` | 读 API、RPC 代理、回执入库、SIWE 后台和调度入口 |
-| `src/server/db/`、`drizzle/` | Neon 请求级连接、Drizzle schema、事务锁、租约和迁移 |
+| `src/server/db/`、`drizzle/` | Neon 或本地 Postgres 请求级连接、Drizzle schema、事务锁、租约和迁移 |
 | `src/server/indexer/`、`src/server/read/` | 按序抓取链上日志、维护游标和派生表、提供读模型 |
 | `src/server/operations/`、`src/server/admin/` | 题库、热钱包运营交易、Safe 终裁导出、后台会话和审计 |
 | `src/server/monitoring/`、`src/server/points/`、`src/server/users/` | 偿付及治理告警、周 XP 和邀请加成、用户签名和徽章签发 |
@@ -15,6 +15,12 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | [vercel.json](vercel.json)、[GitHub Actions](../../.github/workflows) | 路径调度、外部心跳和加密备份 |
 
 索引先发现新市场，再按区块顺序写入原始日志、派生数据和游标。调度以数据库租约互斥，热钱包交易按发送地址串行，签名后的交易先落库再广播。周 XP 以 UTC 周四 00:00 划周，索引覆盖周末加一小时后才会固化规则快照和结果。
+
+页面、钱包和自动化浏览器测试见 [前端开发与验证](docs/frontend.md)。本地 Postgres 沿用现有迁移，先创建数据库，再从仓库根目录运行下列命令。应用自动为 `localhost`、`127.0.0.1` 或 `::1` 选择 `pg`，也可用 `DATABASE_DRIVER=pg` 显式选择。
+
+```bash
+DATABASE_URL='postgresql://localhost:5432/kismet' pnpm --filter web exec drizzle-kit migrate
+```
 
 ## 环境变量
 

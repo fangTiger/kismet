@@ -216,7 +216,7 @@
     "gas": "USDC 余额不足以覆盖 Gas 和预计实付。",
     "rejected": "你已在钱包中取消。",
     "wrongChain": "请先切换到 Arc 测试网。",
-    "network": "暂无法读取链上数据，正在刷新。",
+    "network": "网络暂时不稳定，请重试",
     "failed": "交易执行失败，请查看钱包或链上回执。",
     "invalidAmount": "请输入有效数量，USDC 最多 6 位小数，OT 最多 18 位。",
     "invalidSlippage": "请输入 0 到 99.99 之间的滑点百分比，最多两位小数。",

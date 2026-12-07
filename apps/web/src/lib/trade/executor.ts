@@ -113,7 +113,8 @@ export function createTradeExecutor(
         notify({ phase: 'success', hash: receipt.transactionHash });
         return receipt;
       } catch (error) {
-        const issue = tradeError(error);
+        const mapped = tradeError(error);
+        const issue = hash && mapped === 'network' ? 'receiptPending' : mapped;
         if (issue === 'receiptPending' && hash) {
           pending.set(sender, { action, hash });
           operations.delete(key);
@@ -121,6 +122,7 @@ export function createTradeExecutor(
           pending.delete(sender);
         }
         notify({ phase: 'failure', issue, hash });
+        if (issue !== mapped) throw new TradeFailure(issue);
         throw error;
       } finally {
         activeAccounts.delete(sender);

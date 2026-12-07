@@ -1,4 +1,5 @@
-import { Pool } from '@neondatabase/serverless';
+import { Pool as NeonPool } from '@neondatabase/serverless';
+import { Pool as PgPool } from 'pg';
 import { afterEach, expect, it, vi } from 'vitest';
 import { withDb } from './client';
 
@@ -7,9 +8,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('每次请求各建一个连接池，成功或抛错均关闭', async () => {
+it.each([
+  ['localhost', undefined, PgPool],
+  ['127.0.0.1', undefined, PgPool],
+  ['[::1]', undefined, PgPool],
+  ['example.neon.tech', undefined, NeonPool],
+  ['db.internal', 'pg', PgPool],
+] as const)('数据库主机 %s、驱动覆盖 %s 时选择对应连接池', async (host, driver, Pool) => {
   // 不执行 SQL，连接池不会搭建数据库连接。
-  vi.stubEnv('DATABASE_URL', 'postgresql://test@127.0.0.1/test');
+  vi.stubEnv('DATABASE_URL', `postgresql://test@${host}/test`);
+  vi.stubEnv('DATABASE_DRIVER', driver);
   const end = vi.spyOn(Pool.prototype, 'end');
   await expect(withDb(async () => '结果')).resolves.toBe('结果');
   await expect(

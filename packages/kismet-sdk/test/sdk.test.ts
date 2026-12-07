@@ -85,6 +85,21 @@ describe('Arc 测试网与部署记录', () => {
       expect.objectContaining({ name: 'simMarginalPrice', type: 'function' }),
     );
   });
+
+  it('本地部署只能用于未托管的回环 RPC，并保留曲线精度', () => {
+    const drill = getDeployment('drill');
+    const env = {
+      KISMET_DEPLOYMENT: 'local',
+      ARC_RPC_URL: 'http://127.0.0.1:8545',
+      KISMET_LOCAL_DEPLOYMENT: JSON.stringify(drill, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value),
+    };
+    expect(getDeploymentFromEnv(env)).toEqual(drill);
+    expect(() => getDeploymentFromEnv({ ...env, VERCEL_ENV: 'production' })).toThrow();
+    expect(() => getDeploymentFromEnv({ ...env, ARC_RPC_URL: 'https://public.example' })).toThrow();
+    expect(() => getDeploymentFromEnv({ ...env, ARC_RPC_FALLBACK_URL: 'https://public.example' })).toThrow();
+    expect(() => getDeploymentFromEnv({ ...env, KISMET_LOCAL_DEPLOYMENT: '{}' })).toThrow();
+  });
 });
 
 describe('USDC、OT 与结果工具', () => {

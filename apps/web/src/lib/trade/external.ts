@@ -14,6 +14,7 @@ import { readTradeHead } from './chain';
 import { TradeFailure, tradeError } from './errors';
 import type { EnsureTermsConsent } from './terms-consent';
 import { createTradeExecutor, type TradeAction } from './executor';
+import { createWalletNonceGuard } from './wallet-nonce';
 
 const executors = new WeakMap<Config, {
   executor: ReturnType<typeof createTradeExecutor>;
@@ -96,7 +97,7 @@ async function confirm(hash: Hash, action: TradeAction) {
           !(error instanceof TransactionReceiptNotFoundError) &&
           tradeError(error) !== 'network'
         )
-          throw error;
+          throw new TradeFailure('receiptPending');
       });
     if (receipt?.status === 'success') return receipt;
     if (receipt?.status === 'reverted') {
@@ -123,6 +124,9 @@ export function externalTradeExecutor(config: Config, ensureTerms: EnsureTermsCo
     existing.ensureTerms = ensureTerms;
     return existing.executor;
   }
+  const sendWithNonce = createWalletNonceGuard((address) =>
+    arcRpc.getTransactionCount({ address, blockTag: 'pending' }),
+  );
   const executor = createTradeExecutor(async (action) => {
     const from = action.request.account;
     await entry.ensureTerms(from);
@@ -133,19 +137,16 @@ export function externalTradeExecutor(config: Config, ensureTerms: EnsureTermsCo
     if (!address || !isAddressEqual(address, from))
       throw new TradeFailure('walletChanged');
     if (chainId !== walletChain.id) throw new TradeFailure('wrongChain');
-    try {
-      return await sendTransaction(config, {
+    return sendWithNonce(from, tx, (nonce) =>
+      sendTransaction(config, {
         ...tx,
         ...fees,
         account: from,
         chainId,
         connector,
-      });
-    } catch (error) {
-      if (tradeError(error) === 'network')
-        throw new TradeFailure('sendUnknown');
-      throw error;
-    }
+        nonce,
+      }),
+    );
   }, confirm);
   const entry = { executor, ensureTerms };
   executors.set(config, entry);

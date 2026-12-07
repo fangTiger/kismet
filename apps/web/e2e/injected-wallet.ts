@@ -65,6 +65,7 @@ export async function sendWithNonceRetry(
 export async function injectWallet(
   page: Page,
   key = process.env.E2E_WALLET_PRIVATE_KEY,
+  { failFirstSend }: { failFirstSend?: () => void } = {},
 ) {
   const rpc = process.env.E2E_RPC_URL;
   if (!key || !isHash(key) || !rpc)
@@ -131,6 +132,9 @@ export async function injectWallet(
                 },
               ],
             };
+          case 'wallet_sendTransaction':
+            // viem 在注入钱包报告 -32601 后会尝试此备用方法。
+            return { error: { code: -32601, message: 'Method not found' } };
           case 'eth_sendTransaction': {
             const tx = (params[0] ?? {}) as Record<string, string | undefined>;
             if (
@@ -145,6 +149,12 @@ export async function injectWallet(
               value === undefined ? undefined : BigInt(value);
             const data = tx.data ?? tx.input ?? '0x';
             if (!isHex(data)) break;
+            if (failFirstSend) {
+              failFirstSend();
+              failFirstSend = undefined;
+              return { error: { code: -32601, message: 'Method not found' } };
+            }
+            const requestedNonce = tx.nonce === undefined ? undefined : Number(BigInt(tx.nonce));
             const to = getAddress(tx.to);
             let raw: Hex | undefined;
             const hash = await sendWithNonceRetry(
@@ -154,6 +164,8 @@ export async function injectWallet(
                   blockTag: 'pending',
                 }),
               async (nonce) => {
+                if (requestedNonce !== undefined && nonce !== requestedNonce)
+                  throw new Error('测试钱包收到与待处理 nonce 不同的交易');
                 // 首次准备并签名，重试时重发相同的原始交易。
                 if (!raw) {
                   const prepared = await wallet.prepareTransactionRequest({
@@ -214,7 +226,9 @@ export async function injectWallet(
         return {
           error: { code: 4100, message: '请求与测试钱包账户或网络不匹配。' },
         };
-      } catch {
+      } catch (error) {
+        if (process.env.E2E_VERBOSE === '1')
+          console.info(`测试钱包 ${method} 失败（${error instanceof Error ? error.name : '未知类型'}）`);
         // 不把 RPC URL、签名输入或上游错误详情交给浏览器或测试日志。
         return { error: { code: -32603, message: '测试钱包 RPC 请求失败。' } };
       }

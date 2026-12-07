@@ -1475,6 +1475,41 @@ select {
   margin-top: 0.2rem;
 }
 
+.admin-alert-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.admin-alert-subject {
+  width: clamp(8rem, 22vw, 18rem);
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.admin-alert-subject summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.admin-alert-subject small {
+  overflow-wrap: anywhere;
+}
+
+.admin-alert-table .admin-alert-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.admin-alert-table .admin-priority .admin-alert-actions {
+  background: color-mix(in srgb, #e78425 18%, var(--panel));
+}
+
 .admin-priority {
   background: color-mix(in srgb, #e78425 18%, var(--panel));
 }

@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import en from '../../../messages/en.json';
 import { DataProvider } from '../data-provider';
 import { AdminConsole } from './admin-console';
+import { AlertsPanel } from './alerts-panel';
 
 const address = '0x0000000000000000000000000000000000000001';
 const hash = `0x${'1'.repeat(64)}`;
@@ -57,6 +58,21 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('长告警主体可查看全文，并保留确认按钮', async () => {
+  const subject = 'long-market-subject-'.repeat(14);
+  const seenAt = '2026-01-01T00:00:00.000Z';
+  const fetch = api((path) => Response.json(path.includes('/solvency')
+    ? { items: [], blockNumber: null }
+    : path.endsWith('/acknowledge') ? { id: 1, acknowledged: true }
+    : { items: [{ id: 1, level: 'warning', type: 'solvency-unknown', subject,
+      details: {}, count: 1, firstSeenAt: seenAt, lastSeenAt: seenAt,
+      lastNotifiedAt: null, acknowledgedAt: null, acknowledgedBy: null }] }));
+  render(<AlertsPanel actor={address} />, { wrapper });
+  expect(await screen.findByTitle(subject)).toHaveTextContent(subject);
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Acknowledge' }));
+  expect(fetch).toHaveBeenCalledWith('/api/admin/alerts/1/acknowledge', expect.objectContaining({ method: 'POST' }));
 });
 
 it('非白名单 API 返回 403 后显示无权限且不请求签名', async () => {
