@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { adminErrorSchema, cronTickEndpoint } from 'kismet-api';
+import { logServerError } from 'kismet-sdk/server';
 import { contractJson } from '../../../../server/api/http';
 import { withDb } from '../../../../server/db/client';
 import { canWriteOperations } from '../../../../server/operations/runtime';
@@ -35,7 +36,8 @@ export async function GET(request: Request) {
     const status =
       result.status === 'failed' ? 503 : result.status === 'busy' ? 202 : 200;
     return contractJson(cronTickEndpoint.response, result, status);
-  } catch {
+  } catch (error) {
+    logServerError('schedule', 'tick', error, { responseStatus: 503 });
     return contractJson(adminErrorSchema, { error: '调度暂时不可用' }, 503);
   }
 }

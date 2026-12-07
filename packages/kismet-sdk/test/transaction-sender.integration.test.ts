@@ -389,6 +389,21 @@ describe('服务端交易发送器（anvil）', () => {
     await assertMined([record.attempts[0].hash]);
   });
 
+  it('普通重试次数为零时仍对 429 退避并重发同一签名', async () => {
+    faults = ['rate', 'rate'];
+    const started = Date.now();
+    const record = await createSender({ maxRetries: 0 }).send(
+      'open:限流恢复',
+      transfer,
+    );
+    expect(record.status).toBe('confirmed');
+    expect(rawRequests).toEqual(
+      Array(3).fill(record.attempts[0].rawTransaction),
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_300);
+    await assertMined([record.attempts[0].hash]);
+  });
+
   it('主 RPC 暂未返回收据时以备用 RPC 查到的真实回执为准', async () => {
     const sender = createSender({
       fallbackRpcUrl: upstream,
@@ -411,6 +426,7 @@ describe('服务端交易发送器（anvil）', () => {
       fallbackRpcUrl: `${rpcUrl}/unavailable`,
       externalNonceConfirmationMs: 0,
       maxRetries: 0,
+      rpcRetryBudgetMs: 750,
     });
     const record = await sender.send('open:备用节点不可用', transfer, {
       deferReceipt: true,

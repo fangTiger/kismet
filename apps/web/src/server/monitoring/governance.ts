@@ -12,6 +12,7 @@ import {
   zeroHash,
   type Address,
 } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import { z } from 'zod';
 import type { Database } from '../db/client';
 import { governanceEvents, monitorCursor, resolutions } from '../db/schema';
@@ -34,9 +35,26 @@ const roleOverridesSchema = z.array(
   }),
 );
 
+function addressFromKey(key: string | undefined): Address | undefined {
+  if (!key) return undefined;
+  if (!/^0x[0-9a-f]{64}$/i.test(key)) throw new Error('监控使用的私钥格式无效');
+  try {
+    return privateKeyToAccount(key as `0x${string}`).address;
+  } catch {
+    throw new Error('监控使用的私钥无效');
+  }
+}
+
+export function monitorWallet(deployment: MonitorDeployment): Address {
+  return (
+    addressFromKey(process.env.HOT_WALLET_PRIVATE_KEY) ??
+    deployment.config.hotWallet
+  );
+}
+
 function roleAllowlist(deployment: MonitorDeployment, wallet: Address) {
   const { controller, router, adaptor, badge } = deployment.addresses;
-  const { deployer, highPriv, hotWallet } = deployment.config;
+  const { deployer, highPriv } = deployment.config;
   const overrides = process.env.MONITOR_ROLE_ALLOWLIST;
   const entries = [
     ...[controller, router, adaptor, badge].map((contract) => ({
@@ -53,7 +71,7 @@ function roleAllowlist(deployment: MonitorDeployment, wallet: Address) {
     ...['CREATOR_ROLE', 'RESOLVER_ROLE'].map((name) => ({
       contract: adaptor,
       role: role(name),
-      accounts: [hotWallet, wallet],
+      accounts: [wallet],
     })),
     ...(overrides ? roleOverridesSchema.parse(JSON.parse(overrides)) : []),
   ];
@@ -99,13 +117,13 @@ const governanceChangeTypes: Readonly<
 export async function checkIndexedChanges({
   db,
   deployment,
-  wallet,
+  wallet = monitorWallet(deployment),
   cursorBlock,
   report,
 }: {
   db: Database;
   deployment: MonitorDeployment;
-  wallet: Address;
+  wallet?: Address;
   cursorBlock?: bigint;
   report: AlertSink;
 }) {
@@ -320,6 +338,11 @@ export async function checkGovernanceState({
   if (configuredSigner !== undefined && !isAddress(configuredSigner))
     throw new RangeError('MONITOR_EXPECTED_BADGE_SIGNER 地址无效');
 
+  const expectedSigner =
+    configuredSigner ??
+    addressFromKey(process.env.BADGE_SIGNER_PRIVATE_KEY) ??
+    badgeSigner;
+
   const checks: GovernanceCheck[] = [
     {
       level: 'warning',
@@ -347,7 +370,7 @@ export async function checkGovernanceState({
     addressCheck(
       'governance-signer-state',
       { address: badge, abi: kismetBadgeAbi, functionName: 'signer' },
-      [configuredSigner ?? badgeSigner],
+      [expectedSigner],
     ),
     ...[controllerProxyAdmin, routerProxyAdmin].map((address) =>
       addressCheck(
@@ -451,6 +474,7 @@ export async function checkGovernanceState({
           rpc,
           blockNumber,
           checks.map(({ call }) => call),
+          'governance-multicall',
         );
   const unknown: string[] = [];
   for (const [index, { call, type, level, assess }] of checks.entries()) {

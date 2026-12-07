@@ -17,6 +17,7 @@ import {
   claims,
   governanceEvents,
   holdings,
+  indexCursor,
   invitations,
   inviteCodes,
   markets,
@@ -247,6 +248,107 @@ describe('链上索引', () => {
     await fixture?.close();
   });
 
+  it.each([
+    { code: -32012, message: 'requested range too large' },
+    { code: -32005, message: 'block range exceeds provider limit' },
+  ])(
+    '回补时二分被拒绝的日志范围并只补读缺失时间 %#',
+    async (rangeError) => {
+      const events = [
+        { ...open[0], blockTimestamp: 101n },
+        { ...open[1], blockTimestamp: 101n },
+        ...open.slice(2).map((entry) => ({ ...entry, blockTimestamp: 101n })),
+        resolve(3, 0n, 1n),
+        { ...resolve(4, 1n, 2n), blockTimestamp: 404n },
+      ];
+      const { getLogs, rpc } = source(events, 8n);
+      const readLogs = getLogs.getMockImplementation()!;
+      let limitFailures = 0;
+      getLogs.mockImplementation(async (query) => {
+        if (query.toBlock! - query.fromBlock! + 1n > 2n) {
+          expect(await fixture.db.select().from(indexCursor)).toEqual([]);
+          throw rangeError;
+        }
+        if (limitFailures++ === 0)
+          throw { code: -32005, message: 'rate limit exceeded' };
+        if (limitFailures === 2) throw { status: 429 };
+        return readLogs(query);
+      });
+      const indexer = createIndexer({ db: fixture.db, rpc, deployment });
+      expect(await indexer.advance(8n, { deadline: Date.now() + 12_000 })).toBe(
+        8n,
+      );
+      expect(await indexer.getCursor()).toMatchObject({
+        blockNumber: 8n,
+        blockTimestamp: 80n,
+      });
+      const saved = await fixture.db.select().from(rawEvents);
+      expect(saved).toHaveLength(events.length);
+      expect(
+        saved
+          .filter(({ blockNumber }) => blockNumber === 1n)
+          .every(({ blockTimestamp }) => blockTimestamp === 101n),
+      ).toBe(true);
+      expect(saved).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ blockNumber: 3n, blockTimestamp: 30n }),
+          expect.objectContaining({ blockNumber: 4n, blockTimestamp: 404n }),
+        ]),
+      );
+      const blockReads = vi
+        .mocked(rpc.getBlock)
+        .mock.calls.map(([call]) => call?.blockNumber);
+      expect(blockReads).toEqual([2n, 3n, 4n, 6n, 8n]);
+    },
+    15_000,
+  );
+
+  it('日志已有时间时只读取段尾，且区块跨度最多 10000', async () => {
+    const { getLogs, rpc } = source(
+      open.map((entry) => ({ ...entry, blockTimestamp: 101n })),
+      10_001n,
+    );
+    const indexer = createIndexer({
+      db: fixture.db,
+      rpc,
+      deployment,
+      segmentSize: 20_000,
+    });
+    expect(await indexer.advance(10_001n)).toBe(10_001n);
+    expect(
+      getLogs.mock.calls.map(
+        ([query]) => query.toBlock! - query.fromBlock! + 1n,
+      ),
+    ).toEqual(expect.arrayContaining([10_000n, 1n]));
+    expect(
+      vi.mocked(rpc.getBlock).mock.calls.map(([call]) => call?.blockNumber),
+    ).toEqual([10_000n, 10_001n]);
+    expect(await fixture.db.select().from(rawEvents)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ blockNumber: 1n, blockTimestamp: 101n }),
+      ]),
+    );
+  });
+
+  it('单块日志仍被节点拒绝时保留已提交水位', async () => {
+    const { getLogs, rpc } = source([], 3n);
+    const readLogs = getLogs.getMockImplementation()!;
+    getLogs.mockImplementation((query) => {
+      if (query.toBlock! >= 3n) return Promise.reject({ code: -32012 });
+      return readLogs(query);
+    });
+    const indexer = createIndexer({
+      db: fixture.db,
+      rpc,
+      deployment,
+      segmentSize: 2,
+    });
+    await expect(indexer.advance(3n)).rejects.toMatchObject({
+      name: 'IndexerRpcError',
+    });
+    expect(await indexer.getCursor()).toMatchObject({ blockNumber: 2n });
+  });
+
   it('发现同段新市场，按序记录种子和成交，重复推进、并发推进与重放结果一致', async () => {
     const events = [
       ...open,
@@ -418,7 +520,7 @@ describe('链上索引', () => {
   it('瞬时 RPC 连续失败记录告警且不推进', async () => {
     const { rpc, getLogs } = source([], 1n);
     getLogs.mockRejectedValue(
-      Object.assign(new Error('too many requests'), { status: 429 }),
+      Object.assign(new Error('RPC temporarily unavailable'), { status: 503 }),
     );
     const { db } = fixture;
     const indexer = createIndexer({ db, rpc, deployment, retryDelayMs: 0 });
@@ -547,7 +649,7 @@ describe('链上索引', () => {
     await indexer.advance(1n);
     const checkpoint = (await indexer.getCursor())!;
     getLogs.mockRejectedValue(
-      Object.assign(new Error('too many requests'), { status: 429 }),
+      Object.assign(new Error('RPC temporarily unavailable'), { status: 503 }),
     );
     getBlockNumber.mockResolvedValue(3n);
     await expect(indexer.advance(3n)).rejects.toThrow('索引 RPC');
@@ -572,7 +674,7 @@ describe('链上索引', () => {
     vi.stubEnv('TELEGRAM_CHAT_ID', 'test-chat');
     vi.stubGlobal('fetch', push);
     getBlockNumber.mockRejectedValue(
-      Object.assign(new Error('内部 RPC 凭据不应写入告警'), { status: 429 }),
+      Object.assign(new Error('内部 RPC 凭据不应写入告警'), { status: 503 }),
     );
     try {
       const indexer = createIndexer({ db, rpc, deployment, retryDelayMs: 0 });

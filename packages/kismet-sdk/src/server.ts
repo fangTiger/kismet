@@ -15,6 +15,27 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
+import {
+  classifyRpcError,
+  DEFAULT_RPC_RETRY_BUDGET_MS,
+  DEFAULT_RPC_TIMEOUT_MS,
+  errorChain,
+  errorText,
+  retryRpcCall,
+  RpcDeadlineExceeded,
+  withinRpcDeadline,
+} from './rpc.js';
+import { logServerError } from './server-log.js';
+
+export {
+  classifyRpcError,
+  retryRpcCall,
+  rpcTimeoutMs,
+  RpcDeadlineExceeded,
+  DEFAULT_RPC_RETRY_BUDGET_MS,
+} from './rpc.js';
+export { logServerError, redactMessage } from './server-log.js';
+
 export interface TransactionFees {
   readonly maxFeePerGas: bigint;
   readonly maxPriorityFeePerGas: bigint;
@@ -87,6 +108,9 @@ export interface TransactionSenderOptions {
   readonly maxRetries?: number;
   readonly retryDelayMs?: number;
   readonly rpcTimeoutMs?: number;
+  readonly rpcRetryBudgetMs?: number;
+  /** 调度可为该发送器中的所有 RPC 设置同一个绝对截止时间。 */
+  readonly rpcDeadline?: number;
   readonly replacementAfterMs?: number;
   readonly externalNonceConfirmationMs?: number;
   readonly onExternalNonceSuperseded?: (
@@ -140,69 +164,21 @@ export class TransactionRpcError extends Error {
   }
 }
 
-type RpcErrorDetails = {
-  readonly cause?: unknown;
-  readonly code?: unknown;
-  readonly status?: unknown;
-  readonly message?: unknown;
-  readonly details?: unknown;
-  readonly name?: unknown;
-};
-
-function errorChain(error: unknown): RpcErrorDetails[] {
-  const seen = new Set<unknown>();
-  const chain: RpcErrorDetails[] = [];
-  while (typeof error === 'object' && error !== null && !seen.has(error)) {
-    seen.add(error);
-    const entry = error as RpcErrorDetails;
-    chain.push(entry);
-    error = entry.cause;
-  }
-  return chain;
-}
-
-function errorText(entry: RpcErrorDetails): string {
-  return [entry.message, entry.details]
-    .filter((part) => typeof part === 'string')
-    .join('\n');
-}
-
-const transientCodes = new Set<unknown>([
-  -32601,
-  -32005,
-  429,
-  'ECONNABORTED',
-  'ECONNREFUSED',
-  'ECONNRESET',
-  'EPIPE',
-  'ETIMEDOUT',
-  'ERR_SSL_UNEXPECTED_EOF_WHILE_READING',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-  'UND_ERR_SOCKET',
-]);
-
 export function isTransientTransactionRpcError(error: unknown): boolean {
-  return errorChain(error).some(
-    (entry) =>
-      (entry instanceof TransactionRpcError && entry.kind === 'transient') ||
-      transientCodes.has(entry.code) ||
-      entry.status === 429 ||
-      (typeof entry.status === 'number' &&
-        entry.status >= 500 &&
-        entry.status <= 599) ||
-      entry.name === 'TimeoutError' ||
-      entry.name === 'AbortError' ||
-      entry.name === 'SocketClosedError' ||
-      /(?:too many requests|rate limit|timed out|timeout|unexpected eof|tls[^\n]*eof|socket hang up|socket has been closed|connection (?:closed|reset|aborted|interrupted|terminated)|fetch failed)/i.test(
-        errorText(entry),
-      ),
+  const kind = classifyRpcError(error);
+  return (
+    kind === 'rate-limit' ||
+    kind === 'transient' ||
+    errorChain(error).some(
+      (entry) =>
+        entry instanceof TransactionRpcError && entry.kind === 'transient',
+    )
   );
 }
 
 function classifyRpcFailure(error: unknown): RpcFailure {
   if (error instanceof TransactionRpcError) return error.kind;
+  if (error instanceof RpcDeadlineExceeded) return 'transient';
   if (error instanceof TransactionReceiptNotFoundError)
     return 'receipt-not-found';
   if (isTransientTransactionRpcError(error)) return 'transient';
@@ -266,7 +242,9 @@ export function createTransactionSender(
     baseFeeMultiplier = 2n,
     maxRetries = 3,
     retryDelayMs = 250,
-    rpcTimeoutMs = 10_000,
+    rpcTimeoutMs = DEFAULT_RPC_TIMEOUT_MS,
+    rpcRetryBudgetMs = DEFAULT_RPC_RETRY_BUDGET_MS,
+    rpcDeadline = Infinity,
     replacementAfterMs = 120_000,
     externalNonceConfirmationMs = 120_000,
     onExternalNonceSuperseded,
@@ -277,13 +255,20 @@ export function createTransactionSender(
     maxRetries,
     retryDelayMs,
     rpcTimeoutMs,
+    rpcRetryBudgetMs,
     replacementAfterMs,
     externalNonceConfirmationMs,
   ]) {
     if (!Number.isSafeInteger(value) || value < 0)
       throw new RangeError('交易发送器的数字配置必须为非负安全整数');
   }
-  if (chainId === 0 || rpcTimeoutMs === 0 || rpcTimeoutMs > 2_147_483_647) {
+  if (
+    chainId === 0 ||
+    rpcTimeoutMs === 0 ||
+    rpcTimeoutMs > 2_147_483_647 ||
+    rpcRetryBudgetMs === 0 ||
+    rpcRetryBudgetMs > 2_147_483_647
+  ) {
     throw new RangeError('链 ID 或 RPC 超时时间超出范围');
   }
   if (
@@ -337,52 +322,60 @@ export function createTransactionSender(
       requireAllReceiptMisses?: boolean;
     } = {},
   ): Promise<T> {
-    let waitMs = Math.min(retryDelayMs, 2_147_483_647);
     const phase = transactionHash ? 'broadcast' : 'read';
-    for (let retry = 0; retry <= maxRetries && Date.now() < deadline; retry++) {
-      let missingReceipts = 0;
-      for (const [index, endpoint] of endpoints.entries()) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) break;
-        const timer = Number.isFinite(deadline)
-          ? new AbortController()
-          : undefined;
-        try {
-          if (!timer) return await invokeRpc(endpoint, call);
-          return await Promise.race([
-            invokeRpc(endpoint, call),
-            delay(
-              Math.ceil(remaining / (endpoints.length - index)),
-              undefined,
-              { signal: timer.signal },
-            ).then(() => {
-              throw new TransactionRpcError(
-                phase,
-                'transient',
-                transactionHash,
+    const expires = Math.min(
+      rpcDeadline,
+      deadline,
+      Date.now() + rpcRetryBudgetMs,
+    );
+    try {
+      return await retryRpcCall(
+        async () => {
+          let missingReceipts = 0;
+          let transient: unknown;
+          for (const [index, endpoint] of endpoints.entries()) {
+            const remaining = expires - Date.now();
+            const endpointDeadline =
+              Date.now() +
+              Math.max(0, Math.ceil(remaining / (endpoints.length - index)));
+            try {
+              return await withinRpcDeadline(endpointDeadline, () =>
+                invokeRpc(endpoint, call),
               );
-            }),
-          ]);
-        } catch (error) {
-          const kind = classifyRpcFailure(error);
-          if (kind === 'receipt-not-found') missingReceipts++;
-          else if (kind !== 'transient')
-            // viem 的原始错误可能含 RPC 凭据或已签名的请求体。
-            throw new TransactionRpcError(phase, kind, transactionHash);
-        } finally {
-          timer?.abort();
-        }
-      }
-      if (
-        missingReceipts > 0 &&
-        (!requireAllReceiptMisses || missingReceipts === endpoints.length)
-      )
-        throw new TransactionRpcError(phase, 'receipt-not-found');
-      if (retry < maxRetries && waitMs > 0 && Date.now() < deadline)
-        await delay(Math.min(waitMs, deadline - Date.now()));
-      waitMs = Math.min(waitMs * 2, 2_147_483_647);
+            } catch (error) {
+              const kind = classifyRpcFailure(error);
+              if (kind === 'receipt-not-found') {
+                missingReceipts++;
+              } else if (kind !== 'transient') {
+                // 对外异常只携带固定描述，链上响应留给脱敏日志。
+                if (kind !== 'already-known')
+                  logServerError('transaction-sender', phase, error);
+                throw new TransactionRpcError(phase, kind, transactionHash);
+              } else if (
+                !transient ||
+                classifyRpcError(error) === 'rate-limit'
+              ) {
+                transient = error;
+              }
+            }
+          }
+          if (
+            missingReceipts > 0 &&
+            (!requireAllReceiptMisses || missingReceipts === endpoints.length)
+          )
+            throw new TransactionRpcError(phase, 'receipt-not-found');
+          throw (
+            transient ??
+            new TransactionRpcError(phase, 'transient', transactionHash)
+          );
+        },
+        { deadline: expires, maxRetries, retryDelayMs },
+      );
+    } catch (error) {
+      if (error instanceof TransactionRpcError) throw error;
+      logServerError('transaction-sender', phase, error);
+      throw new TransactionRpcError(phase, 'transient', transactionHash);
     }
-    throw new TransactionRpcError(phase, 'transient', transactionHash);
   }
 
   async function getFees(previous?: TransactionFees): Promise<TransactionFees> {
@@ -665,7 +658,7 @@ export function createTransactionSender(
         timeoutMs > 2_147_483_647
       )
         throw new RangeError('等待回执时限必须为非负整数毫秒数');
-      const deadline = Date.now() + timeoutMs;
+      const deadline = Math.min(rpcDeadline, Date.now() + timeoutMs);
       return lock.withLock(from, async () => {
         let record = await store.findByBusinessKey(businessKey);
         if (!record || record.status !== 'pending') return record;

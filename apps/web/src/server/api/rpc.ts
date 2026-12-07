@@ -6,16 +6,10 @@ import {
   rpcErrorSchema,
   rpcResultSchemas,
 } from 'kismet-api';
-import { createArcTestnet } from 'kismet-sdk';
-import {
-  BaseError,
-  RpcRequestError,
-  createPublicClient,
-  fallback,
-  http,
-  type EIP1193RequestFn,
-} from 'viem';
+import { logServerError } from 'kismet-sdk/server';
+import { BaseError, RpcRequestError, type EIP1193RequestFn } from 'viem';
 import type { z } from 'zod';
+import { createArcServerClient } from '../arc-rpc';
 import { contractJson } from './http';
 import { MemoryTokenBucket, requestIp } from './memory';
 
@@ -31,14 +25,7 @@ type Upstream = (
 ) => Promise<unknown>;
 
 function sendToArc(input: Pick<RpcInput, 'method' | 'params'>) {
-  const chain = createArcTestnet();
-  const transport = fallback(
-    chain.rpcUrls.default.http.map((url) =>
-      http(url, { timeout: 2_500, retryCount: 0 }),
-    ),
-    { retryCount: 0 },
-  );
-  const client = createPublicClient({ chain, transport });
+  const client = createArcServerClient({ budgetMs: 8_000, timeoutMs: 2_500 });
   return (client.request as EIP1193RequestFn)(input);
 }
 
@@ -118,7 +105,10 @@ export function createRpcHandler({
             await send({ method: 'eth_blockNumber', params: [] }),
           ),
         );
-      } catch {
+      } catch (error) {
+        logServerError('rpc-api', 'eth_blockNumber', error, {
+          responseStatus: 503,
+        });
         return rpcError(id, 503, -32000, '链头查询暂时不可用');
       }
       const requested = BigInt(block);
@@ -163,6 +153,7 @@ export function createRpcHandler({
           return rpcError(id, 200, 3, 'execution reverted', data);
         }
       }
+      logServerError('rpc-api', method, error, { responseStatus: 503 });
       return rpcError(id, 503, -32000, '链上查询暂时不可用');
     }
   };

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { logServerError } from 'kismet-sdk/server';
 import type { Database } from '../db/client';
 import { acquireLease, releaseLease } from '../db/locks';
 import { scheduleStatus } from '../db/schema';
@@ -24,8 +25,9 @@ function indexLeaseWaitMs() {
 }
 
 export async function runSchedule(db: Database) {
-  const deadline = Date.now() + 270_000;
-  const ops = createArcOperations(db);
+  const startedAt = Date.now();
+  const deadline = startedAt + 270_000;
+  const ops = createArcOperations(db, deadline);
   const { chainId, addresses } = ops.deployment;
   const name = `offchain-schedule:${chainId}:${addresses.controller.toLowerCase()}`;
   const holder = randomUUID();
@@ -36,12 +38,27 @@ export async function runSchedule(db: Database) {
     const previous = await readScheduleStatus(db, chainId);
     const failed: string[] = [];
     let skippedIndex = false;
+    let indexedBlocks = 0n;
+    const steps: Record<
+      string,
+      {
+        status: 'success' | 'failed' | 'skipped';
+        durationMs: number;
+      }
+    > = {};
     let indexer: ReturnType<typeof createArcIndexer> | undefined;
     const run = async (step: string, task: () => Promise<unknown>) => {
+      const startedAt = Date.now();
       try {
         await task();
-      } catch {
+        steps[step] = {
+          status: step === 'index' && skippedIndex ? 'skipped' : 'success',
+          durationMs: Date.now() - startedAt,
+        };
+      } catch (error) {
+        steps[step] = { status: 'failed', durationMs: Date.now() - startedAt };
         failed.push(step);
+        logServerError('schedule', step, error, { responseStatus: 503 });
         await ops.report({
           level: 'warning',
           type: 'schedule-step-failed',
@@ -64,7 +81,12 @@ export async function runSchedule(db: Database) {
       for (;;) {
         const indexed = await processReceiptQueue(
           { db, indexer },
-          { deadline: indexDeadline },
+          {
+            deadline: indexDeadline,
+            onProgress: (blocks) => {
+              indexedBlocks = blocks;
+            },
+          },
         );
         if (indexed !== undefined) return;
         const remaining = waitUntil - Date.now();
@@ -75,10 +97,13 @@ export async function runSchedule(db: Database) {
         await delay(Math.min(INDEX_LEASE_POLL_MS, remaining));
       }
     });
-    if (ops.wallet) {
-      await run('open-markets', ops.runOpenMarkets);
-      await run('settle-timeouts', ops.runTimeoutSettlements);
-      await run('resolution-audits', ops.reconcileResolutionAudits);
+    for (const [step, task] of [
+      ['open-markets', ops.runOpenMarkets],
+      ['settle-timeouts', ops.runTimeoutSettlements],
+      ['resolution-audits', ops.reconcileResolutionAudits],
+    ] as const) {
+      if (ops.wallet) await run(step, task);
+      else steps[step] = { status: 'skipped', durationMs: 0 };
     }
     await run('monitoring', async () => {
       await runMonitoring({
@@ -118,6 +143,15 @@ export async function runSchedule(db: Database) {
         target: scheduleStatus.chainId,
         set: { lastSuccessAt },
       });
+    console.info(
+      JSON.stringify({
+        scope: 'schedule',
+        operation: 'summary',
+        durationMs: Date.now() - startedAt,
+        indexedBlocks: indexedBlocks.toString(),
+        steps,
+      }),
+    );
     return {
       status: 'success',
       lastSuccessfulScheduleAt: lastSuccessAt.toISOString(),

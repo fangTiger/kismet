@@ -66,6 +66,7 @@ beforeEach(async () => {
   });
   vi.mocked(createArcIndexer).mockReturnValue({
     deployment,
+    getCursor: vi.fn(async () => ({ blockNumber: 12n })),
     getHead,
     advance,
     reconcileOutstandingCollateral,
@@ -171,4 +172,28 @@ it('获得租约后的索引 RPC 故障仍记为失败并保留调度心跳', as
   expect(await db.select().from(scheduleStatus)).toMatchObject([
     { lastSuccessAt: previous },
   ]);
+});
+
+it('成功调度输出各步骤耗时和已推进区块数', async () => {
+  const { db } = fixture;
+  await releaseLease(db, name, 'receipt-request');
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    await runSchedule(db);
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
+      scope: 'schedule',
+      operation: 'summary',
+      durationMs: 0,
+      indexedBlocks: '8',
+      steps: {
+        index: { status: 'success', durationMs: 0 },
+        'open-markets': { status: 'success', durationMs: 0 },
+        monitoring: { status: 'success', durationMs: 0 },
+        'points-settlement': { status: 'success', durationMs: 0 },
+      },
+    });
+  } finally {
+    log.mockRestore();
+  }
 });

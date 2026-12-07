@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   and,
   asc,
@@ -18,14 +17,17 @@ import {
   getDeploymentFromEnv,
   powerCurveAbi,
 } from 'kismet-sdk';
-import { isTransientTransactionRpcError } from 'kismet-sdk/server';
+import {
+  classifyRpcError,
+  logServerError,
+  retryRpcCall,
+  RpcDeadlineExceeded,
+} from 'kismet-sdk/server';
 import {
   BaseError,
   ContractFunctionZeroDataError,
   createPublicClient,
   erc20Abi,
-  fallback,
-  http,
   toEventSelector,
   toFunctionSelector,
   TransactionReceiptNotFoundError,
@@ -35,6 +37,7 @@ import {
   type PublicClient,
   type TransactionReceipt,
 } from 'viem';
+import { arcRpcTransport } from '../arc-rpc';
 import type { Database } from '../db/client';
 import { tryAdvisoryXactLock } from '../db/locks';
 import {
@@ -74,9 +77,10 @@ export type IndexerRpc = Pick<
 type CurveSnapshot = typeof curveSnapshots.$inferInsert;
 type MinedLog = Log<bigint, number, false>;
 
-const defaultSegmentSize = 500;
+const maxSegmentSize = 10_000;
+const rebuildBatchSize = 500;
 const addressBatchSize = 80;
-const readConcurrency = 12;
+const defaultReadConcurrency = 4;
 const delayThresholdMs = 45 * 60_000;
 const skimSelector = toFunctionSelector('skim()');
 const claimSelector = toFunctionSelector('claim(address,uint256[],uint256[])');
@@ -91,6 +95,7 @@ export interface IndexerOptions {
   rpc: IndexerRpc;
   deployment: IndexDeployment;
   segmentSize?: number;
+  readConcurrency?: number;
   retryDelayMs?: number;
 }
 
@@ -100,13 +105,16 @@ export interface AdvanceOptions {
 }
 
 export class IndexerRpcError extends Error {
-  constructor(operation: string, cause: unknown) {
+  constructor(
+    readonly operation: string,
+    cause: unknown,
+  ) {
     super(`索引 RPC 调用失败：${operation}`, { cause });
     this.name = 'IndexerRpcError';
   }
 }
 
-class IndexBudgetExceeded extends Error {}
+class IndexLogRangeError extends IndexerRpcError {}
 
 function batches<T>(items: T[], size: number): T[][] {
   const result: T[][] = [];
@@ -150,37 +158,18 @@ export function selectUnsettledMarkets(db: Database, chainId: number) {
     );
 }
 
-async function withDeadline<T>(
-  deadline: number | undefined,
-  work: () => Promise<T>,
-) {
-  if (deadline === undefined) return work();
-  if (Date.now() >= deadline) throw new IndexBudgetExceeded();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      work(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new IndexBudgetExceeded()),
-          deadline - Date.now(),
-        );
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export function createIndexer({
   db,
   rpc,
   deployment,
-  segmentSize = defaultSegmentSize,
+  segmentSize = maxSegmentSize,
+  readConcurrency = defaultReadConcurrency,
   retryDelayMs = 250,
 }: IndexerOptions) {
   if (!Number.isSafeInteger(segmentSize) || segmentSize <= 0)
     throw new RangeError('索引跨度必须为正整数');
+  if (!Number.isSafeInteger(readConcurrency) || readConcurrency <= 0)
+    throw new RangeError('索引读取并发必须为正整数');
   if (!Number.isSafeInteger(deployment.startBlock) || deployment.startBlock < 0)
     throw new RangeError('部署起始区块无效');
   const { chainId, startBlock } = deployment;
@@ -194,20 +183,21 @@ export function createIndexer({
     operation: string,
     call: () => Promise<T>,
     deadline?: number,
+    splitOnRange = false,
   ): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await withDeadline(deadline, call);
-      } catch (error) {
-        if (
-          error instanceof IndexBudgetExceeded ||
-          error instanceof TransactionReceiptNotFoundError
-        )
-          throw error;
-        if (!isTransientTransactionRpcError(error) || attempt === 2)
-          throw new IndexerRpcError(operation, error);
-        await withDeadline(deadline, () => delay(retryDelayMs * 2 ** attempt));
+    try {
+      return await retryRpcCall(call, { deadline, retryDelayMs });
+    } catch (error) {
+      if (error instanceof TransactionReceiptNotFoundError) throw error;
+      if (error instanceof RpcDeadlineExceeded) {
+        logServerError('indexer', operation, error, { level: 'warn' });
+        if (deadline !== undefined) throw error;
+      } else if (splitOnRange && classifyRpcError(error) === 'range') {
+        throw new IndexLogRangeError(operation, error);
+      } else {
+        logServerError('indexer', operation, error);
       }
+      throw new IndexerRpcError(operation, error);
     }
   }
 
@@ -225,6 +215,8 @@ export function createIndexer({
   }
 
   function recordRpcFailure(error: IndexerRpcError) {
+    if (error instanceof IndexLogRangeError)
+      logServerError('indexer', error.operation, error);
     return recordAlert('indexer-rpc', { message: error.message });
   }
 
@@ -278,7 +270,7 @@ export function createIndexer({
     try {
       return await readHead(deadline);
     } catch (error) {
-      if (error instanceof IndexBudgetExceeded)
+      if (error instanceof RpcDeadlineExceeded)
         throw new IndexerRpcError('读取链头超时', error);
       if (error instanceof IndexerRpcError) await recordRpcFailure(error);
       throw error;
@@ -321,6 +313,7 @@ export function createIndexer({
             strict: true,
           }),
         deadline,
+        true,
       ),
     ]);
     const collateralMarkets = new Set(
@@ -359,11 +352,12 @@ export function createIndexer({
           '读取协议日志',
           () => rpc.getLogs({ ...range, address: batch }),
           deadline,
+          true,
         ),
       );
     }
     for (const batch of batches([...collateralMarkets], addressBatchSize)) {
-      const [from, to] = await Promise.all([
+      const parts = await Promise.allSettled([
         rpcCall(
           '读取市场转出 USDC',
           () =>
@@ -375,6 +369,7 @@ export function createIndexer({
               strict: true,
             }),
           deadline,
+          true,
         ),
         rpcCall(
           '读取市场转入 USDC',
@@ -387,10 +382,20 @@ export function createIndexer({
               strict: true,
             }),
           deadline,
+          true,
         ),
       ]);
-      addLogs(from);
-      addLogs(to);
+      for (const part of parts) {
+        if (
+          part.status === 'rejected' &&
+          part.reason instanceof IndexLogRangeError
+        )
+          throw part.reason;
+      }
+      for (const part of parts) {
+        if (part.status === 'rejected') throw part.reason;
+        addLogs(part.value);
+      }
     }
     const logs = [
       ...new Map(incoming.map((log) => [logKey(log), log])).values(),
@@ -398,9 +403,19 @@ export function createIndexer({
     if (logs.some((log) => log.removed))
       throw new Error('最终区块返回了已撤销日志');
     const timestamps = new Map<bigint, bigint>();
+    for (const log of [...discovery, ...incoming]) {
+      if (log.blockTimestamp != null)
+        timestamps.set(log.blockNumber, log.blockTimestamp);
+    }
     const blockNumbers = [
-      ...new Set([...logs.map((log) => log.blockNumber), toBlock]),
+      ...new Set([
+        ...logs
+          .filter((log) => !timestamps.has(log.blockNumber))
+          .map((log) => log.blockNumber),
+        toBlock,
+      ]),
     ];
+    let blockTimestamp: bigint | undefined;
     for (const batch of batches(blockNumbers, readConcurrency)) {
       await Promise.all(
         batch.map(async (blockNumber) => {
@@ -409,7 +424,9 @@ export function createIndexer({
             () => rpc.getBlock({ blockNumber }),
             deadline,
           );
-          timestamps.set(blockNumber, block.timestamp);
+          if (blockNumber === toBlock) blockTimestamp = block.timestamp;
+          if (!timestamps.has(blockNumber))
+            timestamps.set(blockNumber, block.timestamp);
         }),
       );
     }
@@ -423,7 +440,7 @@ export function createIndexer({
         transactionIndex: log.transactionIndex,
         txHash: lower(log.transactionHash),
         logIndex: log.logIndex,
-        blockTimestamp: timestamps.get(log.blockNumber)!,
+        blockTimestamp: log.blockTimestamp ?? timestamps.get(log.blockNumber)!,
         marketPoolAfter: null,
         marketCall: null,
         collateralFromMarket: false,
@@ -465,7 +482,7 @@ export function createIndexer({
       new Set(routers.concat(lower(deployment.addresses.router))),
       deadline,
     );
-    return { events, snapshots, blockTimestamp: timestamps.get(toBlock)! };
+    return { events, snapshots, blockTimestamp: blockTimestamp! };
   }
 
   async function annotatePoolTransfers(
@@ -584,12 +601,23 @@ export function createIndexer({
     try {
       const head = await readHead(deadline);
       const goal = target < head ? target : head;
+      let span = BigInt(Math.min(segmentSize, maxSegmentSize));
       while (current < goal) {
         if (canContinue && !(await canContinue())) break;
         const from = current + 1n;
-        const upper = current + BigInt(segmentSize);
+        const upper = current + span;
         const to = upper < goal ? upper : goal;
-        const result = await fetchSegment(from, to, deadline);
+        let result: Awaited<ReturnType<typeof fetchSegment>>;
+        try {
+          result = await fetchSegment(from, to, deadline);
+        } catch (error) {
+          if (from === to || !(error instanceof IndexLogRangeError))
+            throw error;
+          logServerError('indexer', error.operation, error, { level: 'warn' });
+          // 缩短当前段，成功提交后复用该跨度，避免每段重复触发节点限制。
+          span = (to - from + 1n) / 2n;
+          continue;
+        }
         if (canContinue && !(await canContinue())) break;
         if (deadline !== undefined && Date.now() >= deadline) break;
 
@@ -630,7 +658,7 @@ export function createIndexer({
             await invalidatePredatingInvitations(tx, chainId);
           }
           if (deadline !== undefined && Date.now() >= deadline)
-            throw new IndexBudgetExceeded();
+            throw new RpcDeadlineExceeded();
           const checkpoint = {
             controller,
             blockNumber: to,
@@ -659,7 +687,7 @@ export function createIndexer({
       }
       return current;
     } catch (error) {
-      if (error instanceof IndexBudgetExceeded)
+      if (error instanceof RpcDeadlineExceeded)
         return (await getCursor())?.blockNumber ?? current;
       if (error instanceof IndexerRpcError) await recordRpcFailure(error);
       throw error;
@@ -675,7 +703,7 @@ export function createIndexer({
       );
     } catch (error) {
       if (error instanceof TransactionReceiptNotFoundError) return undefined;
-      if (error instanceof IndexBudgetExceeded)
+      if (error instanceof RpcDeadlineExceeded)
         throw new IndexerRpcError('读取交易回执超时', error);
       throw error;
     }
@@ -742,7 +770,7 @@ export function createIndexer({
               deadline,
             );
           } catch (error) {
-            if (error instanceof IndexBudgetExceeded)
+            if (error instanceof RpcDeadlineExceeded)
               throw new IndexerRpcError('验证交易涉及的市场超时', error);
             throw error;
           }
@@ -775,7 +803,7 @@ export function createIndexer({
             ),
           )
           .orderBy(asc(rawEvents.blockNumber))
-          .limit(defaultSegmentSize);
+          .limit(rebuildBatchSize);
         if (!next.length) break;
         const upper = next[next.length - 1].blockNumber;
         const events = await tx
@@ -891,7 +919,7 @@ export function createIndexer({
           }).catch(async (error: unknown) => {
             if (
               !(error instanceof IndexerRpcError) &&
-              !(error instanceof IndexBudgetExceeded)
+              !(error instanceof RpcDeadlineExceeded)
             )
               throw error;
             await report({
@@ -937,19 +965,19 @@ export function createIndexer({
 
 export function createArcIndexer(db: Database) {
   const segment = process.env.INDEX_SEGMENT_SIZE;
+  const concurrency = process.env.INDEX_READ_CONCURRENCY;
   const chain = createArcTestnet();
   // 单次 RPC 超时后先尝试备用端点，指数退避统一由索引流程控制。
   const rpc = createPublicClient({
     chain,
-    transport: fallback(
-      chain.rpcUrls.default.http.map((url) => http(url, { timeout: 2_000 })),
-      { retryCount: 0 },
-    ),
+    transport: arcRpcTransport(chain),
   });
   return createIndexer({
     db,
     rpc,
     deployment: getDeploymentFromEnv(),
     segmentSize: segment === undefined ? undefined : Number(segment),
+    readConcurrency:
+      concurrency === undefined ? undefined : Number(concurrency),
   });
 }

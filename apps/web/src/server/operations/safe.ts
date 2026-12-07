@@ -1,3 +1,4 @@
+import { logServerError } from 'kismet-sdk/server';
 import { and, asc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { ftControllerV2Abi, kismetAdaptorAbi } from 'kismet-sdk';
 import {
@@ -138,7 +139,10 @@ export async function exportSafeFinalisations({
     });
     try {
       await rpc.call({ account: safe, to: adaptor, data, blockNumber });
-    } catch {
+    } catch (error) {
+      logServerError('market-operations', 'simulate-safe-finalisation', error, {
+        level: 'warn',
+      });
       await reportSimulationFailure?.(questionId);
       continue;
     }

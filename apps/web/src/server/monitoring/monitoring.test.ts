@@ -1,5 +1,15 @@
 import { getDeployment } from 'kismet-sdk';
-import { zeroHash, type Address, type Hash } from 'viem';
+import {
+  encodeFunctionResult,
+  erc20Abi,
+  keccak256,
+  multicall3Abi,
+  toBytes,
+  zeroHash,
+  type Address,
+  type Hash,
+} from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 import {
   afterAll,
   beforeAll,
@@ -9,6 +19,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { createArcServerClient } from '../arc-rpc';
 import type { Database } from '../db/client';
 import {
   alerts,
@@ -30,7 +41,8 @@ import {
   type AlertSink,
 } from './alerts';
 import { checkSolvency, runMonitoring } from './monitor';
-import type { MonitorCall } from './chain';
+import { readSnapshot, type MonitorCall } from './chain';
+import { checkGovernanceState, checkIndexedChanges } from './governance';
 
 const deployment = getDeployment('release');
 const chainId = deployment.chainId;
@@ -158,6 +170,159 @@ describe('监控', () => {
       totalMarketCap,
     });
   }
+
+  it('显式徽章签名者优先，随后取运行时私钥和部署地址', async () => {
+    const signerKey = hash(71);
+    const signer = privateKeyToAccount(signerKey).address;
+    const explicit = privateKeyToAccount(hash(72)).address;
+    for (const [override, key, expected] of [
+      [explicit, signerKey, explicit],
+      [undefined, signerKey, signer],
+      [undefined, undefined, deployment.config.badgeSigner],
+    ] as const) {
+      vi.stubEnv('MONITOR_EXPECTED_BADGE_SIGNER', override);
+      vi.stubEnv('BADGE_SIGNER_PRIVATE_KEY', key);
+      const report = vi.fn<AlertSink>(async () => {});
+      const rpc = {
+        getBlockNumber: vi.fn(async () => block),
+        multicall: vi.fn(
+          async ({ contracts }: { contracts: readonly MonitorCall[] }) =>
+            contracts.map((call) =>
+              call.functionName === 'signer'
+                ? { status: 'success' as const, result: expected }
+                : { status: 'failure' as const },
+            ),
+        ),
+      };
+      try {
+        await checkGovernanceState({
+          deployment,
+          rpc,
+          wallet: deployment.config.hotWallet,
+          blockNumber: block,
+          minimumWalletBalance: 0n,
+          report,
+        });
+        expect(rpc.multicall.mock.calls[0][0].contracts).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ functionName: 'signer' }),
+          ]),
+        );
+        expect(report.mock.calls.map(([alert]) => alert.type)).not.toContain(
+          'governance-signer-state',
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  });
+
+  it('运行时热钱包替换治理角色名单中的部署热钱包', async () => {
+    const key = hash(73);
+    const runtimeWallet = privateKeyToAccount(key).address;
+    const role = keccak256(toBytes('CREATOR_ROLE'));
+    for (const [logIndex, account] of [
+      runtimeWallet,
+      deployment.config.hotWallet,
+    ].entries()) {
+      await db.insert(governanceEvents).values({
+        chainId,
+        address: deployment.addresses.adaptor,
+        eventName: 'RoleGranted',
+        args: { role, account },
+        txHash: hash(74),
+        logIndex,
+        blockNumber: block,
+        blockTimestamp: time,
+        transactionIndex: 0,
+      });
+    }
+    const report = vi.fn<AlertSink>(async () => {});
+    vi.stubEnv('HOT_WALLET_PRIVATE_KEY', key);
+    try {
+      await checkIndexedChanges({ db, deployment, cursorBlock: block, report });
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          details: expect.objectContaining({
+            account: deployment.config.hotWallet,
+          }),
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('生产监控客户端在同一快照区块从 HTTP 429 和 RPC 限流恢复', async () => {
+    const calls = [
+      {
+        address: deployment.config.collateral,
+        abi: erc20Abi,
+        functionName: 'balanceOf',
+        args: [market],
+      },
+    ];
+    const observed: string[] = [];
+    vi.stubEnv('ARC_RPC_URL', 'https://rpc.example.test');
+    vi.stubEnv('ARC_RPC_FALLBACK_URL', 'https://backup.example.test');
+    vi.stubEnv('ARC_TESTNET_FALLBACK_RPC_URL', '');
+    const primaryTimes: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const { id, method, params } = JSON.parse(String(init.body));
+        observed.push(params[1]);
+        expect(method).toBe('eth_call');
+        if (url.includes('backup'))
+          return new Response('unavailable', { status: 503 });
+        primaryTimes.push(Date.now());
+        if (primaryTimes.length === 1)
+          return new Response('limited', { status: 429 });
+        if (primaryTimes.length === 2)
+          return Response.json({
+            id,
+            jsonrpc: '2.0',
+            error: { code: -32005, message: 'rate limit exceeded' },
+          });
+        return Response.json({
+          id,
+          jsonrpc: '2.0',
+          result: encodeFunctionResult({
+            abi: multicall3Abi,
+            functionName: 'aggregate3',
+            result: [
+              {
+                success: true,
+                returnData: encodeFunctionResult({
+                  abi: erc20Abi,
+                  functionName: 'balanceOf',
+                  result: 5n,
+                }),
+              },
+            ],
+          }),
+        });
+      }),
+    );
+    vi.useFakeTimers();
+    try {
+      const snapshot = readSnapshot(
+        createArcServerClient(),
+        block,
+        calls,
+        'solvency-multicall',
+      );
+      await vi.runAllTimersAsync();
+      expect(await snapshot).toEqual([{ status: 'success', result: 5n }]);
+      expect(observed).toEqual(Array(5).fill(`0x${block.toString(16)}`));
+      expect(primaryTimes[2] - primaryTimes[0]).toBeGreaterThanOrEqual(2_400);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('同一区块查询余额与奖池，并为缺口附暂停建议', async () => {
     await insertMarket();

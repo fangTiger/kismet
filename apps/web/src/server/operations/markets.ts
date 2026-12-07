@@ -6,6 +6,7 @@ import {
 } from 'kismet-api';
 import { ftControllerV2Abi, kismetAdaptorAbi } from 'kismet-sdk';
 import {
+  logServerError,
   TransactionRpcError,
   type PendingTransaction,
 } from 'kismet-sdk/server';
@@ -591,7 +592,15 @@ export function createMarketOperations({
       const block = await Promise.race([
         rpc
           .getBlock({ blockHash: record.receipt.blockHash })
-          .catch(() => undefined),
+          .catch((error: unknown) => {
+            logServerError(
+              'market-operations',
+              'read-resolution-block',
+              error,
+              { level: 'warn' },
+            );
+            return undefined;
+          }),
         delay(remaining, undefined, { signal: timer.signal }),
       ]);
       if (!block) return undefined;

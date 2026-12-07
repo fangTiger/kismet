@@ -1,12 +1,17 @@
 import { and, eq, lte, sql } from 'drizzle-orm';
 import { ftMarketV2Abi } from 'kismet-sdk';
+import { logServerError } from 'kismet-sdk/server';
 import { erc20Abi, type Address } from 'viem';
 import type { Database } from '../db/client';
 import { indexCursor, pendingTx, transactionAttempts } from '../db/schema';
 import { selectUnsettledMarkets } from '../indexer/indexer';
 import { createAlertSink, type AlertSink } from './alerts';
 import { readSnapshot, type MonitorRpc } from './chain';
-import { checkGovernanceState, checkIndexedChanges } from './governance';
+import {
+  checkGovernanceState,
+  checkIndexedChanges,
+  monitorWallet,
+} from './governance';
 
 const HEARTBEAT_LIMIT_MS = 45 * 60_000;
 type IndexCursor = typeof indexCursor.$inferSelect;
@@ -65,7 +70,7 @@ export async function checkSolvency({
   const readings =
     blockNumber === undefined
       ? []
-      : await readSnapshot(rpc, blockNumber, calls);
+      : await readSnapshot(rpc, blockNumber, calls, 'solvency-multicall');
   for (const [index, { market }] of monitored.entries()) {
     const balance = readings[index * 2];
     const pool = readings[index * 2 + 1];
@@ -227,7 +232,7 @@ export async function runMonitoring({
   db,
   rpc,
   deployment,
-  wallet = deployment.config.hotWallet,
+  wallet = monitorWallet(deployment),
   lastSuccessfulScheduleAt,
   now = new Date(),
   report = createAlertSink(db, { now: () => now }),
@@ -251,7 +256,10 @@ export async function runMonitoring({
     );
   const blockNumber = await rpc
     .getBlockNumber({ cacheTime: 0 })
-    .catch(() => undefined);
+    .catch((error: unknown) => {
+      logServerError('monitoring', 'read-head', error, { level: 'warn' });
+      return undefined;
+    });
 
   await checkIndexedChanges({
     db,

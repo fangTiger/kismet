@@ -81,3 +81,31 @@ it('调度契约声明 lane 和空响应 204', () => {
   );
   expect(operation?.responses?.['204']).toEqual({ description: '已跳过调度' });
 });
+
+it('调度入口捕获上游异常并仅记录脱敏后的结构化摘要', async () => {
+  vi.stubEnv('VERCEL_ENV', 'production');
+  vi.mocked(withDb).mockRejectedValueOnce(
+    Object.assign(
+      new Error(
+        'rate limit exceeded at https://me:secret@rpc.test/v2/secret?token=secret',
+      ),
+      { code: -32005, status: 429 },
+    ),
+  );
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect((await GET(request('', secret))).status).toBe(503);
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(log.mock.calls[0][0])).toMatchObject({
+      scope: 'schedule',
+      operation: 'tick',
+      errorName: 'Error',
+      rpcCode: -32005,
+      httpStatus: 429,
+      responseStatus: 503,
+    });
+    expect(log.mock.calls[0][0]).not.toMatch(/secret|rpc\.test/);
+  } finally {
+    log.mockRestore();
+  }
+});

@@ -41,11 +41,14 @@ function rateLimited() {
   return new ApiError(429, 'rate_limited', '请求过于频繁');
 }
 
-function receiptErrorResponse(error: unknown) {
+function receiptErrorResponse(error: unknown, operation: string) {
   return apiErrorResponse(
+    error,
+    'receipt-api',
+    operation,
     error instanceof IndexerRpcError
       ? new ApiError(503, 'rpc_unavailable', '链上查询暂时不可用')
-      : error,
+      : undefined,
   );
 }
 
@@ -121,7 +124,7 @@ export function createReceiptHandlers(
           result.status === 'indexed' ? 200 : 202,
         );
       } catch (error) {
-        return receiptErrorResponse(error);
+        return receiptErrorResponse(error, 'submit');
       }
     },
 
@@ -143,7 +146,7 @@ export function createReceiptHandlers(
           'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=5',
         });
       } catch (error) {
-        return receiptErrorResponse(error);
+        return receiptErrorResponse(error, 'status');
       }
     },
   };

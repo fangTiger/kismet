@@ -38,11 +38,12 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | `RESOLUTION_RECEIPT_WAIT_MS` | 否 | 判定提交的回执等待预算，默认 8000 毫秒，取值 0 至 8000 | 可选演练覆盖 | 留空 |
 | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID` | 是 | 可选，同时设置才推送 | 留空，查演练后台告警 | 留空 |
 | `MARKET_OPEN_LEAD_SECONDS`、`SAFE_FINALISE_BATCH_SIZE` | 否 | 开市提前秒数，默认 7200。单批终裁市场数，默认且最多 10 | 可选演练覆盖 | 留空 |
-| `INDEX_SEGMENT_SIZE`、`INDEX_RECEIPT_MAX_BLOCKS` | 否 | 索引分段默认 500 区块，即时回补上限默认 5000 区块 | 可选演练覆盖 | 按读环境默认值 |
+| `INDEX_SEGMENT_SIZE`、`INDEX_RECEIPT_MAX_BLOCKS` | 否 | 索引分段默认及最大 10000 区块，即时回补上限默认 5000 区块 | 可选演练覆盖 | 按读环境默认值 |
+| `INDEX_READ_CONCURRENCY`、`ARC_RPC_TIMEOUT_MS` | 否 | 索引并发默认 4，索引、监控与运营单次 RPC 超时默认 8000 毫秒 | 可选演练覆盖 | 按读环境默认值 |
 | `SCHEDULE_INDEX_LEASE_WAIT_MS` | 否 | 调度索引的租约重试预算，默认 15000 毫秒，可配 10000 至 20000 | 可选演练覆盖 | 留空 |
-| `MONITOR_MIN_WALLET_USDC` | 否 | 热钱包告警阈值，默认 `100000000`（100 USDC） | 可选演练阈值 | 留空 |
+| `MONITOR_MIN_WALLET_USDC` | 否 | 热钱包告警阈值，默认 `100000000`（100 USDC） | 建议从 `5000000`（5 USDC）起，按开市种子款和补资频率调整 | 留空 |
 | `MONITOR_INDEX_DELAY_MS`、`MONITOR_PENDING_TIMEOUT_MS`、`ALERT_COOLDOWN_MS` | 否 | 分别默认 30 分钟、15 分钟、60 分钟，单位毫秒 | 可选演练阈值 | 留空 |
-| `MONITOR_ROLE_ALLOWLIST`、`MONITOR_EXPECTED_BADGE_SIGNER` | 否 | 可选角色名单覆盖（`[{contract, role, accounts}]`）和预期徽章签名者地址 | 用演练地址 | 留空 |
+| `MONITOR_ROLE_ALLOWLIST`、`MONITOR_EXPECTED_BADGE_SIGNER` | 否 | 可选角色名单覆盖（`[{contract, role, accounts}]`）和预期徽章签名者地址 | 默认按运行时密钥推导，可用演练地址覆盖 | 留空 |
 | `XP_RULES`、`XP_SYSTEM_ADDRESSES` | 否 | 可选版本化规则 JSON、额外排除的系统地址（逗号分隔） | 可选演练覆盖 | 与演练读口径一致 |
 | `BADGE_MINIMUM_TRADES`、`BADGE_TYPE` | 否 | 徽章资格最低成交笔数及类型，分别默认 1 | 可选演练覆盖 | 与演练读口径一致 |
 | `VERCEL`、`VERCEL_ENV`、`VERCEL_GIT_COMMIT_REF` | 否 | Vercel 注入，环境为 `production` | Vercel 注入，环境为 `preview`，分支为 `staging` | Vercel 注入，环境为 `preview` |
@@ -59,6 +60,42 @@ Next.js 16 App Router 在 Vercel 上提供 Arc 测试网（链 ID 5042002）的�
 | 本机恢复 | `RESTORE_DATABASE_URL`、`RESTORE_PRODUCTION_HOST` | URL 是，主机名否 | 目标直连 URL 和当前生产库主机名，远程恢复需提供当前生产主机名 |
 | 本机执行 Safe | `SAFE_OWNER_1_PRIVATE_KEY`、`SAFE_OWNER_2_PRIVATE_KEY`、`SAFE_EXECUTOR_PRIVATE_KEY` | 是 | 两位 Safe owner 签名和执行者发送交易 |
 
+## 本地端到端验证
+
+使用本机 Node.js 22+、Arc 测试网演练合约和 Vercel **Development** 配置所指向的 Neon 演练库。若演练库尚未迁移，确认数据库目标后，在已导出 `DATABASE_URL` 的终端运行 `pnpm --filter web exec drizzle-kit migrate`。
+
+| 用途 | 变量 |
+| --- | --- |
+| 服务和调度 | `DATABASE_URL` 指向 Development Neon，`KISMET_DEPLOYMENT=drill`，`CRON_SECRET` 用本地演练凭据 |
+| 后台登录 | `ADMIN_SIWE_URI=https://localhost:3001`，`ADMIN_ALLOWED_ADDRESSES` 包含本地后台账号 EOA |
+| 链上运营和徽章 | `HOT_WALLET_PRIVATE_KEY`、`BADGE_SIGNER_PRIVATE_KEY` 使用链上已授权的演练密钥。若演练终裁 Safe 与部署记录不同，设置 `FINALISER_SAFE_ADDRESS` |
+| 条款和 RPC | 设置 `TERMS_VERSION`、`TERMS_CONTENT_HASH`，脚本与服务端使用相同值。可选 `ARC_RPC_URL`、`ARC_RPC_FALLBACK_URL`，主地址默认 Arc 公共 RPC |
+| 脚本账号 | `E2E_ADMIN_KEY` 对应后台白名单 EOA，`E2E_USER_KEY` 对应尚无交易的演练账号，`DRILL_TRADER_PRIVATE_KEY` 对应已有索引成交的演练账号。可选 `E2E_BASE`，默认 `https://localhost:3001` |
+
+后台 SIWE 要求 HTTPS。本机启动进程时取消 `VERCEL_ENV` 设置，使本地后台和调度可用。以下命令从仓库根目录运行。
+
+```bash
+cert_dir=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 7 \
+  -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+  -keyout "$cert_dir/localhost-key.pem" -out "$cert_dir/localhost.pem"
+
+env -u VERCEL_ENV ADMIN_SIWE_URI=https://localhost:3001 \
+  pnpm --filter web dev --experimental-https \
+  --experimental-https-key "$cert_dir/localhost-key.pem" \
+  --experimental-https-cert "$cert_dir/localhost.pem" -p 3001
+```
+
+可在另一个终端手动触发 `GET /api/cron/tick`，附上 `Authorization: Bearer <CRON_SECRET>`。用 `/api/status` 检查已提交水位和链头，首次回补可分多轮完成。热钱包已配置时，手动调度也会运行演练运营交易。
+
+导出脚本账号和条款变量后，从仓库根目录运行以下命令。
+
+```bash
+NODE_TLS_REJECT_UNAUTHORIZED=0 node --experimental-strip-types apps/web/scripts/e2e-local.mts
+```
+
+`NODE_TLS_REJECT_UNAUTHORIZED=0` 只为本地单次脚本进程接受自签证书。脚本检查后台 SIWE、用户签名写入、RPC 代理和读接口，失败后继续运行后续独立分组，最后汇总检查结果。
+
 ## 调度与数据新鲜度
 
 | 名称 | UTC 周期 | GET 目标 | 启用范围 |
@@ -70,7 +107,7 @@ Hobby 的触发抖动窗口为 15 分钟。按 31 天估算两条调度共 4464 
 
 路径调度通过 `Authorization: Bearer <CRON_SECRET>` 鉴权。Production 收到 `lane=staging`、Preview 收到其他 lane 或缺少 lane 时，直接返回空的 204。正确 lane 还要通过鉴权和分支检查。调度依次处理索引及回执队列、开市和结算及判定审计、监控、周 XP。该路由最大执行时长为 300 秒。遇到 202 时说明整轮调度租约被占用，遇到 503 时检查失败阶段。 [Vercel 路径调度鉴权](https://vercel.com/docs/schedules/handle-runs#path-targets)
 
-索引步骤遇到索引租约占用时，在预算内等待并重试。等待结束仍未取得租约时，该步骤记为跳过，后续步骤继续。除租约占用外，其余步骤均成功就更新 `lastSuccessfulScheduleAt`。索引水位和索引延迟单独反映数据新鲜度。
+索引步骤遇到索引租约占用时，在预算内等待并重试。等待结束仍未取得租约时，该步骤记为跳过，后续步骤继续。除租约占用外，其余步骤均成功就更新 `lastSuccessfulScheduleAt`。索引水位和索引延迟单独反映数据新鲜度。节点拒绝日志跨度时，索引器从当前水位缩小跨度重试。服务端错误以单行 JSON 写入运行日志，成功调度另记录各步骤耗时与本轮推进区块数。
 
 交易确认后将哈希提交给 `POST /api/index/receipt`。200 返回已索引区块，刷新支持 `minBlock` 的查询时带上该值。202 表示入队，通过 `GET /api/index/receipt/<hash>` 查询，变为 `indexed` 后刷新。价格、余额、实时持仓和授权额度以链上查询为准，客户端可经 `/api/rpc` 读链。代理支持四种区块标签 `latest`、`pending`、`safe`、`finalized`，也接受链头及其之前 1000 块内的十六进制区块号。`eth_call` 的 `data` 和 `input` 各限 8 KiB。
 

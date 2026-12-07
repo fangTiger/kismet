@@ -1,5 +1,7 @@
-import { createArcPublicClient, getDeploymentFromEnv } from 'kismet-sdk';
+import { getDeploymentFromEnv } from 'kismet-sdk';
+import { logServerError } from 'kismet-sdk/server';
 import { isAddress, type Address } from 'viem';
+import { createArcServerClient } from '../arc-rpc';
 import { withDb } from '../db/client';
 import { adminError, createAdminAuth, type AdminContext } from './auth';
 
@@ -13,7 +15,7 @@ function currentAuth() {
   if (!allowlist.every((entry) => isAddress(entry)))
     throw new Error('后台地址白名单含无效地址');
   const { chainId } = getDeploymentFromEnv();
-  const rpc = createArcPublicClient();
+  const rpc = createArcServerClient();
   return createAdminAuth(withDb, {
     uri,
     chainId,
@@ -23,6 +25,7 @@ function currentAuth() {
 }
 
 async function withAuth(
+  operation: string,
   action: (auth: ReturnType<typeof currentAuth>) => Promise<Response>,
 ) {
   const environment = process.env.VERCEL_ENV;
@@ -34,26 +37,27 @@ async function withAuth(
     return adminError(403, '当前部署未开放后台');
   try {
     return await action(currentAuth());
-  } catch {
+  } catch (error) {
+    logServerError('admin-api', operation, error, { responseStatus: 503 });
     return adminError(503, '后台服务暂时不可用');
   }
 }
 
 export function adminNonce(request: Request) {
-  return withAuth((auth) => auth.nonce(request));
+  return withAuth('nonce', (auth) => auth.nonce(request));
 }
 
 export function adminLogin(request: Request) {
-  return withAuth((auth) => auth.login(request));
+  return withAuth('login', (auth) => auth.login(request));
 }
 
 export function adminLogout(request: Request) {
-  return withAuth((auth) => auth.logout(request));
+  return withAuth('logout', (auth) => auth.logout(request));
 }
 
 export function withAdmin(
   request: Request,
   action: (context: AdminContext) => Promise<Response>,
 ) {
-  return withAuth((auth) => auth.protect(request, action));
+  return withAuth('protect', (auth) => auth.protect(request, action));
 }

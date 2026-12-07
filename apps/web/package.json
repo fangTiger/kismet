@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "pnpm --filter kismet-sdk build && pnpm --filter kismet-api build && next dev",
     "build": "next build",
     "test": "pnpm --filter kismet-sdk build && pnpm --filter kismet-api build && vitest run --exclude '**/*.integration.test.ts'",
     "typecheck": "pnpm --filter kismet-sdk build && pnpm --filter kismet-api build && tsc --noEmit -p tsconfig.json",

@@ -1,4 +1,5 @@
 import { adminEndpoints } from 'kismet-api';
+import { logServerError } from 'kismet-sdk/server';
 import type { Database } from '../db/client';
 import { OperationError } from '../operations/errors';
 import { createArcOperations } from '../operations/runtime';
@@ -37,8 +38,13 @@ export function createAdminOperationHandlers(
       try {
         return await work(context);
       } catch (error) {
-        if (error instanceof OperationError)
+        if (error instanceof OperationError) {
+          logServerError('admin-api', 'operations', error, {
+            responseStatus: error.status,
+            level: error.status >= 500 ? 'error' : 'warn',
+          });
           return adminError(error.status, error.message);
+        }
         throw error;
       }
     });

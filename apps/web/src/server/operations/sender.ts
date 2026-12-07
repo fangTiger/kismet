@@ -1,5 +1,6 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import {
+  RpcDeadlineExceeded,
   TransactionNonceReservedError,
   type PendingTransaction,
   type TransactionSendOptions,
@@ -58,6 +59,7 @@ export function createOperationsSender(
     ) => Promise<void>;
   },
   report: ReportAlert,
+  deadline = Infinity,
 ) {
   const address = sender.address;
   const withWalletLock = <T>(task: () => Promise<T>) =>
@@ -80,6 +82,7 @@ export function createOperationsSender(
   }
 
   async function resumePending() {
+    if (Date.now() >= deadline) throw new RpcDeadlineExceeded();
     const rows = await db
       .select({ key: pendingTx.businessKey })
       .from(pendingTx)
@@ -93,6 +96,7 @@ export function createOperationsSender(
       .orderBy(asc(pendingTx.nonce));
     let failure: { error: unknown } | undefined;
     for (const { key } of rows) {
+      if (Date.now() >= deadline) throw new RpcDeadlineExceeded(failure?.error);
       try {
         const record = await sender.resume(key);
         if (

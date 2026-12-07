@@ -1,14 +1,16 @@
-import { createArcPublicClient, getDeploymentFromEnv } from 'kismet-sdk';
+import { getDeploymentFromEnv } from 'kismet-sdk';
 import { privateKeyToAccount } from 'viem/accounts';
+import { createArcServerClient } from '../arc-rpc';
+import { apiErrorResponse } from '../api/http';
 import { withDb } from '../db/client';
 import { lower } from '../indexer/events';
 import { createBadgeIssuer } from './badge';
 import { createUserWriteHandlers } from './write-handlers';
 import { writeDeploymentEnabled } from './write-policy';
 
-export function arcUserWriteHandlers() {
+function arcUserWriteHandlers() {
   const deployment = getDeploymentFromEnv();
-  const rpc = createArcPublicClient();
+  const rpc = createArcServerClient();
   const badgeClaim = createBadgeIssuer(deployment, {
     signer: () => {
       const key = process.env.BADGE_SIGNER_PRIVATE_KEY;
@@ -29,4 +31,15 @@ export function arcUserWriteHandlers() {
     verifyMessage: (input) => rpc.verifyMessage({ ...input, mode: 'eoa' }),
     badgeClaim,
   });
+}
+
+export async function runArcUserWrite(
+  operation: keyof ReturnType<typeof arcUserWriteHandlers>,
+  request: Request,
+) {
+  try {
+    return await arcUserWriteHandlers()[operation](request);
+  } catch (error) {
+    return apiErrorResponse(error, 'user-api', operation);
+  }
 }

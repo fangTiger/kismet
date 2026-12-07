@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq, sql } from 'drizzle-orm';
 import type { Address, Hash, TransactionReceipt } from 'viem';
 import { arcReceiptHandlers, createReceiptHandlers } from './receipt-handlers';
 import { acquireLease, releaseLease } from '../db/locks';
-import { auditLog, rawEvents, receiptQueue } from '../db/schema';
+import { auditLog, jobLock, rawEvents, receiptQueue } from '../db/schema';
 import { createTestDb } from '../db/testing';
 import {
   indexLeaseName,
@@ -200,6 +201,25 @@ describe('回执即时入库', () => {
     expect(indexer.getReceipt).toHaveBeenCalledOnce();
     expect(indexer.advance).not.toHaveBeenCalled();
     expect(await fixture.db.select().from(receiptQueue)).toHaveLength(1);
+  });
+
+  it('单段 RPC 退避超过 30 秒后租约仍允许提交', async () => {
+    const { context, indexer } = setup(18n);
+    const deadline = Date.now() + 60_000;
+    const name = indexLeaseName(deployment);
+    indexer.advance.mockImplementationOnce(async (target, options) => {
+      expect(await options?.canContinue()).toBe(true);
+      // 模拟数据库时钟在段读取期间走过 31 秒。
+      await fixture.db
+        .update(jobLock)
+        .set({
+          lockedUntil: sql`${jobLock.lockedUntil} - interval '31 seconds'`,
+        })
+        .where(eq(jobLock.name, name));
+      expect(await options?.canContinue()).toBe(true);
+      return target;
+    });
+    expect(await processReceiptQueue(context, { deadline })).toBe(23n);
   });
 
   it('验证与推进各有期限，调度链头查询沿用调度期限', async () => {

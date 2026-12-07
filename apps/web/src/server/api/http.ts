@@ -1,4 +1,5 @@
 import { apiErrorSchema } from 'kismet-api';
+import { logServerError } from 'kismet-sdk/server';
 import type { z } from 'zod';
 
 export class ApiError extends Error {
@@ -34,11 +35,18 @@ export function contractJson(
   });
 }
 
-export function apiErrorResponse(error: unknown) {
-  const failure =
-    error instanceof ApiError
-      ? error
-      : new ApiError(503, 'unavailable', '服务暂时不可用');
+export function apiErrorResponse(
+  error: unknown,
+  scope: string,
+  operation: string,
+  failure = error instanceof ApiError
+    ? error
+    : new ApiError(503, 'unavailable', '服务暂时不可用'),
+) {
+  logServerError(scope, operation, error, {
+    responseStatus: failure.status,
+    level: failure.status >= 500 ? 'error' : 'warn',
+  });
   return contractJson(
     apiErrorSchema,
     {

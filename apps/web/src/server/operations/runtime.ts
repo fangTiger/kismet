@@ -1,11 +1,11 @@
 import {
-  createArcPublicClient,
   getDeploymentFromEnv,
   kismetAdaptorAbi,
   powerCurveAbi,
 } from 'kismet-sdk';
-import { createTransactionSender } from 'kismet-sdk/server';
+import { createTransactionSender, rpcTimeoutMs } from 'kismet-sdk/server';
 import { getAddress, isAddress, type Hash, type Hex } from 'viem';
+import { createArcServerClient } from '../arc-rpc';
 import type { Database } from '../db/client';
 import { createDbTransactionSenderPersistence } from '../db/transaction-sender';
 import { createAlertSink } from '../monitoring/alerts';
@@ -22,8 +22,8 @@ export function canWriteOperations(env = process.env) {
   );
 }
 
-export function createArcOperations(db: Database) {
-  const rpc = createArcPublicClient();
+export function createArcOperations(db: Database, deadline?: number) {
+  const rpc = createArcServerClient({ deadline });
   const deployment = getDeploymentFromEnv();
   const { chainId, addresses, config } = deployment;
   const report = createAlertSink(db);
@@ -50,6 +50,8 @@ export function createArcOperations(db: Database) {
           ...persistence,
           sender: createTransactionSender({
             chainId,
+            rpcTimeoutMs: rpcTimeoutMs(),
+            rpcDeadline: deadline,
             privateKey: key as Hex,
             rpcUrl: rpc.chain.rpcUrls.default.http[0],
             fallbackRpcUrl: rpc.chain.rpcUrls.default.http[1],
@@ -61,6 +63,7 @@ export function createArcOperations(db: Database) {
           }),
         },
         report,
+        deadline,
       )
     : undefined;
 

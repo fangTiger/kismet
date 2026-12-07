@@ -1,3 +1,4 @@
+import { logServerError } from 'kismet-sdk/server';
 import type { Abi, Address } from 'viem';
 
 export interface MonitorCall {
@@ -8,7 +9,8 @@ export interface MonitorCall {
 }
 
 export type MonitorResult =
-  { status: 'success'; result: unknown } | { status: 'failure' };
+  | { status: 'success'; result: unknown }
+  | { status: 'failure'; error?: unknown };
 
 export interface MonitorRpc {
   getBlockNumber(options: { cacheTime: number }): Promise<bigint>;
@@ -24,10 +26,24 @@ export async function readSnapshot(
   rpc: Pick<MonitorRpc, 'multicall'>,
   blockNumber: bigint,
   contracts: readonly MonitorCall[],
+  operation: 'solvency-multicall' | 'governance-multicall',
 ): Promise<readonly MonitorResult[]> {
   try {
-    return await rpc.multicall({ contracts, blockNumber, deployless: true });
-  } catch {
+    const results = await rpc.multicall({
+      contracts,
+      blockNumber,
+      deployless: true,
+    });
+    const firstFailure = results.find(
+      (entry) => entry.status === 'failure' && entry.error,
+    );
+    if (firstFailure?.status === 'failure')
+      logServerError('monitoring', operation, firstFailure.error, {
+        level: 'warn',
+      });
+    return results;
+  } catch (error) {
+    logServerError('monitoring', operation, error, { level: 'warn' });
     return [];
   }
 }

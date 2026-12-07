@@ -105,7 +105,7 @@ export function createReadHandler<E extends Endpoint>(
           : undefined,
       );
     } catch (error) {
-      return apiErrorResponse(error);
+      return apiErrorResponse(error, 'read-api', endpoint.path);
     }
   };
 }

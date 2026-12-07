@@ -144,7 +144,7 @@ export function createUserWriteHandlers(
           return contractJson(endpoint.response, await action(db, input));
         });
       } catch (error) {
-        return apiErrorResponse(error);
+        return apiErrorResponse(error, 'user-api', scope);
       }
     };
   }

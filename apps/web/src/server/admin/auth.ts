@@ -1,3 +1,4 @@
+import { logServerError } from 'kismet-sdk/server';
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { adminEndpoints, adminErrorSchema } from 'kismet-api';
@@ -123,10 +124,11 @@ export function createAdminAuth(
   }
 
   // 只返回可对外展示的错误，避免将数据库参数或 RPC 错误内容带到响应。
-  async function run(action: () => Promise<Response>) {
+  async function run(operation: string, action: () => Promise<Response>) {
     try {
       return await action();
-    } catch {
+    } catch (error) {
+      logServerError('admin-api', operation, error, { responseStatus: 503 });
       return adminError(503, '后台服务暂时不可用');
     }
   }
@@ -146,7 +148,7 @@ export function createAdminAuth(
   ) {
     const rejected = checkOrigin(request);
     if (rejected) return Promise.resolve(rejected);
-    return run(() =>
+    return run(scope, () =>
       useDb(async (db) => {
         const allowed = await takeRateLimit(
           db,
@@ -173,7 +175,7 @@ export function createAdminAuth(
     if (!token) return Promise.resolve(adminError(401, '请先登录后台'));
 
     const hash = tokenHash(token);
-    return run(() =>
+    return run('session', () =>
       useDb(async (db) => {
         const [session] = await db
           .select({ address: adminSessions.address })

@@ -120,13 +120,15 @@ async function withIndexLease<T>(
   if (Date.now() >= deadline) return undefined;
   const name = indexLeaseName(indexer.deployment);
   const holder = randomUUID();
-  if (!(await acquireLease(db, name, holder, LEASE_TTL_MS))) return undefined;
+  // 单段限流退避可能跨过基础租期，租约须覆盖本轮剩余预算。
+  const leaseTtl = () => Math.max(LEASE_TTL_MS, deadline - Date.now());
+  if (!(await acquireLease(db, name, holder, leaseTtl()))) return undefined;
   try {
     return await useLease({
       deadline,
       canContinue: async () =>
         Date.now() < deadline &&
-        (await renewLease(db, name, holder, LEASE_TTL_MS)),
+        (await renewLease(db, name, holder, leaseTtl())),
     });
   } finally {
     await releaseLease(db, name, holder);
@@ -227,11 +229,16 @@ export async function processReceiptQueue(
   context: ReceiptContext,
   {
     deadline = Date.now() + DEFAULT_SCHEDULER_BUDGET_MS,
-  }: { deadline?: number } = {},
+    onProgress,
+  }: { deadline?: number; onProgress?: (blocks: bigint) => void } = {},
 ): Promise<bigint | undefined> {
   return withIndexLease(context, deadline, async (options) => {
     const { db, indexer } = context;
     await indexer.checkDelay?.();
+    const before = onProgress
+      ? ((await indexer.getCursor())?.blockNumber ??
+        BigInt(indexer.deployment.startBlock) - 1n)
+      : undefined;
     const head = await indexer.getHead(deadline);
     const current = await indexer.advance(head, options);
     await db
@@ -242,6 +249,8 @@ export async function processReceiptQueue(
           lte(receiptQueue.blockNumber, current),
         ),
       );
+    if (before !== undefined)
+      onProgress?.(current > before ? current - before : 0n);
     return current;
   });
 }

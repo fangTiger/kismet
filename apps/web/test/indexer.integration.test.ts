@@ -101,6 +101,40 @@ function receiptRequest(txHash: Hash) {
   });
 }
 
+it('实测 Anvil 日志区块时间并核对索引投影', async () => {
+  const { db, rpc, indexer, close } = await openIndexer();
+  try {
+    const blockNumber = fixture.buy.blockNumber;
+    const logs = await rpc.getLogs({
+      fromBlock: blockNumber,
+      toBlock: blockNumber,
+    });
+    const block = await rpc.getBlock({ blockNumber });
+    expect(logs.length).toBeGreaterThan(0);
+    const present = logs.filter((entry) => entry.blockTimestamp != null);
+    console.info(
+      JSON.stringify({
+        scope: 'anvil-test',
+        operation: 'eth_getLogs',
+        logs: logs.length,
+        timestamps: present.length,
+      }),
+    );
+    for (const entry of present)
+      expect(entry.blockTimestamp).toBe(block.timestamp);
+    expect(await indexer.advance(blockNumber)).toBe(blockNumber);
+    const events = await db
+      .select()
+      .from(rawEvents)
+      .where(eq(rawEvents.blockNumber, blockNumber));
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events)
+      expect(event.blockTimestamp).toBe(block.timestamp);
+  } finally {
+    await close();
+  }
+});
+
 it('回执即时推进、入队与调度处理复用游标，并在数据库写入失败后按序补齐', async () => {
   const { db, indexer, close } = await openIndexer();
   try {
