@@ -5,6 +5,7 @@ import type { Hash } from 'viem';
 import { formatUsdc } from '../../lib/format';
 import { arcscan } from '../../lib/market-data';
 import type { PortfolioTransactions } from './use-portfolio-transactions';
+import { NonceRecoveryButton } from '../wallet/nonce-recovery-button';
 
 export function ReceiptLink({ hash }: { hash: Hash }) {
   const t = useTranslations('Trade');
@@ -65,6 +66,9 @@ export function TransactionStatus({
           </>
         )}
       </p>
+      {stage?.phase === 'failure' && stage.recovery && (
+        <NonceRecoveryButton abandon={stage.recovery.abandon} />
+      )}
       {indexing && (
         <p>{trade(indexing === 'waiting' ? 'indexing' : 'indexUnavailable')}</p>
       )}

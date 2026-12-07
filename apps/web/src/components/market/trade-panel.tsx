@@ -33,6 +33,7 @@ import {
 } from '../../lib/trade/quote';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
+import { NonceRecoveryButton } from '../wallet/nonce-recovery-button';
 import { SwitchNetworkButton } from '../wallet/wallet-button';
 import { useTrade } from './use-trade';
 
@@ -91,6 +92,9 @@ function TradeForm({
     quoting,
     pending,
   } = form;
+  const recovery = stage?.phase === 'failure' ? stage.recovery : undefined;
+  const submitDisabled =
+    busy || Boolean(state?.status) || Boolean(account && (!funds || !quote || issue));
   const buy = side === 'buy';
   const paused = state?.status;
   const amountLabel = t(buy ? 'budget' : 'quantity');
@@ -376,11 +380,7 @@ function TradeForm({
               if (account) void form.submit();
               else connect();
             }}
-            disabled={
-              busy ||
-              Boolean(paused) ||
-              Boolean(account && (!funds || !quote || issue))
-            }
+            disabled={submitDisabled}
           >
             {busy && !stage
               ? t('checking')
@@ -423,6 +423,13 @@ function TradeForm({
               </>
             )}
           </p>
+        )}
+        {recovery && recovery.account === account && (
+          <NonceRecoveryButton
+            abandon={recovery.abandon}
+            disabled={submitDisabled || wrongChain || Boolean(pending)}
+            onAbandon={() => void form.submit()}
+          />
         )}
         {indexing && (
           <p className="small-copy" role="status">

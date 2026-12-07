@@ -43,6 +43,7 @@ export type TradeIssue =
   | 'unsupportedMarket'
   | 'walletChanged'
   | 'sendUnknown'
+  | 'previousNonceConsumed'
   | 'receiptPending'
   | 'busy'
   | 'termsDeclined'

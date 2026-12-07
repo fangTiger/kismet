@@ -68,6 +68,7 @@ function runService(
     child.once('close', () => resolve()),
   );
   let output = '';
+  let invalidHookCall = false;
   let exited = false;
   child.once('error', (error) => {
     output += error.message;
@@ -79,10 +80,14 @@ function runService(
   for (const stream of [child.stdout, child.stderr]) {
     stream.setEncoding('utf8').on('data', (line: string) => {
       output = (output + line).slice(-8000);
+      invalidHookCall ||= output.includes('Invalid hook call');
       if (process.env.E2E_VERBOSE === '1') process.stderr.write(line);
     });
   }
   return {
+    checkReactLogs() {
+      if (invalidHookCall) throw new Error('Next.js 运行日志出现 Invalid hook call');
+    },
     async ready(probe: () => Promise<boolean>) {
       for (let attempt = 0; attempt < 150 && !exited; attempt++) {
         if (await probe().catch(() => false)) return;
@@ -334,6 +339,8 @@ export default async function globalSetup() {
       CRON_SECRET: cronSecret,
       TRUST_PROXY: 'true',
       RESTRICTED_COUNTRIES: 'US',
+      RESTRICT_READS: 'false',
+      ADMIN_ALLOW_RESTRICTED: 'true',
     };
     const next = join(web, 'node_modules/next/dist/bin/next');
     const build = await exec(process.execPath, [next, 'build'], {
@@ -350,7 +357,10 @@ export default async function globalSetup() {
       project,
       env,
     );
-    cleanup.push(app.stop);
+    cleanup.push(async () => {
+      await app.stop();
+      app.checkReactLogs();
+    });
     await app.ready(() => secureProbe(`${origin}/zh/terms`));
 
     Object.assign(process.env, {

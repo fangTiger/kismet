@@ -19,13 +19,17 @@ const mocks = vi.hoisted(() => ({
   quote: vi.fn(),
   account: vi.fn(),
   wallet: vi.fn(),
+  switchChain: vi.fn(),
 }));
 
-vi.mock('wagmi', () => ({ useAccount: mocks.wallet, useConfig: () => ({}) }));
+vi.mock('wagmi', () => ({
+  useAccount: mocks.wallet,
+  useConfig: () => ({}),
+  useSwitchChain: () => ({ switchChainAsync: mocks.switchChain, isPending: false }),
+}));
 vi.mock('@rainbow-me/rainbowkit', () => ({
   useConnectModal: () => ({ openConnectModal: mocks.connect }),
 }));
-vi.mock('../wallet/wallet-button', () => ({ SwitchNetworkButton: () => null }));
 vi.mock('../../lib/trade/external', () => ({
   externalTradeExecutor: () => ({
     pendingConfirmation: () => undefined,
@@ -256,4 +260,77 @@ it('卖出确认时保留报价区域，并合并显示交易和 Gas 余额', as
   await userEvent.click(button);
   expect(await screen.findByText('Trade successful')).toBeVisible();
   expect(screen.getByText('Estimated net proceeds')).toBeVisible();
+});
+
+it('错误网络显示真实切换按钮，点击后请求切到 Arc 测试网', async () => {
+  mocks.wallet.mockReturnValue({
+    address: addresses.controller,
+    chainId: 1,
+    isConnected: true,
+  });
+  panel();
+  expect(screen.queryByRole('button', { name: 'Submit buy' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Switch to Arc Testnet' }));
+  expect(mocks.switchChain).toHaveBeenCalledWith({ chainId: 5042002 });
+  expect(mocks.buy).not.toHaveBeenCalled();
+});
+
+it('余额为零时显示水龙头与钱包地址复制入口', async () => {
+  const account = await mocks.account();
+  mocks.account.mockResolvedValue({ ...account, balance: 0n, gasBalance: 0n });
+  panel();
+  expect(await screen.findByRole('link', { name: 'Get Arc test USDC' }))
+    .toHaveAttribute('href', 'https://faucet.circle.com');
+  expect(screen.getByRole('button', { name: /copy wallet address/i })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Submit buy' })).toBeDisabled();
+});
+
+it('滑点失败显示重新报价提示，刷新时不会自动重提', async () => {
+  const quote = await mocks.quote();
+  mocks.quote.mockResolvedValue({ ...quote, collateral: 9_999_000n });
+  mocks.buy.mockImplementationOnce(async (_request, notify) => {
+    notify({ phase: 'failure', issue: 'slippage', hash: '0x1234' });
+    throw new Error('RouterSlippage');
+  });
+  panel();
+  await userEvent.type(screen.getByRole('textbox', { name: 'USDC budget' }), '10');
+  const button = screen.getByRole('button', { name: 'Submit buy' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  expect(await screen.findByText('The price changed. Refresh the quote and try again.')).toBeVisible();
+  await waitFor(() => expect(mocks.quote.mock.calls.length).toBeGreaterThan(2));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(mocks.buy).toHaveBeenCalledOnce();
+});
+
+it('不同内容的交易须确认放弃上一笔，取消时不会清除或重提', async () => {
+  const quote = await mocks.quote();
+  mocks.quote.mockResolvedValue({ ...quote, collateral: 9_999_000n });
+  const abandon = vi.fn().mockReturnValue(true);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  mocks.buy.mockImplementationOnce(async (_request, notify) => {
+    notify({
+      phase: 'failure',
+      issue: 'sendUnknown',
+      recovery: { account: addresses.controller, abandon },
+    });
+    throw new Error('sendUnknown');
+  }).mockResolvedValueOnce({ transactionHash: '0x1234', blockNumber: 50n });
+  try {
+    panel();
+    await userEvent.type(screen.getByRole('textbox', { name: 'USDC budget' }), '10');
+    const button = screen.getByRole('button', { name: 'Submit buy' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    const recovery = await screen.findByRole('button', { name: 'Abandon the previous transaction and resubmit' });
+    await waitFor(() => expect(recovery).toBeEnabled());
+    await userEvent.click(recovery);
+    expect(abandon).not.toHaveBeenCalled();
+    expect(mocks.buy).toHaveBeenCalledOnce();
+    await userEvent.click(recovery);
+    expect(abandon).toHaveBeenCalledOnce();
+    await waitFor(() => expect(mocks.buy).toHaveBeenCalledTimes(2));
+  } finally {
+    confirm.mockRestore();
+  }
 });

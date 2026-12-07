@@ -37,6 +37,7 @@ DATABASE_URL='postgresql://localhost:5432/kismet' pnpm --filter web exec drizzle
 | `RESTRICTED_COUNTRIES` | 否 | 逗号分隔国家代码，默认 `US`，空值允许所有地区 | 同口径 | 同口径 |
 | `TRUST_PROXY` | 否 | Vercel 自动信任平台地理头，本地可信反代可用 `true` 启用 | 同口径 | 本地默认关闭 |
 | `RESTRICT_READS` | 否 | 默认拦截受限地区的全部页面，`false` 允许条款、风险提示、排行榜页面。读 API 保持可用 | 同口径 | 同口径 |
+| `ADMIN_ALLOW_RESTRICTED` | 否 | 默认 `false`，设为 `true` 后允许受限地区访问 `/[locale]/admin` 及子页，仍须通过 SIWE 与白名单校验 | 同口径 | 同口径 |
 | `TERMS_VERSION`、`TERMS_CONTENT_HASH` | 否 | 同时未配置时使用仓库正文派生值。若覆盖须同时配置，版本或哈希不一致时服务端记录告警，页面暂停签署 | 同口径 | 同口径 |
 | `ADMIN_SIWE_URI` | 否 | 后台实际访问的 HTTPS URI | 演练后台固定的 HTTPS URI | 留空 |
 | `ADMIN_ALLOWED_ADDRESSES` | 否 | 逗号分隔的运营 EOA 白名单 | 演练 EOA 白名单 | 留空 |

@@ -1,5 +1,6 @@
 import type { Address, Hash, Hex, Log } from 'viem';
 import { TradeFailure, tradeError, type TradeIssue } from './errors';
+import { WalletNonceConflict } from './wallet-nonce';
 
 export interface TradeRequest {
   key: string;
@@ -45,7 +46,12 @@ export type TradeStage =
   | { phase: 'awaitingApproval' | 'awaitingTrade' }
   | { phase: 'confirmingApproval' | 'confirmingTrade'; hash: Hash }
   | { phase: 'success'; hash: Hash }
-  | { phase: 'failure'; issue: TradeIssue; hash?: Hash };
+  | {
+      phase: 'failure';
+      issue: TradeIssue;
+      hash?: Hash;
+      recovery?: { account: Address; abandon: () => boolean };
+    };
 
 type Notify = (stage: TradeStage) => void;
 type Execute<Request> = (
@@ -121,7 +127,16 @@ export function createTradeExecutor(
         } else {
           pending.delete(sender);
         }
-        notify({ phase: 'failure', issue, hash });
+        notify(error instanceof WalletNonceConflict
+          ? {
+              phase: 'failure',
+              issue,
+              recovery: {
+                account,
+                abandon: () => !activeAccounts.has(sender) && error.abandon(),
+              },
+            }
+          : { phase: 'failure', issue, hash });
         if (issue !== mapped) throw new TradeFailure(issue);
         throw error;
       } finally {

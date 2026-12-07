@@ -79,9 +79,9 @@ export async function question(api: APIRequestContext, id: string) {
   );
 }
 
-export async function connectWallet(page: Page, address: string) {
+export async function connectWallet(page: Page, address: string, locale: 'zh' | 'en' = 'zh') {
   const header = page.locator('header').first();
-  const button = header.getByRole('button', { name: '连接钱包' });
+  const button = header.getByRole('button', { name: locale === 'zh' ? '连接钱包' : 'Connect wallet' });
   await button.click();
   await page
     .getByRole('button', { name: 'Kismet E2E' })

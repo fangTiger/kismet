@@ -101,12 +101,12 @@ async function confirm(hash: Hash, action: TradeAction) {
       });
     if (receipt?.status === 'success') return receipt;
     if (receipt?.status === 'reverted') {
-      // 已确认回滚。只读重放用于恢复滑点等原因，RPC 故障不改变结果。
+      // 用区块执行前的状态只读重放，RPC 故障不改变已确认的回滚结果。
       try {
         await arcRpc.call({
           ...encodeTradeAction(action),
           account: action.request.account,
-          blockNumber: receipt.blockNumber,
+          blockNumber: receipt.blockNumber - 1n,
         });
       } catch (error) {
         if (tradeError(error) !== 'network') throw error;
@@ -133,20 +133,20 @@ export function externalTradeExecutor(config: Config, ensureTerms: EnsureTermsCo
     const tx = encodeTradeAction(action);
     const { fees } = await readTradeHead();
     await arcRpc.call({ ...tx, account: from });
-    const { address, chainId, connector } = getAccount(config);
-    if (!address || !isAddressEqual(address, from))
-      throw new TradeFailure('walletChanged');
-    if (chainId !== walletChain.id) throw new TradeFailure('wrongChain');
-    return sendWithNonce(from, tx, (nonce) =>
-      sendTransaction(config, {
+    return sendWithNonce(from, tx, (nonce) => {
+      const { address, chainId, connector } = getAccount(config);
+      if (!address || !isAddressEqual(address, from))
+        throw new TradeFailure('walletChanged');
+      if (chainId !== walletChain.id) throw new TradeFailure('wrongChain');
+      return sendTransaction(config, {
         ...tx,
         ...fees,
         account: from,
         chainId,
         connector,
         nonce,
-      }),
-    );
+      });
+    });
   }, confirm);
   const entry = { executor, ensureTerms };
   executors.set(config, entry);

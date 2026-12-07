@@ -13,6 +13,7 @@ function request(path: string, country = 'US') {
 
 it('受信任地区的受限首页直接改写为协商语言的说明页', () => {
   vi.stubEnv('TRUST_PROXY', 'true');
+  vi.stubEnv('ADMIN_ALLOW_RESTRICTED', undefined);
   const response = proxy(request('/'));
   expect(response.headers.get('x-middleware-rewrite')).toBe(
     'https://kismet.test/en/region-restricted',
@@ -47,6 +48,20 @@ it('显式关闭全面页面拦截时仍拦截首页及交易入口', () => {
   expect(
     proxy(request('/zh/markets/market')).headers.get('x-middleware-rewrite'),
   ).toBe('https://kismet.test/zh/region-restricted');
+});
+
+it('显式放行受限地区后台的根路径和子页，其他入口继续拦截', () => {
+  vi.stubEnv('TRUST_PROXY', 'true');
+  vi.stubEnv('ADMIN_ALLOW_RESTRICTED', 'true');
+  for (const path of ['/zh/admin', '/en/admin/alerts'])
+    expect(proxy(request(path)).headers.get('x-middleware-rewrite')).toBeNull();
+  expect(proxy(request('/admin')).headers.get('location')).toBe(
+    'https://kismet.test/en/admin',
+  );
+  for (const path of ['/en/admin-other', '/en/portfolio'])
+    expect(proxy(request(path)).headers.get('x-middleware-rewrite')).toBe(
+      'https://kismet.test/en/region-restricted',
+    );
 });
 
 it('HTTPS 反代后仍改写到 Next 监听的原始来源', () => {

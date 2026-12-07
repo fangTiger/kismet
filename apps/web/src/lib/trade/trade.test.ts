@@ -172,21 +172,47 @@ it.each([{ code: -32601 }, { code: -32005 }, { status: 429 }, { message: 'Failed
   (cause) => expect(tradeError({ cause })).toBe('network'),
 );
 
-it('钱包瞬时失败后使用原 nonce 重试，已占用时停止发送', async () => {
+it('钱包瞬时失败后只允许以原 nonce 重试相同请求', async () => {
   const pending = vi.fn().mockResolvedValue(7);
   const send = vi.fn().mockRejectedValueOnce({ code: -32601 })
-    .mockResolvedValueOnce('0x1234').mockRejectedValueOnce({ code: -32005 });
+    .mockResolvedValueOnce('0x1234');
   const run = createWalletNonceGuard(pending);
   const tx = { to: market, data: '0x1234' } as const;
   await expect(run(market, tx, send)).rejects.toThrow('network');
   await expect(run(market, { ...tx, data: '0x5678' }, send)).rejects.toThrow('sendUnknown');
   await expect(run(market, tx, send)).resolves.toBe('0x1234');
   expect(send.mock.calls).toEqual([[7], [7]]);
-  pending.mockResolvedValue(8);
+});
+
+it('待处理 nonce 前进后清除记录并仅提示一次，下一次提交使用新 nonce', async () => {
+  const pending = vi.fn().mockResolvedValueOnce(7).mockResolvedValue(8);
+  const send = vi.fn().mockRejectedValueOnce({ code: -32005 })
+    .mockResolvedValue('0x1234');
+  const run = createWalletNonceGuard(pending);
+  const tx = { to: market, data: '0x1234' } as const;
   await expect(run(market, tx, send)).rejects.toThrow('network');
-  pending.mockResolvedValue(9);
+  await expect(run(market, tx, send)).rejects.toThrow('previousNonceConsumed');
+  expect(send).toHaveBeenCalledOnce();
+  await expect(run(market, tx, send)).resolves.toBe('0x1234');
+  expect(send.mock.calls).toEqual([[7], [8]]);
+});
+
+it('不同内容必须显式放弃不确定记录，旧确认不能清除新记录', async () => {
+  const send = vi.fn().mockRejectedValueOnce({ code: -32005 })
+    .mockRejectedValueOnce({ code: -32005 }).mockResolvedValue('0x1234');
+  const run = createWalletNonceGuard(async () => 7);
+  const tx = { to: market, data: '0x1234' } as const;
+  const changed = { ...tx, data: '0x5678' } as const;
+  await expect(run(market, tx, send)).rejects.toThrow('network');
+  const conflict = await run(market, changed, send).catch((error) => error);
+  expect(conflict).toMatchObject({ issue: 'sendUnknown', abandon: expect.any(Function) });
+  expect(send).toHaveBeenCalledOnce();
+  expect(conflict.abandon()).toBe(true);
+  await expect(run(market, changed, send)).rejects.toThrow('network');
+  expect(conflict.abandon()).toBe(false);
   await expect(run(market, tx, send)).rejects.toThrow('sendUnknown');
-  expect(send).toHaveBeenCalledTimes(3);
+  await expect(run(market, changed, send)).resolves.toBe('0x1234');
+  expect(send.mock.calls).toEqual([[7], [7], [7]]);
 });
 
 it('已广播后读回执遭遇瞬时错误只恢复确认', async () => {

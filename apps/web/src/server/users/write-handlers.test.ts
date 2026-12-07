@@ -354,6 +354,33 @@ describe('用户写接口', () => {
     }
   });
 
+  it('徽章签名只消耗 IP 配额，审计标注请求地址未经鉴权', async () => {
+    const f = await fixture({ ipLimit: 2, addressLimit: 1 });
+    try {
+      const body = { address: alice.address };
+      const badge = () => f.handlers.claimBadge(post(body));
+      expect((await badge()).status).toBe(200);
+      expect((await badge()).status).toBe(200);
+      expect((await badge()).status).toBe(429);
+      expect(await f.db.select().from(rateLimitCounters)).toEqual([
+        expect.objectContaining({
+          scope: `user:${deployment.chainId}:badge_claim:ip`,
+          count: 2,
+        }),
+      ]);
+      const audit = await f.db.select().from(auditLog);
+      expect(audit).toHaveLength(2);
+      for (const record of audit)
+        expect(record).toMatchObject({
+          action: 'user.badge_claim',
+          actor: alice.address.toLowerCase(),
+          params: { authenticated: false },
+        });
+    } finally {
+      await f.close();
+    }
+  });
+
   it('错误签名消耗 IP 配额，只有验签成功才计入地址配额', async () => {
     const f = await fixture({ ipLimit: 3, addressLimit: 1 });
     try {

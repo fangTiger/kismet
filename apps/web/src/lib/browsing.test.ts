@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import zh from '../../messages/zh.json';
 import en from '../../messages/en.json';
@@ -10,6 +11,9 @@ import {
   countdownParts,
 } from './format';
 import { withImpliedProbabilities, priceRange } from './market-data';
+
+const forbiddenChinese = /赌|博彩|下注|运气|彩票/;
+const forbiddenEnglish = /\b(?:gamble|gambling|bet|betting|casino|lottery)\b/i;
 
 function flatten(messages: object, prefix = ''): [string, string][] {
   return Object.entries(messages).flatMap(([key, value]) => {
@@ -29,11 +33,20 @@ describe('站点文案与市场格式化', () => {
       english.map(([key]) => key).sort(),
     );
     for (const [key, text] of chinese)
-      expect(text, key).not.toMatch(/赌|博彩|下注|运气|彩票/);
+      expect(text, key).not.toMatch(forbiddenChinese);
     for (const [key, text] of english)
-      expect(text, key).not.toMatch(
-        /\b(?:gamble|gambling|bet|betting|casino|lottery)\b/i,
-      );
+      expect(text, key).not.toMatch(forbiddenEnglish);
+  });
+
+  it('所有条款 Markdown 文档均符合信息市场用词', () => {
+    const directory = new URL('../../content/terms/', import.meta.url);
+    const terms = readdirSync(directory).filter((file) => file.endsWith('.md'));
+    expect(terms.length).toBeGreaterThan(0);
+    for (const file of terms) {
+      const text = readFileSync(new URL(file, directory), 'utf8');
+      expect(text, file).not.toMatch(forbiddenChinese);
+      expect(text, file).not.toMatch(forbiddenEnglish);
+    }
   });
 
   it('保持代币小数精度、大整数精度及本地化百分比', () => {

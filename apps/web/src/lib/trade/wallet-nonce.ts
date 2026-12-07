@@ -3,6 +3,12 @@ import { TradeFailure, tradeError } from './errors';
 
 type WalletPayload = { to: Address; data: Hex };
 
+export class WalletNonceConflict extends TradeFailure {
+  constructor(readonly abandon: () => boolean) {
+    super('sendUnknown');
+  }
+}
+
 export function createWalletNonceGuard(
   pendingNonce: (account: Address) => Promise<number>,
 ) {
@@ -14,14 +20,17 @@ export function createWalletNonceGuard(
     send: (nonce: number) => Promise<Hash>,
   ) => {
     const key = account.toLowerCase() as Address;
-    const previous = uncertain.get(key);
     const pending = await pendingNonce(account);
-    if (
-      previous &&
-      (pending !== previous.nonce ||
-        previous.to !== payload.to ||
-        previous.data !== payload.data)
-    )
+    const previous = uncertain.get(key);
+    if (previous && pending > previous.nonce) {
+      uncertain.delete(key);
+      throw new TradeFailure('previousNonceConsumed');
+    }
+    if (previous && (previous.to !== payload.to || previous.data !== payload.data))
+      throw new WalletNonceConflict(() =>
+        uncertain.get(key) === previous && uncertain.delete(key),
+      );
+    if (previous && pending < previous.nonce)
       throw new TradeFailure('sendUnknown');
     // 即使读节点暂未看到首笔交易，复用 nonce 也能避免同一操作执行两次。
     const nonce = previous?.nonce ?? pending;

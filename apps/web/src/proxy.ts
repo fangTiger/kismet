@@ -23,6 +23,7 @@ export function proxy(request: NextRequest) {
   const path = segments.join('/');
   if (
     path === regionPage ||
+    (process.env.ADMIN_ALLOW_RESTRICTED === 'true' && segments[0] === 'admin') ||
     (process.env.RESTRICT_READS === 'false' && publicReadPages.has(path))
   )
     return response;

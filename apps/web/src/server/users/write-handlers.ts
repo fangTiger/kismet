@@ -448,9 +448,9 @@ export function createUserWriteHandlers(
     ),
 
     claimBadge: route('badge_claim', claimBadge, async (db, { address }) => {
-      await limitWrite(db, chainId, 'badge_claim', { address }, now(), options);
       const result = await options.badgeClaim(db, address);
       await log(db, address, 'user.badge_claim', {
+        authenticated: false,
         badgeType: result.badgeType,
         expiry: result.expiry,
       });
