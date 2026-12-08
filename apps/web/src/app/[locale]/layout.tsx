@@ -17,6 +17,7 @@ import {
 } from '../../server/users/terms';
 import { DataProvider } from '../../components/data-provider';
 import { Freshness } from '../../components/freshness';
+import { TutorialProvider } from '../../components/market/tutorial';
 import { SiteFooter } from '../../components/site-footer';
 import { WalletProvider } from '../../components/wallet/wallet-provider';
 import { SiteNavigation } from '../../components/site-navigation';
@@ -100,15 +101,17 @@ export default async function LocaleLayout({
               cookie={wagmiCookie && `wagmi.store=${wagmiCookie.value}`}
             >
               <TermsGate official={terms}>
-                <a href="#main-content" className="skip-link">
-                  {t('skip')}
-                </a>
-                <SiteNavigation initialTheme={theme} />
-                <main id="main-content" className="shell main-content">
-                  <Freshness />
-                  {children}
-                </main>
-                <SiteFooter />
+                <TutorialProvider>
+                  <a href="#main-content" className="skip-link">
+                    {t('skip')}
+                  </a>
+                  <SiteNavigation initialTheme={theme} />
+                  <main id="main-content" className="shell main-content">
+                    <Freshness />
+                    {children}
+                  </main>
+                  <SiteFooter />
+                </TutorialProvider>
               </TermsGate>
             </WalletProvider>
           </DataProvider>

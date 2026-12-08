@@ -1,23 +1,51 @@
-import { ExternalLink } from 'lucide-react';
-import { getTranslations } from 'next-intl/server';
+'use client';
+
+import { BookOpen, ExternalLink } from 'lucide-react';
+import { useLocale, useTranslations } from 'next-intl';
+import { useEffect, useState } from 'react';
 import { Link } from '../i18n/navigation';
 
-export async function SiteFooter() {
-  const t = await getTranslations('Site');
+export function SiteFooter() {
+  const t = useTranslations('Site');
+  const locale = useLocale();
+  const [time, setTime] = useState('');
+  useEffect(() => {
+    const formatter = new Intl.DateTimeFormat(locale, {
+      timeStyle: 'medium',
+      hourCycle: 'h23',
+    });
+    const update = () => setTime(formatter.format(new Date()));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [locale]);
+
   return (
     <footer className="site-footer">
       <div className="shell footer-inner">
-        <span className="footer-brand">{t('name')}</span>
+        <div className="footer-status">
+          <span>
+            <i aria-hidden="true" /> <time>{time || '––:––:––'}</time>{' '}
+            {t('localTime')}
+          </span>
+          <span>{t('language')}</span>
+        </div>
         <div className="footer-links">
           <Link href="/terms">{t('terms')}</Link>
           <Link href="/risk">{t('risk')}</Link>
+          <a
+            href="https://github.com/fangTiger/kismet/tree/main/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <BookOpen aria-hidden="true" size={13} /> {t('docs')}
+          </a>
           <a
             href="https://github.com/fangTiger/kismet"
             target="_blank"
             rel="noopener noreferrer"
           >
-            {t('github')}
-            <ExternalLink aria-hidden="true" className="size-3" />
+            {t('github')} <ExternalLink aria-hidden="true" size={12} />
           </a>
         </div>
       </div>

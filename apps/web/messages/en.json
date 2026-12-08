@@ -7,7 +7,10 @@
     "terms": "Terms",
     "risk": "Risk disclosure",
     "github": "GitHub",
-    "pending": "This feature will open in a later release."
+    "pending": "This feature will open in a later release.",
+    "localTime": "Local",
+    "docs": "Docs",
+    "language": "English"
   },
   "Nav": {
     "primary": "Main navigation",
@@ -21,7 +24,10 @@
     "theme": "Appearance",
     "system": "System",
     "light": "Light",
-    "dark": "Dark"
+    "dark": "Dark",
+    "search": "Search market titles…",
+    "searchAction": "Search markets",
+    "xp": "XP"
   },
   "Status": {
     "upcoming": "Upcoming",
@@ -36,7 +42,8 @@
     "indexed": "Indexed snapshot",
     "live": "Live on-chain",
     "lastChain": "Last on-chain snapshot",
-    "rpcFailed": "Live data is unavailable. Showing the latest available snapshot."
+    "rpcFailed": "Live data is unavailable. Showing the latest available snapshot.",
+    "awaitingFinalisation": "Awaiting finalisation"
   },
   "Markets": {
     "title": "Information markets",
@@ -47,7 +54,7 @@
     "sort": "Sort by",
     "all": "All",
     "allStatuses": "All statuses",
-    "hot": "Most active",
+    "hot": "24h volume",
     "closing": "Closing soon",
     "latest": "Newest",
     "probability": "Implied probability",
@@ -71,7 +78,34 @@
     "winner": "✓ Winner",
     "result": "Settlement",
     "settled": "Settled",
-    "allWin": "All outcomes win in timeout settlement."
+    "allWin": "All outcomes win in timeout settlement.",
+    "trending": "Trending markets",
+    "featured": "Featured market",
+    "featuredEmpty": "Markets open soon",
+    "featuredEmptyNote": "The most actively traded market will appear here once trading opens.",
+    "trade": "Go to trade",
+    "xpTitle": "Testnet XP",
+    "xpCopy": "Eligible trading and holdings count toward weekly XP.",
+    "leaderboard": "View leaderboard",
+    "learnTitle": "Markets in three steps",
+    "learn": "Market tutorial",
+    "faucetTitle": "Circle wallet & test USDC",
+    "faucetCopy": "Get test USDC",
+    "weeklyTitle": "Testnet XP settles weekly",
+    "weeklyCopy": "Earn XP through eligible trades and holdings",
+    "xpRules": "View my XP",
+    "marketView": "Markets",
+    "outcomeView": "Outcomes",
+    "marketCap": "Market cap",
+    "totalCap": "Total market cap",
+    "multiple": "Potential return",
+    "multipleHint": "Prize pool divided by outcome market cap",
+    "change": "24h change",
+    "buyOutcome": "Buy {outcome}",
+    "totalVolume": "Total volume",
+    "volumeShort": "Vol",
+    "capShort": "TMC",
+    "outcomeLabel": "Outcome"
   },
   "Categories": {
     "politics": "Public affairs",
@@ -113,7 +147,35 @@
     "risk": "Check this market’s rules and schedule. Test tokens have no real value.",
     "provisional": "Provisional outcome",
     "timeoutIfUnresolved": "If unresolved by {date} UTC, the market becomes eligible for timeout settlement.",
-    "timeoutEligible": "Awaiting timeout settlement"
+    "timeoutEligible": "Awaiting timeout settlement",
+    "operator": "Operated by Kismet",
+    "share": "Copy market link",
+    "copied": "Link copied",
+    "shareFailed": "Could not copy link",
+    "phase": "Market phase",
+    "remaining": "Time remaining",
+    "activity": "Activity",
+    "holders": "Holders",
+    "positions": "My positions",
+    "resolutionTab": "Resolution",
+    "related": "Related markets",
+    "noRelated": "No related markets yet.",
+    "holder": "Holder address",
+    "shareOfSupply": "Supply share",
+    "noHolders": "No holders for this outcome.",
+    "cost": "Position cost",
+    "pnl": "Unrealised P&L",
+    "type": "Type",
+    "amount": "Amount",
+    "executionPrice": "Average trade price",
+    "trader": "Trader",
+    "noPositions": "You have no positions in this market.",
+    "positionsConnect": "Connect a wallet to view your market positions.",
+    "time": "Time",
+    "winnerHelp": "Implied probability {probability} · Supply {supply} OT · Marginal price {price} USDC",
+    "disputeDeadline": "Dispute window ends",
+    "timeoutAt": "Timeout eligibility",
+    "detailTabs": "Market information"
   },
   "Trade": {
     "title": "Trade",
@@ -176,7 +238,13 @@
     "indexUnavailable": "Trade history is unavailable. Balances and holdings are read on-chain.",
     "minimumBudget": "Below the minimum payment. Estimated minimum budget is {amount} USDC, depending on price and tick size.",
     "maximumBudget": "Estimated payment exceeds the per-trade limit of {amount} USDC.",
-    "marketLimit": "Estimated payment exceeds the remaining market limit of {amount} USDC."
+    "marketLimit": "Estimated payment exceeds the remaining market limit of {amount} USDC.",
+    "quick": "Quick amounts",
+    "all": "All",
+    "winningPayout": "Estimated payout if this outcome wins",
+    "winningPayoutHint": "Uses the position, outcome supply and prize pool after this buy. The final payout depends on the settlement state.",
+    "balanceShort": "Balance {amount}",
+    "quoteDetails": "Quote details"
   },
   "Chart": {
     "title": "Price history",
@@ -190,7 +258,13 @@
     "empty": "There are no prices in this time range.",
     "error": "Price history is unavailable.",
     "summary": "Price history for {outcome}. Latest marginal price {price} USDC.",
-    "attribution": "Chart by TradingView"
+    "attribution": "Chart by TradingView",
+    "marketCapTitle": "Outcome market cap",
+    "sixHours": "6 hours",
+    "all": "All",
+    "logScale": "Log scale",
+    "capShare": "Share of market cap",
+    "capEmpty": "No market cap history in this range."
   },
   "Time": {
     "days": "{days, plural, one {# day} other {# days}} {hours, plural, one {# hr} other {# hrs}}",
@@ -490,5 +564,28 @@
     "setupExpired": "This Circle challenge expired. Try again to continue setup.",
     "cancelled": "Circle confirmation was canceled.",
     "invalidCode": "Invalid recovery code."
+  },
+  "Tutorial": {
+    "open": "Market tutorial",
+    "skip": "Skip tutorial",
+    "next": "Next",
+    "done": "Done",
+    "pause": "Pause",
+    "resume": "Play",
+    "poolTitle": "The prize pool moves",
+    "poolCopy": "The prize pool is the money locked in a market. Buys add to it, and sells reduce it.",
+    "poolLabel": "Current prize pools",
+    "multipleTitle": "Potential return multiple",
+    "multipleCopy": "Divide the prize pool by the outcome’s market cap. Buying earlier can mean entering at a higher multiple, which changes as the market moves.",
+    "samplePool": "Example prize pool",
+    "sampleCap": "Example outcome market cap",
+    "resolutionTitle": "Resolution and claims",
+    "resolutionCopy": "After the market closes, a result is submitted and a 24-hour dispute window begins. After finalisation, winning holders can claim their share of the pool.",
+    "close": "Market closes",
+    "resolve": "Result submitted",
+    "dispute": "24-hour dispute window",
+    "finalise": "Finalisation",
+    "claim": "Claim your share",
+    "closeDialog": "Close tutorial"
   }
 }

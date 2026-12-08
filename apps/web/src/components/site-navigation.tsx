@@ -7,16 +7,19 @@ import {
   Languages,
   Layers3,
   Monitor,
+  Search,
+  Sparkles,
   Moon,
   Sun,
   Trophy,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { DropdownMenu } from 'radix-ui';
-import { Link, usePathname } from '../i18n/navigation';
+import { Link, usePathname, useRouter } from '../i18n/navigation';
 import { themeCookie, themes, type Theme } from '../lib/theme';
 import { Button } from './ui/button';
+import { TutorialButton } from './market/tutorial';
 import { WalletButton } from './wallet/wallet-button';
 
 const links = [
@@ -30,6 +33,13 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
   const t = useTranslations('Nav');
   const site = useTranslations('Site');
   const pathname = usePathname();
+  const router = useRouter();
+
+  function searchMarkets(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const q = String(new FormData(event.currentTarget).get('q') ?? '').trim();
+    router.push({ pathname: '/', ...(q && { query: { q } }) });
+  }
   const active = (href: string) =>
     href === '/'
       ? pathname === '/' || pathname.startsWith('/markets/')
@@ -60,17 +70,39 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
             {site('name')}
           </Link>
           <nav className="desktop-nav" aria-label={t('primary')}>
-            {links.map(({ href, label }) => (
+            {[
+              ...links.slice(0, 2),
+              { href: '/portfolio#xp', label: 'xp' as const },
+              links[2],
+            ].map(({ href, label }) => (
               <Link
                 key={href}
                 href={href}
                 aria-current={active(href) ? 'page' : undefined}
               >
+                {label === 'xp' && <Sparkles size={13} aria-hidden="true" />}
                 {t(label)}
               </Link>
             ))}
           </nav>
+          <form
+            className="header-search"
+            role="search"
+            onSubmit={searchMarkets}
+          >
+            <button type="submit" aria-label={t('searchAction')}>
+              <Search size={16} />
+            </button>
+            <input
+              type="search"
+              name="q"
+              aria-label={t('search')}
+              placeholder={t('search')}
+              maxLength={120}
+            />
+          </form>
           <div className="header-controls">
+            <TutorialButton />
             <Link
               href={pathname}
               locale={locale === 'zh' ? 'en' : 'zh'}

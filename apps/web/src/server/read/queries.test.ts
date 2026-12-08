@@ -74,6 +74,113 @@ describe('读 API 数据查询', () => {
   let db: Database;
   let close: () => Promise<void>;
 
+  it('公开市场指标和双语标题搜索', async () => {
+    const query = readEndpoints.marketList.query.parse({ q: '  QUESTION ' });
+    const page = await listMarkets(db, deployment, query, now);
+    expect(page.items.map((item) => item.market)).toEqual([
+      second,
+      first,
+      third,
+    ]);
+    expect(page.totalPool).toBe('3000101');
+    const item = page.items.find((item) => item.market === first)!;
+    expect(item.volumeTotal).toBe('1049');
+    expect(item.totalMarketCap).toBe(
+      String(
+        item.outcomes.reduce((sum, row) => sum + BigInt(row.marketCap), 0n),
+      ),
+    );
+    const firstOutcome = item.outcomes[0]!;
+    expect(firstOutcome.potentialMultiple).toBeGreaterThan(0);
+    expect(firstOutcome.change24h).toBeCloseTo(
+      Number(BigInt(firstOutcome.price) - 100_000_000_000_000n) / 1e12,
+    );
+    expect(readEndpoints.marketList.response.parse(page)).toEqual(page);
+    expect((await getMarket(db, deployment, first, now)).totalMarketCap).toBe(
+      item.totalMarketCap,
+    );
+  });
+
+  it('查询各结果持有人及同分类关联市场', async () => {
+    const marketQueries = await import('./markets');
+    const holderData = await marketQueries.listMarketHolders(
+      db,
+      chainId,
+      first,
+      { limit: '1' },
+    );
+    expect(readEndpoints.marketHolders.response.parse(holderData)).toEqual({
+      outcomes: [
+        {
+          tokenId: '1',
+          holders: [
+            { address: user, amount: unit.toString(), share: unit.toString() },
+          ],
+        },
+        { tokenId: '2', holders: [] },
+        { tokenId: '4', holders: [] },
+      ],
+    });
+    const related = await marketQueries.listRelatedMarkets(
+      db,
+      deployment,
+      first,
+      now,
+    );
+    expect(
+      readEndpoints.relatedMarkets.response
+        .parse(related)
+        .items.map((item) => item.market),
+    ).toEqual([second]);
+    await expect(
+      marketQueries.listRelatedMarkets(db, deployment, address(500), now),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('结果榜跨市场按市值降序且支持游标与筛选', async () => {
+    const marketQueries = await import('./markets');
+    const params = readEndpoints.marketOutcomes.query.parse({ limit: '2' });
+    const page = await marketQueries.listMarketOutcomes(
+      db,
+      deployment,
+      params,
+      now,
+    );
+    const next = await marketQueries.listMarketOutcomes(
+      db,
+      deployment,
+      { ...params, cursor: page.nextCursor! },
+      now,
+    );
+    const entries = [...page.items, ...next.items];
+    expect(readEndpoints.marketOutcomes.response.parse(page)).toEqual(page);
+    expect(
+      new Set(
+        entries.map(
+          ({ market, outcome }) => `${market.market}/${outcome.tokenId}`,
+        ),
+      ).size,
+    ).toBe(4);
+    expect(
+      entries.every(
+        ({ outcome }, i) =>
+          i === 0 ||
+          BigInt(entries[i - 1]!.outcome.marketCap) >=
+            BigInt(outcome.marketCap),
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await marketQueries.listMarketOutcomes(
+          db,
+          deployment,
+          { ...params, q: 'Question' },
+          now,
+        )
+      ).items.every(({ market }) => market.market !== finalised),
+    ).toBe(true);
+  });
+
   beforeAll(async () => {
     ({ db, close } = await createTestDb());
     await db.insert(questions).values(
@@ -196,6 +303,13 @@ describe('读 API 数据查询', () => {
       },
     ]);
     await db.insert(pricePoints).values([
+      {
+        ...event(54, current - 1_001n),
+        market: first,
+        tokenId: 1n,
+        supply: unit,
+        price: 100_000_000_000_000n,
+      },
       {
         ...event(51, current - 50n),
         market: first,

@@ -14,7 +14,7 @@ import {
   type Hash,
 } from 'viem';
 import type { z } from 'zod';
-import { formatOt, formatUsdc } from '../src/lib/format';
+import { formatMarketMoney, formatOt, formatUsdc } from '../src/lib/format';
 import { testAccountKey } from '../test/anvil-fixture';
 import { injectWallet } from './injected-wallet';
 import {
@@ -91,20 +91,26 @@ test('从匿名浏览到交易、判定、Safe 终裁、领奖及徽章', async 
       args: [questionId],
     });
   const detailRow = () =>
-    page.locator('.outcome-table').getByRole('row', { name: /^是 / });
+    page
+      .locator('.outcome-table tbody tr')
+      .filter({ has: page.getByRole('button', { name: '是', exact: true }) })
+      .locator('.outcome-secondary');
 
   await test.step('匿名浏览服务端列表和详情，再连接注入钱包', async () => {
     expect((await page.goto('/zh'))?.status()).toBe(200);
+    await page.getByRole('button', { name: '跳过教程' }).click();
     const header = page.locator('header').first();
     await expect(
       header.getByRole('button', { name: '连接钱包' }),
     ).toBeVisible();
     await page.getByRole('link', { name: seedTitle.zh }).click();
+    await expect(page).toHaveURL(new RegExp(`/zh/markets/${market}$`, 'i'));
     await expect(
-      page.getByRole('heading', { name: seedTitle.zh }),
+      page.getByRole('heading', { level: 1, name: seedTitle.zh }),
     ).toBeVisible();
-    await expect(detailRow()).toContainText(
-      `${formatOt(await chainSupply(), 'zh')} OT`,
+    await expect(detailRow()).toHaveAttribute(
+      'title',
+      new RegExp(`供应 ${formatOt(await chainSupply(), 'zh')} OT`),
     );
     await connectWallet(page, address);
   });
@@ -208,13 +214,14 @@ test('从匿名浏览到交易、判定、Safe 终裁、领奖及徽章', async 
       .poll(async () => (await readMarket()).outcomes[0]?.supply)
       .toBe(supply.toString());
     expect((await readMarket()).pool).toBe(pool.toString());
-    await expect(detailRow()).toContainText(`${formatOt(supply, 'zh')} OT`);
+    await expect(detailRow()).toHaveAttribute(
+      'title',
+      new RegExp(`供应 ${formatOt(supply, 'zh')} OT`),
+    );
     await expect(
       page
-        .getByText(
-          new RegExp(`^${formatUsdc(pool, 'zh').replace('.', '\\.')} USDC$`),
-        )
-        .first(),
+        .locator('.terminal-metrics')
+        .getByText(formatMarketMoney(pool, 'zh'), { exact: true }),
     ).toBeVisible();
   });
 
@@ -294,7 +301,9 @@ test('从匿名浏览到交易、判定、Safe 终裁、领奖及徽章', async 
     await expect(dialog.getByRole('link', { name: evidence })).toBeVisible();
     expect(await contractAnswer()).toBe(0n);
     await dialog.getByRole('button', { name: '确认并提交' }).click();
-    await expect(page.getByRole('status').getByText('已确认', { exact: true })).toBeVisible({
+    await expect(
+      page.getByRole('status').getByText('已确认', { exact: true }),
+    ).toBeVisible({
       timeout: 30_000,
     });
     expect(await contractAnswer()).toBe(1n);

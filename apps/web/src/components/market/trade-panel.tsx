@@ -21,6 +21,7 @@ import {
 } from '../../lib/format';
 import {
   arcscan,
+  estimatedWinningPayout,
   outcomeName,
   type MarketDetails,
   type MarketStatus,
@@ -51,9 +52,14 @@ function Risk() {
   const t = useTranslations('Detail');
   const compliance = useTranslations('Compliance');
   return (
-    <p className="risk-copy">
+    <p className="risk-copy trade-risk">
       <Info aria-hidden="true" className="size-4 shrink-0" />
-      <span>{t('risk')} <Link href="/risk" className="underline">{compliance('risk')}</Link></span>
+      <span>
+        {t('risk')}{' '}
+        <Link href="/risk" className="underline">
+          {compliance('risk')}
+        </Link>
+      </span>
     </p>
   );
 }
@@ -95,8 +101,19 @@ function TradeForm({
   } = form;
   const recovery = stage?.phase === 'failure' ? stage.recovery : undefined;
   const submitDisabled =
-    busy || Boolean(state?.status) || Boolean(account && (!funds || !quote || issue));
+    busy ||
+    Boolean(state?.status) ||
+    Boolean(account && (!funds || !quote || issue));
   const buy = side === 'buy';
+  const payout =
+    buy && quote && state?.pool !== undefined && quote.supply !== undefined
+      ? estimatedWinningPayout(
+          funds?.otBalance ?? 0n,
+          quote.supply,
+          state.pool,
+          quote,
+        )
+      : null;
   const paused = state?.status;
   const amountLabel = t(buy ? 'budget' : 'quantity');
   const minimum =
@@ -179,34 +196,14 @@ function TradeForm({
           <div className="trade-field">
             <div className="trade-input-heading">
               <label htmlFor={label}>{amountLabel}</label>
-              {!buy && (
-                <button
-                  type="button"
-                  className="text-link"
-                  disabled={!funds || !state || funds.otBalance < state.tick}
-                  onClick={() => {
-                    if (funds && state) {
-                      form.setInput(
-                        formatTickOt(
-                          roundDownToTick(funds.otBalance, state.tick),
-                          state.tick,
-                          'en',
-                        ).replaceAll(',', ''),
-                      );
-                      form.resetFeedback();
-                    }
-                  }}
-                >
-                  {t('sellAll')}
-                </button>
-              )}
             </div>
-            <div className="trade-input">
+            <div className="trade-input ticket-amount">
+              {buy && <span aria-hidden="true">$</span>}
               <input
                 id={label}
                 value={input}
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder="0"
                 maxLength={80}
                 onChange={(event) => {
                   form.setInput(event.target.value);
@@ -216,26 +213,53 @@ function TradeForm({
               />
               <span>{buy ? 'USDC' : 'OT'}</span>
             </div>
-            {funds && (
-              <div className="trade-balance small-copy">
-                <span title={t('gasHint')}>
-                  {t('balance', { amount: formatUsdc(funds.balance, locale) })}
+            <div className="trade-balance small-copy">
+              <span title={t('gasHint')}>
+                {t('balanceShort', {
+                  amount: funds ? `$${formatUsdc(funds.balance, locale)}` : '—',
+                })}
+              </span>
+              {!buy && funds && (
+                <span>
+                  {t('otBalance', {
+                    amount: formatOt(funds.otBalance, locale),
+                  })}
                 </span>
-                {!buy && (
-                  <span>
-                    {t('otBalance', {
-                      amount: formatOt(funds.otBalance, locale),
-                    })}
-                  </span>
-                )}
-                {buy && state && (
-                  <span>{t('remaining', { amount: marketLimit })}</span>
-                )}
-              </div>
-            )}
+              )}
+            </div>
+            <div className="trade-presets" role="group" aria-label={t('quick')}>
+              {[10, 25, 50, 100].map((percent) => (
+                <button
+                  type="button"
+                  key={percent}
+                  disabled={!funds || !state}
+                  aria-label={
+                    percent === 100 && !buy ? t('sellAll') : undefined
+                  }
+                  onClick={() => {
+                    if (!state || !funds) return;
+                    const amount =
+                      ((buy ? funds.balance : funds.otBalance) *
+                        BigInt(percent)) /
+                      100n;
+                    const formatted = buy
+                      ? formatUsdc(amount, 'en')
+                      : formatTickOt(
+                          roundDownToTick(amount, state.tick),
+                          state.tick,
+                          'en',
+                        );
+                    form.setInput(formatted.replaceAll(',', ''));
+                    form.resetFeedback();
+                  }}
+                >
+                  {percent === 100 ? t('all') : `${percent}%`}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="trade-field">
-            <span id={`${label}-slippage`}>{t('slippage')}</span>
+          <details className="trade-field trade-settings">
+            <summary id={`${label}-slippage`}>{t('slippage')}</summary>
             <div
               className="trade-slippage"
               role="group"
@@ -267,12 +291,12 @@ function TradeForm({
                 <span>%</span>
               </div>
             )}
-          </div>
+          </details>
         </fieldset>
         {quote && state && (
-          <div className="trade-quote">
-            <div className="trade-quote-heading">
-              <strong>{t('quote')}</strong>
+          <details className="trade-quote" open>
+            <summary className="trade-quote-heading">
+              <strong>{t('quoteDetails')}</strong>
               {quotedAt && (
                 <time
                   className="small-copy"
@@ -283,7 +307,7 @@ function TradeForm({
                   }).format(quotedAt)}
                 </time>
               )}
-            </div>
+            </summary>
             <dl>
               <dt>{t(buy ? 'receiveOt' : 'sellQuantity')}</dt>
               <dd>{formatTickOt(quote.ot, state.tick, locale)} OT</dd>
@@ -306,6 +330,12 @@ function TradeForm({
               <dd>{formatUsdc(quote.protocolFee, locale)} USDC</dd>
               <dt>{t('integratorFee')}</dt>
               <dd>{formatUsdc(quote.integratorFee, locale)} USDC</dd>
+              {payout !== null && (
+                <>
+                  <dt title={t('winningPayoutHint')}>{t('winningPayout')}</dt>
+                  <dd>{formatUsdc(payout, locale)} USDC</dd>
+                </>
+              )}
               {minimum !== undefined && (
                 <>
                   <dt>{t(buy ? 'minOt' : 'minUsdc')}</dt>
@@ -317,7 +347,7 @@ function TradeForm({
                 </>
               )}
             </dl>
-          </div>
+          </details>
         )}
         {quoting && (
           <p className="small-copy" role="status">
@@ -447,18 +477,33 @@ function TradeForm({
 function ActiveTradePanel({
   market,
   deployment,
+  selection,
+  startOpen,
+  onBusyChange,
 }: {
   market: MarketDetails;
   deployment: TradeDeployment;
+  selection?: { token: string; onChange: (token: string) => void };
+  startOpen?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useTranslations('Trade');
-  const form = useTrade(market, deployment);
+  const form = useTrade(market, deployment, selection);
+  useEffect(() => {
+    onBusyChange?.(form.busy);
+  }, [form.busy, onBusyChange]);
+  useEffect(
+    () => () => {
+      onBusyChange?.(false);
+    },
+    [onBusyChange],
+  );
   const mobile = useSyncExternalStore(
     subscribeMobile,
     mobileSnapshot,
     () => false,
   );
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(startOpen));
   const { openConnectModal, connectModalOpen } = useConnectModal();
   const circle = useCircleWallet();
   const resumeDrawer = useRef(false);
@@ -470,7 +515,10 @@ function ActiveTradePanel({
   }, [connectModalOpen]);
 
   function connect() {
-    if (circle) { circle.openLogin(); return; }
+    if (circle) {
+      circle.openLogin();
+      return;
+    }
     if (!openConnectModal) return;
     if (mobile) {
       resumeDrawer.current = true;
@@ -482,7 +530,12 @@ function ActiveTradePanel({
   const content = <TradeForm market={market} form={form} connect={connect} />;
   if (mobile)
     return (
-      <Dialog.Root open={open && !circle?.loginOpen && !circle?.sdkActive && !connectModalOpen} onOpenChange={setOpen}>
+      <Dialog.Root
+        open={
+          open && !circle?.loginOpen && !circle?.sdkActive && !connectModalOpen
+        }
+        onOpenChange={setOpen}
+      >
         <div className="mobile-trade-entry">
           <Dialog.Trigger asChild>
             <Button
@@ -531,14 +584,28 @@ export function TradePanel({
   status,
   market,
   deployment,
+  selection,
+  startOpen,
+  onBusyChange,
 }: {
   status: MarketStatus;
   market?: MarketDetails;
   deployment?: TradeDeployment;
+  selection?: { token: string; onChange: (token: string) => void };
+  startOpen?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const t = useTranslations('Trade');
   if (status === 'trading' && market?.outcomes.length && deployment) {
-    return <ActiveTradePanel market={market} deployment={deployment} />;
+    return (
+      <ActiveTradePanel
+        market={market}
+        deployment={deployment}
+        selection={selection}
+        startOpen={startOpen}
+        onBusyChange={onBusyChange}
+      />
+    );
   }
   return (
     <aside className="surface trade-panel" aria-labelledby="trade-title">

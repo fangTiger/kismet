@@ -20,6 +20,7 @@ import {
   localChain,
   question,
   seedTitle,
+  screenshotTitle,
   signAdminSession,
   tick,
 } from './local-runtime';
@@ -86,7 +87,8 @@ function runService(
   }
   return {
     checkReactLogs() {
-      if (invalidHookCall) throw new Error('Next.js 运行日志出现 Invalid hook call');
+      if (invalidHookCall)
+        throw new Error('Next.js 运行日志出现 Invalid hook call');
     },
     async ready(probe: () => Promise<boolean>) {
       for (let attempt = 0; attempt < 150 && !exited; attempt++) {
@@ -165,37 +167,46 @@ async function seedMarket(origin: string) {
         Number((await rpc.getBlock()).timestamp),
         Math.ceil(Date.now() / 1000),
       ) + 12;
-    const closes = opens + 900;
     const stamp = (value: number) => new Date(value * 1_000).toISOString();
-    const created = await json<{ id: string }>(
-      await api.post('/api/admin/questions', {
-        data: {
-          chainTitle: seedTitle.en,
-          title: seedTitle,
-          outcomes: [
-            { zh: '是', en: 'Yes' },
-            { zh: '否', en: 'No' },
-          ],
-          category: 'e2e',
-          opensAt: stamp(opens),
-          closesAt: stamp(closes),
-          evidenceRequirements: '以本地夹具提供的资料判定。',
-          otSeed: '3000000000000000000000',
-          maxSeedSpend: '20000000',
-          status: 'scheduled',
-        },
-      }),
-      201,
-    );
+    const fixtures = [
+      { key: 'E2E_MARKET', title: seedTitle, duration: 900 },
+      { key: 'E2E_PAGES_MARKET', title: screenshotTitle, duration: 7 * 86_400 },
+    ];
+    const questions = [];
+    for (const { key, title, duration } of fixtures) {
+      const { id } = await json<{ id: string }>(
+        await api.post('/api/admin/questions', {
+          data: {
+            chainTitle: title.en,
+            title,
+            outcomes: [
+              { zh: '是', en: 'Yes' },
+              { zh: '否', en: 'No' },
+            ],
+            category: 'e2e',
+            opensAt: stamp(opens),
+            closesAt: stamp(opens + duration),
+            evidenceRequirements: '以本地夹具提供的资料判定。',
+            otSeed: '3000000000000000000000',
+            maxSeedSpend: '20000000',
+            status: 'scheduled',
+          },
+        }),
+        201,
+      );
+      questions.push({ key, id });
+    }
     await tick(api);
-    const opened = await question(api, created.id);
-    if (opened.status !== 'opened' || !opened.market)
-      throw new Error(`演示市场开市失败（${opened.status}）`);
+    for (const { key, id } of questions) {
+      const opened = await question(api, id);
+      if (opened.status !== 'opened' || !opened.market)
+        throw new Error(`演示市场开市失败（${opened.status}）`);
+      process.env[key] = opened.market;
+    }
     await advanceTo(BigInt(opens));
     await tick(api);
-    // 合约状态读取链时间，SSR 列表使用应用时钟，两边均须已开盘。
+    // 合约与 SSR 分别使用链上时间和应用时钟。
     await delay(Math.max(0, opens * 1_000 - Date.now()));
-    process.env.E2E_MARKET = opened.market;
   } finally {
     await api.dispose();
   }

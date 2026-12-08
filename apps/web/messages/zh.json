@@ -7,7 +7,10 @@
     "terms": "用户条款",
     "risk": "风险提示",
     "github": "GitHub",
-    "pending": "此功能将在后续阶段开放。"
+    "pending": "此功能将在后续阶段开放。",
+    "localTime": "本地",
+    "docs": "开发文档",
+    "language": "中文"
   },
   "Nav": {
     "primary": "主导航",
@@ -21,7 +24,10 @@
     "theme": "显示主题",
     "system": "跟随系统",
     "light": "浅色",
-    "dark": "深色"
+    "dark": "深色",
+    "search": "搜索市场标题…",
+    "searchAction": "搜索市场",
+    "xp": "XP"
   },
   "Status": {
     "upcoming": "未开盘",
@@ -36,7 +42,8 @@
     "indexed": "索引快照",
     "live": "链上实时",
     "lastChain": "最近链上快照",
-    "rpcFailed": "链上数据暂不可用，显示最近可用快照。"
+    "rpcFailed": "链上数据暂不可用，显示最近可用快照。",
+    "awaitingFinalisation": "待终裁"
   },
   "Markets": {
     "title": "信息市场",
@@ -47,7 +54,7 @@
     "sort": "排序",
     "all": "全部",
     "allStatuses": "全部状态",
-    "hot": "热度",
+    "hot": "24 小时成交量",
     "closing": "即将截止",
     "latest": "最新",
     "probability": "隐含概率",
@@ -71,7 +78,34 @@
     "winner": "✓ 获胜",
     "result": "结算",
     "settled": "已结算",
-    "allWin": "超时结算 · 全部结果获胜"
+    "allWin": "超时结算 · 全部结果获胜",
+    "trending": "热门市场",
+    "featured": "精选市场",
+    "featuredEmpty": "等待市场开盘",
+    "featuredEmptyNote": "开盘后可在这里查看成交最活跃的市场。",
+    "trade": "去交易",
+    "xpTitle": "测试网 XP 活动",
+    "xpCopy": "每周统计有效成交与持仓。",
+    "leaderboard": "查看排行榜",
+    "learnTitle": "三步了解信息市场",
+    "learn": "新手教程",
+    "faucetTitle": "Circle 钱包与测试 USDC",
+    "faucetCopy": "获取测试 USDC",
+    "weeklyTitle": "测试网 XP 每周结算",
+    "weeklyCopy": "符合规则的交易与持仓均计分",
+    "xpRules": "查看我的 XP",
+    "marketView": "市场",
+    "outcomeView": "结果",
+    "marketCap": "市值",
+    "totalCap": "总市值",
+    "multiple": "潜在回报",
+    "multipleHint": "奖池除以结果市值",
+    "change": "24 小时涨跌",
+    "buyOutcome": "买入 {outcome}",
+    "totalVolume": "累计成交量",
+    "volumeShort": "Vol",
+    "capShort": "TMC",
+    "outcomeLabel": "结果"
   },
   "Categories": {
     "politics": "公共事务",
@@ -113,7 +147,35 @@
     "risk": "请核对市场规则与时间。测试代币无真实价值。",
     "provisional": "暂定结果",
     "timeoutIfUnresolved": "若在 {date} UTC 前未判定，届时可触发超时结算。",
-    "timeoutEligible": "等待超时结算"
+    "timeoutEligible": "等待超时结算",
+    "operator": "Kismet 运营",
+    "share": "复制市场链接",
+    "copied": "已复制链接",
+    "shareFailed": "无法复制链接",
+    "phase": "市场阶段",
+    "remaining": "剩余时间",
+    "activity": "活动",
+    "holders": "持有人",
+    "positions": "我的持仓",
+    "resolutionTab": "判定",
+    "related": "相关市场",
+    "noRelated": "暂无相关市场",
+    "holder": "持有人地址",
+    "shareOfSupply": "供应占比",
+    "noHolders": "暂无持有人",
+    "cost": "持仓成本",
+    "pnl": "未实现盈亏",
+    "type": "类型",
+    "amount": "金额",
+    "executionPrice": "成交均价",
+    "trader": "交易者",
+    "noPositions": "此市场暂无持仓",
+    "positionsConnect": "连接钱包后查看本市场持仓",
+    "time": "时间",
+    "winnerHelp": "隐含概率 {probability} · 供应 {supply} OT · 边际价格 {price} USDC",
+    "disputeDeadline": "争议窗口结束",
+    "timeoutAt": "超时结算资格",
+    "detailTabs": "市场信息"
   },
   "Trade": {
     "title": "交易",
@@ -176,7 +238,13 @@
     "indexUnavailable": "成交记录暂未同步，余额和持仓以链上为准。",
     "minimumBudget": "低于最低实付。最低预算约 {amount} USDC，实际金额随价格和 tick 变化。",
     "maximumBudget": "预计实付超过单笔上限 {amount} USDC。",
-    "marketLimit": "预计实付超过剩余额度 {amount} USDC。"
+    "marketLimit": "预计实付超过剩余额度 {amount} USDC。",
+    "quick": "快捷金额",
+    "all": "全部",
+    "winningPayout": "若获胜预计可得",
+    "winningPayoutHint": "按买入后的持仓、结果供应及奖池计算。最终领取额随结算时状态变化。",
+    "balanceShort": "余额 {amount}",
+    "quoteDetails": "报价明细"
   },
   "Chart": {
     "title": "价格走势",
@@ -190,7 +258,13 @@
     "empty": "所选时间范围内暂无价格记录。",
     "error": "价格记录暂不可用。",
     "summary": "{outcome}的价格走势，最新边际价格 {price} USDC。",
-    "attribution": "图表由 TradingView 提供"
+    "attribution": "图表由 TradingView 提供",
+    "marketCapTitle": "结果市值走势",
+    "sixHours": "6 小时",
+    "all": "全部",
+    "logScale": "对数坐标",
+    "capShare": "市值占比",
+    "capEmpty": "此时段暂无市值记录。"
   },
   "Time": {
     "days": "{days} 天 {hours} 小时",
@@ -490,5 +564,28 @@
     "setupExpired": "Circle 挑战已过期，请重试以继续设置。",
     "cancelled": "已取消 Circle 确认。",
     "invalidCode": "恢复码无效。"
+  },
+  "Tutorial": {
+    "open": "新手教程",
+    "skip": "跳过教程",
+    "next": "下一步",
+    "done": "完成",
+    "pause": "暂停",
+    "resume": "播放",
+    "poolTitle": "奖池不断流动",
+    "poolCopy": "奖池是市场内锁定的资金。买入会增加奖池，卖出会减少奖池。",
+    "poolLabel": "全站当前奖池",
+    "multipleTitle": "潜在回报倍数",
+    "multipleCopy": "奖池除以结果市值就是潜在回报倍数。较早买入可能获得较高倍数，倍数会随市场变化。",
+    "samplePool": "示例奖池",
+    "sampleCap": "示例结果市值",
+    "resolutionTitle": "判定与领奖",
+    "resolutionCopy": "市场截止后提交判定，经过 24 小时争议窗口进入终裁。获胜结果的持有人可按份额领取奖池。",
+    "close": "截止",
+    "resolve": "提交判定",
+    "dispute": "24 小时争议窗口",
+    "finalise": "终裁",
+    "claim": "按份额领奖",
+    "closeDialog": "关闭教程"
   }
 }

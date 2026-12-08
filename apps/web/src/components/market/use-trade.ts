@@ -25,7 +25,10 @@ import type {
 import { useUserTradeExecutor, useUserWallet } from '../wallet/use-user-wallet';
 import { useCircleWallet } from '../wallet/circle-wallet';
 import { indexTradeReceipt } from '../../lib/trade/index-receipt';
-import { refreshIndexedMarket, refreshUserQueries } from '../../lib/trade/refresh';
+import {
+  refreshIndexedMarket,
+  refreshUserQueries,
+} from '../../lib/trade/refresh';
 import {
   parseSlippage,
   parseTradeAmount,
@@ -110,14 +113,27 @@ function ticketIssue(
 
 let intentSequence = 0;
 
-export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
+export function useTrade(
+  market: MarketDetails,
+  deployment: TradeDeployment,
+  selection?: {
+    token: string;
+    onChange: (token: string) => void;
+  },
+) {
   const { address: account, wrongChain } = useUserWallet();
   const executor = useUserTradeExecutor();
   const circle = useCircleWallet();
-  const circleDraft = useRef<{ fingerprint: string; key: string; minimum: bigint } | undefined>(undefined);
+  const circleDraft = useRef<
+    { fingerprint: string; key: string; minimum: bigint } | undefined
+  >(undefined);
   const queryClient = useQueryClient();
   const [side, setSide] = useState<TradeSide>('buy');
-  const [token, setToken] = useState(market.outcomes[0]?.tokenId ?? '');
+  const [localToken, setLocalToken] = useState(
+    market.outcomes[0]?.tokenId ?? '',
+  );
+  const token = selection?.token ?? localToken;
+  const setToken = selection?.onChange ?? setLocalToken;
   const [input, setInput] = useState('');
   const [slippage, setSlippage] = useState('1');
   const [customSlippage, setCustomSlippage] = useState('');
@@ -194,7 +210,8 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
     void indexTradeReceipt(receipt.transactionHash, account)
       .then(async (block) => {
         await Promise.all([
-          receiptMarket && refreshIndexedMarket(queryClient, receiptMarket, block),
+          receiptMarket &&
+            refreshIndexedMarket(queryClient, receiptMarket, block),
           refreshUserQueries(queryClient, account),
         ]);
         if (sequence === indexSequence.current) setIndexing(undefined);
@@ -216,7 +233,12 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
       const receipt = await executor.resume(account, setStage);
       circleDraft.current = undefined;
       const request = pending.action.request;
-      onConfirmation(receipt, account, 'market' in request ? request.market : undefined, approval);
+      onConfirmation(
+        receipt,
+        account,
+        'market' in request ? request.market : undefined,
+        approval,
+      );
     } catch (error) {
       setStage({
         phase: 'failure',
@@ -252,7 +274,15 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
       side === 'buy' ? quote.ot : quote.collateral,
       slippageBps,
     );
-    const fingerprint = [account, market.market, side, token, amount, slippageBps, Boolean(approval)].join('/');
+    const fingerprint = [
+      account,
+      market.market,
+      side,
+      token,
+      amount,
+      slippageBps,
+      Boolean(approval),
+    ].join('/');
     if (circle?.address && circleDraft.current?.fingerprint === fingerprint)
       minimum = circleDraft.current.minimum;
     try {
@@ -283,16 +313,17 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
       if (!approval && needsApproval) throw new TradeFailure('allowance');
       if (approval && !needsApproval) return;
       if (circle?.address && circleDraft.current?.fingerprint !== fingerprint)
-        circleDraft.current = { fingerprint, key: crypto.randomUUID(), minimum };
+        circleDraft.current = {
+          fingerprint,
+          key: crypto.randomUUID(),
+          minimum,
+        };
       const request: TradeRequest = {
-        key: (circle?.address && circleDraft.current?.key) || [
-          account,
-          market.market,
-          side,
-          token,
-          amount,
-          ++intentSequence,
-        ].join('/'),
+        key:
+          (circle?.address && circleDraft.current?.key) ||
+          [account, market.market, side, token, amount, ++intentSequence].join(
+            '/',
+          ),
         account,
         router: deployment.router,
         market: market.market,
@@ -312,7 +343,16 @@ export function useTrade(market: MarketDetails, deployment: TradeDeployment) {
       onConfirmation(receipt, account, market.market, needsApproval);
     } catch (error) {
       const issue = tradeError(error);
-      if (!['rejected', 'challengeExpired', 'network', 'receiptPending', 'circleSessionExpired', 'termsDeclined'].includes(issue))
+      if (
+        ![
+          'rejected',
+          'challengeExpired',
+          'network',
+          'receiptPending',
+          'circleSessionExpired',
+          'termsDeclined',
+        ].includes(issue)
+      )
         circleDraft.current = undefined;
       // 执行器已有回执哈希时，保留哈希及失败原因。
       setStage((prior) =>

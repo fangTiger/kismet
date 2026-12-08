@@ -88,11 +88,12 @@ export async function readTradeMarket(
     status,
     blockNumber,
     gasPrice,
+    pool: state.totalMarketCap,
     limits: { minBuy, maxBuy, maxPerMarket },
   };
 }
 
-export function readTradeQuote(
+export async function readTradeQuote(
   market: TradeMarket,
   tokenId: bigint,
   side: TradeSide,
@@ -108,7 +109,8 @@ export function readTradeQuote(
     abi: powerCurveAbi,
     blockNumber,
   } as const;
-  return getQuote(
+  let supply: bigint | undefined;
+  const quote = await getQuote(
     {
       mintByBudget: (budget) =>
         arcRpc.readContract({
@@ -129,7 +131,7 @@ export function readTradeQuote(
           args: [market.market, tokenId, quantity, '0x'],
         }),
       marginal: async () => {
-        const supply = await arcRpc.readContract({
+        supply = await arcRpc.readContract({
           address: market.market,
           abi: ftMarketV2Abi,
           blockNumber,
@@ -145,6 +147,7 @@ export function readTradeQuote(
     },
     { side, amount, tick, feeBps },
   );
+  return { ...quote, supply };
 }
 
 export type TradeMarketState = Awaited<ReturnType<typeof readTradeMarket>>;

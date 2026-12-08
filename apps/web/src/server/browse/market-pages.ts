@@ -15,6 +15,7 @@ import {
   getMarket,
   getPriceHistory,
   listMarkets,
+  listRelatedMarkets,
   listTrades,
 } from '../read/markets';
 
@@ -31,10 +32,20 @@ async function readPage<T>(
   }
 }
 
-export function loadMarketList(now: Date) {
-  return readPage('list', (db) =>
-    listMarkets(db, getDeploymentFromEnv(), initialMarketQuery, now),
-  );
+export function loadMarketList(now: Date, q?: string) {
+  return readPage('list', async (db) => {
+    const deployment = getDeploymentFromEnv();
+    const [initial, featured] = await Promise.all([
+      listMarkets(db, deployment, { ...initialMarketQuery, q }, now),
+      listMarkets(
+        db,
+        deployment,
+        { sort: 'hot', status: 'trading', limit: '1' },
+        now,
+      ),
+    ]);
+    return { initial, featured: featured.items[0] };
+  });
 }
 
 export const loadMarketDetails = cache(async (market: string) => {
@@ -63,16 +74,29 @@ export function loadMarketTrades(market: `0x${string}`) {
 }
 
 export async function loadMarketHistory(market: MarketDetails, now: number) {
-  const tokenId = market.outcomes[0]?.tokenId;
-  if (!tokenId) return;
   const { chainId } = getDeploymentFromEnv();
   const { granularity, range } = initialHistory;
-  const query = marketHistoryQuery(market, tokenId, granularity, range, now);
   try {
     return await withReadSnapshot((db) =>
-      getPriceHistory(db, chainId, market.market, query),
+      Promise.all(
+        market.outcomes.map(({ tokenId }) =>
+          getPriceHistory(
+            db,
+            chainId,
+            market.market,
+            marketHistoryQuery(market, tokenId, granularity, range, now),
+          ),
+        ),
+      ),
     );
   } catch (error) {
     logServerError('market-page', 'price-history', error, { database: true });
   }
+}
+
+export function loadRelatedMarkets(market: `0x${string}`) {
+  const deployment = getDeploymentFromEnv();
+  return readPage('related-markets', (db) =>
+    listRelatedMarkets(db, deployment, market),
+  );
 }

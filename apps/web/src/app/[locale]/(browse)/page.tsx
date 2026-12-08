@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import { getTranslations } from 'next-intl/server';
 import { MarketList } from '../../../components/market/market-list';
-import { Link } from '../../../i18n/navigation';
 import type { Locale } from '../../../i18n/routing';
 import { loadMarketList } from '../../../server/browse/market-pages';
 
@@ -25,23 +24,23 @@ export async function generateMetadata({
   };
 }
 
-export default async function MarketsPage() {
+export default async function MarketsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
   const now = new Date();
-  const [initial, t, compliance] = await Promise.all([
-    loadMarketList(now),
-    getTranslations('Markets'),
-    getTranslations('Compliance'),
-  ]);
+  const { q } = await searchParams;
+  const query =
+    (typeof q === 'string' ? q.trim().slice(0, 120) : '') || undefined;
+  const { initial, featured } = await loadMarketList(now, query);
   return (
-    <>
-      <div className="market-intro">
-        <h1>{t('title')}</h1>
-        <p>{t('description')}</p>
-        <p className="risk-copy">
-          {compliance('riskShort')} <Link href="/risk" className="underline">{compliance('risk')}</Link>
-        </p>
-      </div>
-      <MarketList initial={initial} now={Math.floor(now.getTime() / 1000)} />
-    </>
+    <MarketList
+      key={query}
+      initial={initial}
+      featured={featured}
+      query={query}
+      now={Math.floor(now.getTime() / 1000)}
+    />
   );
 }

@@ -39,7 +39,20 @@ const marketStatus = z.enum([
   'timeout',
 ]);
 const marketSort = z.enum(['hot', 'closing', 'latest']);
-export const priceGranularitySchema = z.enum(['1m', '5m', '15m', '1h', '1d']);
+const marketFilters = {
+  status: marketStatus.optional(),
+  category: category.optional(),
+  q: z.string().trim().min(1).max(120).optional(),
+};
+export const priceGranularitySchema = z.enum([
+  '1m',
+  '5m',
+  '15m',
+  '1h',
+  '1d',
+  '1w',
+  '30d',
+]);
 
 const localizedText = z.object({ zh: z.string(), en: z.string() });
 const marketOutcome = z.object({
@@ -49,6 +62,18 @@ const marketOutcome = z.object({
   imageUri: z.string(),
   supply: uintString,
   price: uintString.describe('每枚 OT 的边际价格，以 18 位精度表示'),
+  marketCap: uintString.describe(
+    '供应量乘边际价格，向下取整为六位 USDC 最小单位',
+  ),
+  potentialMultiple: z
+    .number()
+    .nonnegative()
+    .nullable()
+    .describe('奖池除以结果市值，零市值时为空'),
+  change24h: z
+    .number()
+    .nullable()
+    .describe('边际价格相对 24 小时前或开盘价的变化，单位为百分点'),
   impliedProbability: uintString.describe(
     '边际价格在各结果价格总和中的份额，10^18 表示 100%',
   ),
@@ -64,6 +89,8 @@ const marketSummary = z.object({
   timestampStart: uintString,
   timestampEnd: uintString,
   volume24h: uintString,
+  volumeTotal: uintString.describe('累计成交额，六位 USDC 最小单位'),
+  totalMarketCap: uintString.describe('各结果市值合计，六位 USDC 最小单位'),
   pool: uintString.optional(),
   answer: uintString.optional().describe('判定结果的位掩码'),
   outcomes: z.array(marketOutcome),
@@ -95,6 +122,9 @@ const trade = z.object({
   protocolFee: uintString,
   integratorFee: uintString,
   otAmount: uintString,
+  marketCap: uintString
+    .optional()
+    .describe('成交后的结果市值，按同交易价格和供应快照计算'),
 });
 const holding = z.object({
   market: addressSchema,
@@ -167,12 +197,32 @@ export const readEndpoints = {
     params: emptyParams,
     query: pagedQuery.extend({
       sort: marketSort.default('hot'),
-      status: marketStatus.optional(),
-      category: category.optional(),
+      ...marketFilters,
     }),
     response: pageOf(marketSummary).extend({
       categories: z.array(category).optional(),
+      totalPool: uintString
+        .optional()
+        .describe('全站当前奖池合计，六位 USDC 最小单位'),
     }),
+  },
+  marketOutcomes: {
+    path: '/api/markets/outcomes',
+    method: 'get',
+    params: emptyParams,
+    query: pagedQuery.extend(marketFilters),
+    response: pageOf(
+      z.object({
+        market: marketSummary.pick({
+          market: true,
+          title: true,
+          titleTranslations: true,
+          imageUri: true,
+          status: true,
+        }),
+        outcome: marketOutcome,
+      }),
+    ),
   },
   marketDetails: {
     path: '/api/markets/{market}',
@@ -181,16 +231,50 @@ export const readEndpoints = {
     query: emptyQuery,
     response: marketDetails,
   },
+  marketHolders: {
+    path: '/api/markets/{market}/holders',
+    method: 'get',
+    params: marketParams,
+    query: z.strictObject({ limit }),
+    response: z.object({
+      outcomes: z.array(
+        z.object({
+          tokenId: uintString,
+          holders: z
+            .array(
+              z.object({
+                address: addressSchema,
+                amount: uintString,
+                share: uintString.describe(
+                  '持仓占结果供应的份额，10^18 表示 100%',
+                ),
+              }),
+            )
+            .max(50),
+        }),
+      ),
+    }),
+  },
+  relatedMarkets: {
+    path: '/api/markets/{market}/related',
+    method: 'get',
+    params: marketParams,
+    query: emptyQuery,
+    response: z.object({ items: z.array(marketSummary).max(6) }),
+  },
   priceHistory: {
     path: '/api/markets/{market}/prices',
     method: 'get',
     params: marketParams,
-    query: minBlockQuery.extend({
-      tokenId: uintString,
-      granularity: priceGranularitySchema.default('1h'),
-      from: unixSecond.optional(),
-      to: unixSecond.optional(),
-    }).strict(),
+    query: minBlockQuery
+      .extend({
+        tokenId: uintString,
+        granularity: priceGranularitySchema.default('1h'),
+        from: unixSecond.optional(),
+        to: unixSecond.optional(),
+        carry: z.literal('true').optional(),
+      })
+      .strict(),
     response: z.object({
       market: addressSchema,
       tokenId: uintString,

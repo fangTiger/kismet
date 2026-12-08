@@ -18,6 +18,7 @@ export interface QuoteCurve {
 }
 
 export interface Quote {
+  supply?: bigint;
   ot: bigint;
   collateral: bigint;
   averagePrice: bigint;

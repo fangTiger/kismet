@@ -1,4 +1,8 @@
-import { impliedProbabilities, isWinner, MARKET_TIMEOUT_SECONDS } from 'kismet-sdk';
+import {
+  impliedProbabilities,
+  isWinner,
+  MARKET_TIMEOUT_SECONDS,
+} from 'kismet-sdk';
 import type { ReadQuery, ReadResponse } from 'kismet-api';
 import type { Locale } from '../i18n/routing';
 
@@ -7,9 +11,10 @@ export type MarketDetails = ReadResponse<'marketDetails'>;
 export type Outcome = MarketSummary['outcomes'][number];
 export type MarketStatus = MarketSummary['status'];
 export type Granularity = ReadQuery<'priceHistory'>['granularity'];
-export type HistoryRange = 'hour' | 'day' | 'week' | 'month';
+export type HistoryRange =
+  'hour' | 'sixHours' | 'day' | 'week' | 'month' | 'all';
 
-export const initialHistory = { granularity: '1h', range: 'week' } as const;
+export const initialHistory = { granularity: '1d', range: 'all' } as const;
 
 export const marketStatuses = [
   'upcoming',
@@ -23,11 +28,18 @@ export const marketSorts = ['hot', 'closing', 'latest'] as const;
 export const initialMarketQuery = { sort: 'hot', limit: '12' } as const;
 export const arcscan = 'https://testnet.arcscan.app';
 
-export function marketTitle(market: MarketSummary, locale: Locale) {
+export function marketTitle(
+  market: Pick<MarketSummary, 'title' | 'titleTranslations'>,
+  locale: Locale,
+) {
   return market.titleTranslations?.[locale]?.trim() || market.title;
 }
 
-export function outcomeResult(status: MarketStatus, tokenId: string, answer?: string) {
+export function outcomeResult(
+  status: MarketStatus,
+  tokenId: string,
+  answer?: string,
+) {
   if (status === 'timeout') return 'winner';
   if (!answer || !isWinner(BigInt(answer), BigInt(tokenId))) return;
   if (status === 'resolved') return 'provisional';
@@ -38,7 +50,8 @@ export function marketTimeoutAt(timestampEnd: string) {
   return (BigInt(timestampEnd) + MARKET_TIMEOUT_SECONDS).toString();
 }
 
-export const isSettled = (status: MarketStatus) => status === 'finalised' || status === 'timeout';
+export const isSettled = (status: MarketStatus) =>
+  status === 'finalised' || status === 'timeout';
 
 export function outcomeName(outcome: Outcome, locale: Locale) {
   return outcome.nameTranslations?.[locale]?.trim() || outcome.name;
@@ -62,8 +75,26 @@ const granularitySeconds = {
   '15m': 900,
   '1h': 3600,
   '1d': 86400,
+  '1w': 604800,
+  '30d': 2592000,
 };
-const rangeSeconds = { hour: 3600, day: 86400, week: 604800, month: 2592000 };
+const rangeSeconds = {
+  hour: 3600,
+  sixHours: 21600,
+  day: 86400,
+  week: 604800,
+  month: 2592000,
+  all: Number.POSITIVE_INFINITY,
+};
+
+export const chartGranularity = {
+  hour: '1m',
+  sixHours: '1m',
+  day: '5m',
+  week: '1h',
+  month: '1h',
+  all: '1d',
+} as const;
 
 export function priceRange(
   granularity: Granularity,
@@ -79,16 +110,32 @@ export function priceRange(
 }
 
 export function marketHistoryQuery(
-  market: Pick<MarketDetails, 'timestampEnd'>,
+  market: Pick<MarketDetails, 'timestampEnd'> &
+    Partial<Pick<MarketDetails, 'timestampStart'>>,
   tokenId: string,
   granularity: Granularity,
   range: HistoryRange,
   now: number,
 ): ReadQuery<'priceHistory'> {
+  const end = Math.min(now, Number(market.timestampEnd));
+  if (range === 'all' && market.timestampStart) {
+    const start = Math.min(end, Number(market.timestampStart));
+    const span = end - start;
+    return {
+      tokenId,
+      granularity:
+        (['1m', '5m', '1h', '1d', '1w', '30d'] as const).find(
+          (item) => span < 499 * granularitySeconds[item],
+        ) ?? '30d',
+      from: String(Math.max(0, start)),
+      to: String(end + 1),
+      carry: 'true',
+    };
+  }
   return {
     tokenId,
     granularity,
-    ...priceRange(granularity, range, Math.min(now, Number(market.timestampEnd))),
+    ...priceRange(granularity, range, end),
   };
 }
 
@@ -103,4 +150,43 @@ export function externalEvidence(uri: string | null) {
   } catch {
     // 外部依据只展示可导航的链接。
   }
+}
+
+const wad = 10n ** 18n;
+
+export function marketCap(supply: bigint, price: bigint) {
+  return (supply * price) / 10n ** 30n;
+}
+
+export function potentialMultiple(pool: bigint, cap: bigint) {
+  return cap > 0n ? Number(pool) / Number(cap) : null;
+}
+
+export function priceChange(price: bigint, baseline: bigint) {
+  return baseline > 0n
+    ? (Number(price - baseline) / Number(baseline)) * 100
+    : null;
+}
+
+export function estimatedWinningPayout(
+  holding: bigint,
+  supply: bigint,
+  pool: bigint,
+  buy: {
+    ot: bigint;
+    collateral: bigint;
+    protocolFee: bigint;
+    integratorFee: bigint;
+  },
+) {
+  const nextSupply = supply + buy.ot;
+  return nextSupply > 0n
+    ? ((holding + buy.ot) *
+        (pool + buy.collateral - buy.protocolFee - buy.integratorFee)) /
+        nextSupply
+    : null;
+}
+
+export function marketShare(amount: bigint, total: bigint) {
+  return total > 0n ? (amount * wad) / total : 0n;
 }

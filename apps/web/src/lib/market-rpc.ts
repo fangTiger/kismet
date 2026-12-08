@@ -36,9 +36,13 @@ export async function readMarketSnapshot(market: Address, lens: Address) {
       };
     }),
   );
-  return { outcomes };
+  return { outcomes, pool: state.totalMarketCap.toString() };
 }
 
 export function readCurveTick(curve: Address) {
-  return arcRpc.readContract({ address: curve, abi: powerCurveAbi, functionName: 'tick' });
+  return arcRpc.readContract({
+    address: curve,
+    abi: powerCurveAbi,
+    functionName: 'tick',
+  });
 }

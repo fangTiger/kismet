@@ -22,6 +22,11 @@ export const seedTitle = {
   en: 'Local end-to-end market',
 };
 
+export const screenshotTitle = {
+  zh: 'Arc 日均达 10 万？',
+  en: 'Arc volume target?',
+};
+
 export async function json<T>(response: APIResponse, status = 200): Promise<T> {
   expect(response.status(), `${response.url()} ${await response.text()}`).toBe(
     status,
@@ -79,11 +84,21 @@ export async function question(api: APIRequestContext, id: string) {
   );
 }
 
-export async function connectWallet(page: Page, address: string, locale: 'zh' | 'en' = 'zh') {
+export async function connectWallet(
+  page: Page,
+  address: string,
+  locale: 'zh' | 'en' = 'zh',
+) {
   const header = page.locator('header').first();
-  const button = header.getByRole('button', { name: locale === 'zh' ? '连接钱包' : 'Connect wallet' });
+  const button = header.getByRole('button', {
+    name: locale === 'zh' ? '连接钱包' : 'Connect wallet',
+  });
   await button.click();
-  await page.getByRole('button', { name: locale === 'zh' ? '外部钱包' : 'External wallet' }).click();
+  await page
+    .getByRole('button', {
+      name: locale === 'zh' ? '外部钱包' : 'External wallet',
+    })
+    .click();
   await page
     .getByRole('button', { name: 'Kismet E2E' })
     .or(page.getByRole('button', { name: /Browser Wallet|浏览器钱包/ }))

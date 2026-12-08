@@ -4,5 +4,5 @@ export type Theme = (typeof themes)[number];
 export const themeCookie = 'kismet-theme';
 
 export function resolveTheme(value: string | undefined): Theme {
-  return value === 'light' || value === 'dark' ? value : 'system';
+  return value === 'light' || value === 'system' ? value : 'dark';
 }

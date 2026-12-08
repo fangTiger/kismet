@@ -1,7 +1,18 @@
 import { expect, type Locator } from '@playwright/test';
+import {
+  calMarginalPrice,
+  powerCurveParams,
+  type Deployment,
+} from 'kismet-sdk';
 import { Pool } from 'pg';
 import { injectWallet } from './injected-wallet';
-import { connectWallet, localChain, seedTitle, signAdminSession, test } from './local-runtime';
+import {
+  connectWallet,
+  localChain,
+  screenshotTitle,
+  signAdminSession,
+  test,
+} from './local-runtime';
 import { testAccount, testAccountKey } from '../test/anvil-fixture';
 
 const headings = {
@@ -40,26 +51,208 @@ const headings = {
 // 截图成交与主流程的真实链上成交使用不同地址，保证历史数据有独立时间线。
 const screenshotWallet = testAccount(8);
 const historyHashes = ['e1', 'e2'].map((byte) => `0x${byte.repeat(32)}`);
+const examples = [
+  [
+    'tech',
+    '首批商用量子计算机何时达到 1,000 逻辑量子位？',
+    'When will a commercial quantum computer reach 1,000 logical qubits?',
+  ],
+  [
+    'economy',
+    '下月美国核心通胀率会低于 3% 吗？',
+    'Will US core inflation fall below 3% next month?',
+  ],
+  [
+    'sports',
+    '本赛季联赛冠军将由哪支队伍获得？',
+    'Which team will win the league this season?',
+  ],
+  [
+    'culture',
+    '本届电影节最佳影片将来自哪个地区？',
+    'Which region will produce the festival’s best film?',
+  ],
+  [
+    'crypto',
+    'Arc 测试网本月会达到一百万笔日交易吗？',
+    'Will Arc Testnet reach one million daily transactions this month?',
+  ],
+] as const;
+const exampleAddresses = examples.map(
+  (_, i) => `0x${(6201 + i).toString(16).padStart(40, '0')}`,
+);
+const exampleIds = examples.map(
+  (_, i) => `0x${(6201 + i).toString(16).padStart(64, '0')}`,
+);
+
+async function seedExampleMarkets(
+  pool: Pool,
+  deployment: Deployment,
+  templateMarket: string,
+  now: number,
+) {
+  const { chainId } = deployment;
+  const curve = powerCurveParams(deployment.config.curveParams);
+  // 展示夹具仅写入本地索引库，不参与链上交易测试。
+  for (const [index, [category, zh, en]] of examples.entries()) {
+    const address = exampleAddresses[index]!;
+    const id = exampleIds[index]!;
+    const close = now + 86_400 * (index + 2);
+    const start = now - 86_400;
+    const outcomes =
+      index === 2
+        ? [
+            { zh: '蓝队', en: 'Blue team' },
+            { zh: '白队', en: 'White team' },
+            { zh: '其他队伍', en: 'Other teams' },
+          ]
+        : index === 3
+          ? [
+              { zh: '亚洲', en: 'Asia' },
+              { zh: '欧洲', en: 'Europe' },
+              { zh: '其他地区', en: 'Other regions' },
+            ]
+          : [
+              { zh: '是', en: 'Yes' },
+              { zh: '否', en: 'No' },
+            ];
+    await pool.query(
+      'insert into question (chain_id, question_id, oracle, creator, title, timestamp_end, ancillary_data) select $1, $2, oracle, creator, $4, $5, ancillary_data from question where chain_id=$1 and question_id=(select question_id from market where chain_id=$1 and market=$3)',
+      [chainId, id, templateMarket, en, close],
+    );
+    await pool.query(
+      'insert into market (chain_id, market, question_id, collateral, curve, timestamp_start, total_market_cap) select $1, $2, $3, collateral, curve, $5, $6 from market where chain_id=$1 and market=$4',
+      [
+        chainId,
+        address,
+        id,
+        templateMarket,
+        start,
+        800_000_000 + index * 300_000_000,
+      ],
+    );
+    await pool.query(
+      "insert into question_bank (id, chain_title, title, outcomes, category, opens_at, closes_at, evidence_requirements, ot_seed, max_seed_spend, status, question_id, market) values ($1, $2, $3::jsonb, $4::jsonb, $5, to_timestamp($6), to_timestamp($7), '', 1, 1, 'opened', $8, $9)",
+      [
+        `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+        en,
+        JSON.stringify({ zh, en }),
+        JSON.stringify(outcomes),
+        category,
+        start,
+        close,
+        id,
+        address,
+      ],
+    );
+    for (const [outcome, name] of outcomes.entries()) {
+      const token = 2 ** outcome;
+      const quantity =
+        BigInt(6500 + (index + 1) * 1250 + outcome * 3800) * 10n ** 18n;
+      await pool.query(
+        'insert into outcome (chain_id, question_id, token_id, name) values ($1, $2, $3, $4)',
+        [chainId, id, token, name.en],
+      );
+      await pool.query(
+        'insert into outcome_supply (chain_id, market, token_id, supply) values ($1, $2, $3, $4)',
+        [chainId, address, token, quantity.toString()],
+      );
+      const baseline =
+        (calMarginalPrice(curve, quantity) *
+          BigInt(95 + index * 3 + outcome * 2)) /
+        100n;
+      const reference = `0x${(0x6240 + index * 3 + outcome).toString(16).padStart(64, '0')}`;
+      await pool.query(
+        'insert into price_point (chain_id, tx_hash, log_index, block_number, transaction_index, block_timestamp, market, token_id, supply, price) values ($1,$2,0,1,0,$3,$4,$5,$6,$7)',
+        [
+          chainId,
+          reference,
+          start - 3600,
+          address,
+          token,
+          quantity.toString(),
+          baseline.toString(),
+        ],
+      );
+    }
+  }
+}
+
 let historyDates: string[];
+let originalOpen: string | undefined;
+const chartHashes = Array.from(
+  { length: 24 },
+  (_, i) => `0x${(0xc110 + i).toString(16).padStart(64, '0')}`,
+);
+
+async function seedChart(
+  pool: Pool,
+  chainId: number,
+  market: string,
+  now: number,
+) {
+  const prior = await pool.query<{ timestamp_start: string }>(
+    'select timestamp_start from market where chain_id=$1 and market=$2',
+    [chainId, market],
+  );
+  originalOpen = prior.rows[0]?.timestamp_start;
+  // 截图曲线使用可复现的价格点，交易仍使用独立的真实合约状态。
+  const start = now - 48 * 3_600;
+  await pool.query(
+    'update market set timestamp_start=$3 where chain_id=$1 and market=$2',
+    [chainId, market, start],
+  );
+  const sequences = [
+    [18, 22, 31, 26, 43, 48, 61, 53, 65, 71, 82, 90],
+    [41, 38, 49, 45, 51, 52, 45, 48, 43, 39, 42, 40],
+  ];
+  for (const [outcome, amounts] of sequences.entries()) {
+    for (const [index, amount] of amounts.entries()) {
+      await pool.query(
+        'insert into price_point (chain_id, tx_hash, log_index, block_number, transaction_index, block_timestamp, market, token_id, supply, price) values ($1,$2,0,$3,0,$4,$5,$6,$7,$8)',
+        [
+          chainId,
+          chartHashes[outcome * amounts.length + index],
+          index + 1,
+          start + index * 4 * 3_600,
+          market,
+          2 ** outcome,
+          (3_000n * 10n ** 18n).toString(),
+          (BigInt(amount) * 10n ** 13n).toString(),
+        ],
+      );
+    }
+  }
+}
 
 test.beforeAll(async () => {
   const connectionString = process.env.E2E_DATABASE_URL;
-  const market = process.env.E2E_MARKET;
+  const market = process.env.E2E_PAGES_MARKET;
   if (!connectionString || !market) throw new Error('缺少本地成交夹具');
   const { deployment } = localChain();
   const now = Math.floor(Date.now() / 1000);
   const timestamps = [now - 86_400, now - 3_600];
-  historyDates = timestamps.map((timestamp) => new Date(timestamp * 1_000).toISOString());
+  historyDates = timestamps.map((timestamp) =>
+    new Date(timestamp * 1_000).toISOString(),
+  );
   const pool = new Pool({ connectionString });
   try {
+    await seedExampleMarkets(pool, deployment, market.toLowerCase(), now);
+    await seedChart(pool, deployment.chainId, market.toLowerCase(), now);
     for (const [index, hash] of historyHashes.entries())
       await pool.query(
         `insert into trade (chain_id, tx_hash, log_index, block_number, block_timestamp,
            transaction_index, market, token_id, "user", side, collateral_amount,
            protocol_fee, integrator_fee, ot_amount)
          values ($1, $2, 0, $3, $4, 0, $5, 2, $6, 'buy', 1000000, 1000, 1000, 1000000000000000000)`,
-        [deployment.chainId, hash, index + 1,
-          timestamps[index], market.toLowerCase(), screenshotWallet.address.toLowerCase()],
+        [
+          deployment.chainId,
+          hash,
+          index + 1,
+          timestamps[index],
+          market.toLowerCase(),
+          screenshotWallet.address.toLowerCase(),
+        ],
       );
   } finally {
     await pool.end();
@@ -69,7 +262,40 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   const pool = new Pool({ connectionString: process.env.E2E_DATABASE_URL });
   try {
-    await pool.query('delete from trade where tx_hash = any($1::text[])', [historyHashes]);
+    await pool.query(
+      'delete from price_point where tx_hash = any($1::text[])',
+      [chartHashes],
+    );
+    if (originalOpen !== undefined)
+      await pool.query('update market set timestamp_start=$2 where market=$1', [
+        process.env.E2E_PAGES_MARKET?.toLowerCase(),
+        originalOpen,
+      ]);
+    await pool.query('delete from price_point where market = any($1::text[])', [
+      exampleAddresses,
+    ]);
+    await pool.query('delete from trade where tx_hash = any($1::text[])', [
+      historyHashes,
+    ]);
+    await pool.query(
+      'delete from question_bank where question_id = any($1::text[])',
+      [exampleIds],
+    );
+    await pool.query(
+      'delete from outcome_supply where market = any($1::text[])',
+      [exampleAddresses],
+    );
+    await pool.query(
+      'delete from outcome where question_id = any($1::text[])',
+      [exampleIds],
+    );
+    await pool.query('delete from market where market = any($1::text[])', [
+      exampleAddresses,
+    ]);
+    await pool.query(
+      'delete from question where question_id = any($1::text[])',
+      [exampleIds],
+    );
   } finally {
     await pool.end();
   }
@@ -92,27 +318,48 @@ async function expectSingleLine(times: Locator) {
 }
 
 for (const locale of ['zh', 'en'] as const) {
-  test(`${locale} 受限地区只读页面正常渲染，运营后台可单独放行`, async ({ page }) => {
+  test(`${locale} 受限地区只读页面正常渲染，运营后台可单独放行`, async ({
+    page,
+  }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(() =>
+      window.localStorage.setItem('kismet-market-tutorial', '1'),
+    );
     await page.setExtraHTTPHeaders({ 'x-vercel-ip-country': 'US' });
     for (const path of ['leaderboard', 'terms', 'risk'] as const) {
       const response = await page.goto(`/${locale}/${path}`);
       expect(response?.status()).toBe(200);
       expect(await response?.text()).toContain(headings[locale][path]);
-      await expect(page.getByRole('heading', { name: headings[locale][path], exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: /连接钱包|Connect wallet/ })).toHaveCount(0);
+      await expect(
+        page.getByRole('heading', {
+          name: headings[locale][path],
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /连接钱包|Connect wallet/ }),
+      ).toHaveCount(0);
     }
     const admin = await page.goto(`/${locale}/admin`);
     expect(admin?.status()).toBe(200);
-    await expect(page.getByRole('heading', { name: headings[locale].adminLogin })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: headings[locale].adminLogin }),
+    ).toBeVisible();
     await signAdminSession(page.request);
     const alerts = await page.goto(`/${locale}/admin/alerts`);
     expect(alerts?.status()).toBe(200);
-    await expect(page.getByRole('heading', { name: headings[locale].alerts, exact: true })).toBeVisible();
-    for (const path of ['portfolio', `markets/${process.env.E2E_MARKET}`]) {
+    await expect(
+      page.getByRole('heading', { name: headings[locale].alerts, exact: true }),
+    ).toBeVisible();
+    for (const path of [
+      'portfolio',
+      `markets/${process.env.E2E_PAGES_MARKET}`,
+    ]) {
       expect((await page.goto(`/${locale}/${path}`))?.status()).toBe(200);
-      await expect(page.getByRole('heading', { name: headings[locale].region })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: headings[locale].region }),
+      ).toBeVisible();
     }
     expect(errors).toEqual([]);
   });
@@ -132,6 +379,9 @@ test('移动端长告警可展开，横向滚动时确认按钮仍可点击', as
     await pool.end();
   }
 
+  await page.addInitScript(() =>
+    window.localStorage.setItem('kismet-market-tutorial', '1'),
+  );
   await page.setViewportSize({ width: 390, height: 844 });
   await signAdminSession(page.request);
   expect((await page.goto('/zh/admin/alerts'))?.status()).toBe(200);
@@ -166,7 +416,7 @@ test('移动端长告警可展开，横向滚动时确认按钮仍可点击', as
 for (const [device, viewport] of Object.entries({
   mobile360: { width: 360, height: 800 },
   mobile390: { width: 390, height: 844 },
-  desktop: { width: 1280, height: 844 },
+  desktop: { width: 1440, height: 900 },
 })) {
   for (const locale of ['zh', 'en'] as const) {
     for (const theme of ['light', 'dark'] as const) {
@@ -174,7 +424,7 @@ for (const [device, viewport] of Object.entries({
         page,
         baseURL,
       }, info) => {
-        const market = process.env.E2E_MARKET;
+        const market = process.env.E2E_PAGES_MARKET;
         if (!baseURL || !market) throw new Error('缺少本地页面夹具');
         await page.setViewportSize(viewport);
         await page.emulateMedia({
@@ -197,7 +447,7 @@ for (const [device, viewport] of Object.entries({
         const label = headings[locale];
         const pages = [
           ['home', '', label.home],
-          ['detail', `/markets/${market}`, seedTitle[locale]],
+          ['detail', `/markets/${market}`, screenshotTitle[locale]],
           ['leaderboard', '/leaderboard', label.leaderboard],
           ['admin', '/admin', label.admin],
           ['resolutions', '/admin/resolutions', label.resolutions],
@@ -231,33 +481,96 @@ for (const [device, viewport] of Object.entries({
               'data-theme',
               theme,
             );
+            if (name === 'home') {
+              const tutorial = page.getByRole('dialog', {
+                name: /奖池不断流动|The prize pool moves/,
+              });
+              await expect(tutorial).toBeVisible();
+              if (
+                theme === 'dark' &&
+                (device === 'desktop' ||
+                  (device === 'mobile390' && locale === 'zh'))
+              ) {
+                await expect(
+                  tutorial.locator('.tutorial-pool-value strong'),
+                ).toHaveText(/^\$[\d,.]+$/);
+                for (let step = 1; step <= 3; step++) {
+                  await expect(page.locator('.tutorial-next')).toContainText(
+                    `${step}/3`,
+                  );
+                  await page.screenshot({
+                    path: info.outputPath(`tutorial-${step}.png`),
+                    animations: 'disabled',
+                  });
+                  if (step < 3) await page.locator('.tutorial-next').click();
+                }
+              }
+              await page
+                .getByRole('button', {
+                  name: /跳过教程|Skip tutorial/,
+                  exact: true,
+                })
+                .click();
+              const encoded = encodeURIComponent(screenshotTitle[locale]);
+              for (const endpoint of [
+                `/api/markets?q=${encoded}`,
+                '/api/markets/outcomes',
+                `/api/markets/${market}/holders`,
+                `/api/markets/${market}/related`,
+              ]) {
+                expect((await page.request.get(endpoint)).status()).toBe(200);
+              }
+            }
             await expect(
               page.getByRole('heading', { name: heading, exact: true }),
             ).toBeVisible();
             if (name === 'home')
               await expect(
-                page.getByRole('link', { name: seedTitle[locale] }),
+                page.getByRole('link', { name: screenshotTitle[locale] }),
               ).toBeVisible();
             await expect(page.locator('main')).toBeVisible();
+            if (name === 'home' || name === 'detail') {
+              expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+              ).toBe(viewport.width);
+              if (
+                theme === 'dark' &&
+                (device === 'desktop' ||
+                  (device === 'mobile390' && locale === 'zh'))
+              )
+                await page.screenshot({
+                  path: info.outputPath(`${name}-first-fold.png`),
+                  animations: 'disabled',
+                });
+            }
             if (mobile && name === 'detail') {
               const trades = page.locator('.recent-trades a');
               for (const hash of historyHashes)
-                await expect(trades.filter({ has: page.locator('time') })
-                  .and(page.locator(`[href$="${hash}"]`))).toHaveCount(1);
+                await expect(
+                  trades
+                    .filter({ has: page.locator('time') })
+                    .and(page.locator(`[href$="${hash}"]`)),
+                ).toHaveCount(1);
               await expectSingleLine(trades.locator('time'));
             }
             if (mobile && name === 'portfolio') {
               await connectWallet(page, screenshotWallet.address, locale);
               const times = page.locator('#history time');
               for (const date of historyDates)
-                await expect(times.and(page.locator(`[datetime="${date}"]`))).toHaveCount(1);
+                await expect(
+                  times.and(page.locator(`[datetime="${date}"]`)),
+                ).toHaveCount(1);
               await expectSingleLine(times);
               const dates = await times.evaluateAll((nodes) =>
                 nodes.map((node) => (node as HTMLTimeElement).dateTime),
               );
               expect(dates).toEqual([...historyDates].reverse());
-              const title = page.locator('#history')
-                .getByRole('link', { name: seedTitle[locale], exact: true })
+              const title = page
+                .locator('#history')
+                .getByRole('link', {
+                  name: screenshotTitle[locale],
+                  exact: true,
+                })
                 .first();
               await expect(title).toBeVisible();
               const lines = await title.evaluate((element) => {

@@ -32,6 +32,8 @@ const market: ReadResponse<'marketList'>['items'][number] = {
   timestampStart: '900',
   timestampEnd: '2000',
   volume24h: '123000000',
+  volumeTotal: '400000000',
+  totalMarketCap: '80000000',
   pool: '456000000',
   imageUri: '',
   outcomes: [
@@ -41,6 +43,9 @@ const market: ReadResponse<'marketList'>['items'][number] = {
       imageUri: '',
       supply: '1',
       price: '300000000000000000',
+      marketCap: '30000000',
+      potentialMultiple: 15.2,
+      change24h: 4.5,
       impliedProbability: '375000000000000000',
     },
     {
@@ -49,6 +54,9 @@ const market: ReadResponse<'marketList'>['items'][number] = {
       imageUri: '',
       supply: '1',
       price: '500000000000000000',
+      marketCap: '50000000',
+      potentialMultiple: 9.1,
+      change24h: -1,
       impliedProbability: '625000000000000000',
     },
   ],
@@ -75,7 +83,11 @@ it('未登录即可浏览、查看更多并按状态筛选', async () => {
   };
   const fetchMock = vi.fn().mockImplementation(async (url: string) =>
     Response.json({
-      items: url.includes('cursor=next') ? [next] : [],
+      items: url.startsWith('/api/markets/outcomes')
+        ? market.outcomes.map((outcome) => ({ market, outcome }))
+        : url.includes('cursor=next')
+          ? [next]
+          : [],
       nextCursor: null,
     }),
   );
@@ -91,8 +103,11 @@ it('未登录即可浏览、查看更多并按状态筛选', async () => {
   expect(
     screen.getByRole('link', { name: 'When will the lab open?' }),
   ).toHaveAttribute('href', `/en/markets/${market.market}`);
-  expect(screen.getByText('37.5%')).toBeVisible();
-  expect(screen.getByText('62.5%')).toBeVisible();
+  expect(screen.getByText('$50.00')).toBeVisible();
+  expect(screen.getByText(/9.1x/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Outcomes' }));
+  expect(await screen.findAllByRole('link', { name: /^Buy / })).toHaveLength(2);
+  await userEvent.click(screen.getByRole('button', { name: 'Markets' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
   expect(
@@ -112,6 +127,7 @@ it('未登录即可浏览、查看更多并按状态筛选', async () => {
   );
   await screen.findByText('No markets match these filters.');
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    expect.stringContaining('/api/markets/outcomes'),
     expect.stringContaining('cursor=next'),
     expect.stringContaining('status=closed'),
     expect.stringContaining('category=tech'),
@@ -207,6 +223,7 @@ it('继续显示索引滞后，同时用链上供应与 18 位链上价格刷新
         staleAfterSeconds: 3600,
         stale: true,
       });
+    if (String(url).endsWith('/related')) return Response.json({ items: [] });
     if (String(url).includes('/prices'))
       return Response.json({
         market: market.market,
@@ -236,10 +253,20 @@ it('继续显示索引滞后，同时用链上供应与 18 位链上价格刷新
   expect(await screen.findByText('Data is syncing')).toBeVisible();
   expect(await screen.findByText('Live on-chain')).toBeVisible();
   expect(
-    screen.getByTitle('0.300000000000000001 USDC'),
+    screen.getByTitle(/Supply 7 OT.*0.300000000000000001 USDC/),
   ).toBeVisible();
-  expect(screen.getByRole('cell', { name: /^7\s*OT$/ })).toBeVisible();
-  expect(screen.getByText('37.5%')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'June' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'July' }));
+  expect(screen.getByRole('button', { name: 'July' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByRole('tab', { name: 'Holders' })).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'My positions' })).toBeVisible();
+  await userEvent.click(screen.getByRole('tab', { name: 'Resolution' }));
   expect(screen.getByRole('link', { name: 'View evidence' })).toHaveAttribute(
     'href',
     'https://example.org/evidence',
@@ -332,42 +359,70 @@ it.each([
   );
   expect(screen.getAllByText(label)).toHaveLength(count);
   if (status !== 'resolved') expect(screen.queryByText('37.5%')).toBeNull();
-  if (status === 'timeout') expect(screen.getByText('All outcomes win in timeout settlement.')).toBeVisible();
+  if (status === 'timeout')
+    expect(
+      screen.getByText('All outcomes win in timeout settlement.'),
+    ).toBeVisible();
 });
 
 it('从市场截止时间计算七天后的超时结算时间', () => {
   const now = Math.floor(Date.now() / 1000);
   render(
     <MarketList
-      initial={{ items: [{ ...market, status: 'closed', timestampEnd: String(now - 60) }], nextCursor: null }}
+      initial={{
+        items: [
+          { ...market, status: 'closed', timestampEnd: String(now - 60) },
+        ],
+        nextCursor: null,
+      }}
       now={now}
     />,
     { wrapper },
   );
-  expect(screen.getByText(/the market becomes eligible for timeout settlement/)).toBeVisible();
+  expect(
+    screen.getByText(/the market becomes eligible for timeout settlement/),
+  ).toBeVisible();
   expect(screen.getByText(/6 days 23 hrs/)).toBeVisible();
 });
 
-it('价格历史请求失败时退出加载态，并可手动重试', async () => {
+it('多结果历史请求失败时退出加载态，并可手动重试', async () => {
   const now = 1500;
-  const read = vi.fn()
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({
-      market: market.market, tokenId: '1', granularity: '1h',
-      from: '0', to: '2001', points: [],
-    }));
+  let failed = true;
+  const read = vi.fn(async (url: string) => {
+    if (failed) return new Response(null, { status: 503 });
+    const tokenId = new URL(url, 'http://localhost').searchParams.get(
+      'tokenId',
+    );
+    return Response.json({
+      market: market.market,
+      tokenId,
+      granularity: '1d',
+      from: '900',
+      to: '1501',
+      points: [],
+    });
+  });
   vi.stubGlobal('fetch', read);
   const detail = {
     ...market,
     curve: market.market,
     collateral: market.market,
     pool: '1',
-    resolution: { answer: '0', evidenceUri: null, resolvedAt: null, disputeWindowEndsAt: null, finalisedAt: null },
+    resolution: {
+      answer: '0',
+      evidenceUri: null,
+      resolvedAt: null,
+      disputeWindowEndsAt: null,
+      finalisedAt: null,
+    },
   };
   render(<PriceChart market={detail} now={now} />, { wrapper });
   const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(screen.getByText('Price history is unavailable.')).toBeVisible();
+  failed = false;
   await userEvent.click(retry);
-  expect(await screen.findByText('There are no prices in this time range.')).toBeVisible();
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(
+    await screen.findByText('No market cap history in this range.'),
+  ).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(4);
 });

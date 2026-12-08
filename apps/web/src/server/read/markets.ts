@@ -31,6 +31,7 @@ import { ApiError } from '../api/http';
 import type { Database } from '../db/client';
 import {
   curveSnapshots,
+  holdings,
   markets,
   outcomes,
   outcomeSupplies,
@@ -42,6 +43,12 @@ import {
   trades,
 } from '../db/schema';
 import { marketCreated } from '../indexer/events';
+import {
+  marketCap,
+  marketShare,
+  potentialMultiple,
+  priceChange,
+} from '../../lib/market-data';
 import { decodeCursor, encodeCursor } from './cursor';
 
 type MarketSummary = ReadResponse<'marketList'>['items'][number];
@@ -52,6 +59,7 @@ const marketCursor = z.strictObject({
   sort: z.enum(['hot', 'closing', 'latest']),
   status: z.string().optional(),
   category: z.string().optional(),
+  q: z.string().optional(),
   asOf: z.string().regex(/^[1-9][0-9]{0,9}$/),
   key: uintString,
   market: addressSchema,
@@ -69,6 +77,8 @@ const bucketSeconds = {
   '15m': 900n,
   '1h': 3600n,
   '1d': 86400n,
+  '1w': 604800n,
+  '30d': 2592000n,
 };
 const maxPriceBuckets = 500n;
 const maxPriceSpan = 90n * 86400n;
@@ -96,15 +106,18 @@ function marketRows(
     .select({
       market: trades.market,
       // 成交额使用成交记录里的实付或净收款。
-      amount: sql<bigint>`sum(${trades.collateralAmount})`
+      amount:
+        sql<bigint>`sum(${trades.collateralAmount}) filter (where ${trades.blockTimestamp} > ${asOf - 86_400n})`
+          .mapWith(BigInt)
+          .as('volume_amount'),
+      total: sql<bigint>`sum(${trades.collateralAmount})`
         .mapWith(BigInt)
-        .as('volume_amount'),
+        .as('volume_total'),
     })
     .from(trades)
     .where(
       and(
         eq(trades.chainId, chainId),
-        gt(trades.blockTimestamp, asOf - 86_400n),
         lte(trades.blockTimestamp, asOf),
         market ? eq(trades.market, market) : undefined,
       ),
@@ -163,6 +176,9 @@ function marketRows(
       timestampStart: markets.timestampStart,
       timestampEnd: questions.timestampEnd,
       volume24h: volume24h.as('volume_24h'),
+      volumeTotal: sql<bigint>`coalesce(${volume.total}, 0)`
+        .mapWith(BigInt)
+        .as('total_volume'),
       pool: markets.totalMarketCap,
       curve: markets.curve,
       collateral: markets.collateral,
@@ -203,6 +219,7 @@ async function findOutcomes(
   db: Database,
   deployment: Deployment,
   selected: Address[],
+  asOf: bigint,
 ) {
   const result = new Map<Address, MarketOutcome[]>();
   if (selected.length === 0) return result;
@@ -214,6 +231,16 @@ async function findOutcomes(
       imageUri: outcomes.imageUri,
       supply: outcomeSupplies.supply,
       curve: curveSnapshots,
+      baseline: sql<bigint | null>`(
+        select ${pricePoints.price} from ${pricePoints}
+        where ${pricePoints.chainId} = ${markets.chainId}
+          and ${pricePoints.market} = ${markets.market}
+          and ${pricePoints.tokenId} = ${outcomes.tokenId}
+          and ${pricePoints.blockTimestamp} <= greatest(${asOf - 86_400n}::bigint, least(${markets.timestampStart}, ${asOf}::bigint))
+        order by ${pricePoints.blockTimestamp} desc, ${pricePoints.blockNumber} desc,
+          ${pricePoints.transactionIndex} desc, ${pricePoints.logIndex} desc
+        limit 1
+      )`.mapWith(BigInt),
     })
     .from(markets)
     .innerJoin(
@@ -249,10 +276,8 @@ async function findOutcomes(
   for (const row of rows) {
     const items = result.get(row.market) ?? [];
     const supply = row.supply ?? 0n;
-    const price = calMarginalPrice(
-      row.curve ? { ...defaultCurve, ...row.curve } : defaultCurve,
-      supply,
-    );
+    const curve = row.curve ? { ...defaultCurve, ...row.curve } : defaultCurve;
+    const price = calMarginalPrice(curve, supply);
     items.push({
       tokenId: row.tokenId.toString(),
       name: row.name,
@@ -260,6 +285,12 @@ async function findOutcomes(
       supply: supply.toString(),
       price: price.toString(),
       impliedProbability: '0',
+      marketCap: marketCap(supply, price).toString(),
+      potentialMultiple: null,
+      change24h: priceChange(
+        price,
+        row.baseline ?? calMarginalPrice(curve, 0n),
+      ),
     });
     result.set(row.market, items);
   }
@@ -308,6 +339,7 @@ function summary(
     timestampStart: bigint;
     timestampEnd: bigint;
     volume24h: bigint;
+    volumeTotal: bigint;
   },
   output: MarketOutcome[],
 ): MarketSummary {
@@ -336,9 +368,20 @@ function summary(
     timestampStart: item.timestampStart.toString(),
     timestampEnd: item.timestampEnd.toString(),
     volume24h: item.volume24h.toString(),
+    volumeTotal: item.volumeTotal.toString(),
+    totalMarketCap: output
+      .reduce((sum, result) => sum + BigInt(result.marketCap), 0n)
+      .toString(),
     outcomes: output.map((outcome) => {
       const nameTranslations = names.get(outcome.tokenId);
-      return nameTranslations ? { ...outcome, nameTranslations } : outcome;
+      return {
+        ...outcome,
+        ...(nameTranslations && { nameTranslations }),
+        potentialMultiple: potentialMultiple(
+          item.pool,
+          BigInt(outcome.marketCap),
+        ),
+      };
     }),
   };
 }
@@ -358,7 +401,26 @@ function marketSummaryColumns(table: ReturnType<typeof marketRows>) {
     timestampStart: table.timestampStart,
     timestampEnd: table.timestampEnd,
     volume24h: table.volume24h,
+    volumeTotal: table.volumeTotal,
   } satisfies Partial<MarketRow>;
+}
+
+type MarketFilters = Pick<ReadQuery<'marketList'>, 'q' | 'category' | 'status'>;
+
+function marketFilters(
+  table: ReturnType<typeof marketRows>,
+  { q, category, status }: MarketFilters,
+) {
+  return and(
+    status ? eq(table.status, status) : undefined,
+    category ? eq(table.category, category) : undefined,
+    q
+      ? sql`exists (
+      select 1 from unnest(array[${table.title}, ${table.titleTranslations}->>'zh', ${table.titleTranslations}->>'en']) as title_candidate
+      where strpos(lower(title_candidate), lower(${q})) > 0
+    )`
+      : undefined,
+  );
 }
 
 export async function listMarkets(
@@ -372,7 +434,8 @@ export async function listMarkets(
     after &&
     (after.status !== query.status ||
       after.category !== query.category ||
-      after.sort !== query.sort)
+      after.sort !== query.sort ||
+      after.q !== query.q)
   ) {
     throw new ApiError(400, 'INVALID_CURSOR', '分页游标与市场筛选条件不匹配');
   }
@@ -386,8 +449,7 @@ export async function listMarkets(
     .from(table)
     .where(
       and(
-        query.status ? eq(table.status, query.status) : undefined,
-        query.category ? eq(table.category, query.category) : undefined,
+        marketFilters(table, query),
         after && key !== null
           ? or(
               sql`${table.sortKey} ${ascending ? sql`>` : sql`<`} ${key}`,
@@ -409,6 +471,7 @@ export async function listMarkets(
     db,
     deployment,
     page.map((item) => item.market),
+    asOf,
   );
   const categories = after
     ? undefined
@@ -424,8 +487,21 @@ export async function listMarkets(
           ),
         )
         .orderBy(asc(questionBank.category));
+  const total = after
+    ? undefined
+    : (
+        await db
+          .select({
+            pool: sql<bigint>`coalesce(sum(${markets.totalMarketCap}), 0)`.mapWith(
+              BigInt,
+            ),
+          })
+          .from(markets)
+          .where(eq(markets.chainId, deployment.chainId))
+      )[0];
   const last = selected.length > limit ? page.at(-1) : undefined;
   return {
+    ...(total && { totalPool: total.pool.toString() }),
     ...(categories && {
       categories: categories.map(({ category }) => category),
     }),
@@ -435,9 +511,100 @@ export async function listMarkets(
           sort: query.sort,
           status: query.status,
           category: query.category,
+          q: query.q,
           asOf: asOf.toString(),
           key: last.sortKey.toString(),
           market: last.market,
+        })
+      : null,
+  };
+}
+
+const outcomeCursor = marketCursor
+  .omit({ sort: true })
+  .extend({ tokenId: uintString });
+
+export async function listMarketOutcomes(
+  db: Database,
+  deployment: Deployment,
+  query: ReadQuery<'marketOutcomes'>,
+  now = new Date(),
+): Promise<ReadResponse<'marketOutcomes'>> {
+  const after = query.cursor
+    ? decodeCursor(query.cursor, outcomeCursor)
+    : undefined;
+  if (
+    after &&
+    (after.q !== query.q ||
+      after.category !== query.category ||
+      after.status !== query.status)
+  )
+    throw new ApiError(400, 'INVALID_CURSOR', '分页游标与结果筛选条件不匹配');
+  const asOf = after ? BigInt(after.asOf) : toUnixSeconds(now);
+  const table = marketRows(db, deployment, asOf, 'hot');
+  const rows = await db
+    .select(marketSummaryColumns(table))
+    .from(table)
+    .where(marketFilters(table, query));
+  const outcomes = new Map<Address, MarketOutcome[]>();
+  // 按批生成曲线指标，限制同一条数据库查询的参数总数。
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const addresses = rows.slice(offset, offset + 500).map((row) => row.market);
+    const batch = await findOutcomes(db, deployment, addresses, asOf);
+    for (const [market, items] of batch) outcomes.set(market, items);
+  }
+  const ranked = rows
+    .flatMap((row) => {
+      const {
+        market,
+        title,
+        titleTranslations,
+        imageUri,
+        status,
+        outcomes: items,
+      } = summary(row, outcomes.get(row.market) ?? []);
+      return items.map((outcome) => ({
+        market: { market, title, titleTranslations, imageUri, status },
+        outcome,
+      }));
+    })
+    .sort((a, b) => {
+      const diff = BigInt(b.outcome.marketCap) - BigInt(a.outcome.marketCap);
+      return diff > 0n
+        ? 1
+        : diff < 0n
+          ? -1
+          : a.market.market.localeCompare(b.market.market) ||
+            a.outcome.tokenId.localeCompare(b.outcome.tokenId);
+    });
+  const previousCap = after && BigInt(after.key);
+  const remainder =
+    after && previousCap !== undefined
+      ? ranked.filter(({ market, outcome }) => {
+          const cap = BigInt(outcome.marketCap);
+          return (
+            cap < previousCap ||
+            (cap === previousCap &&
+              (market.market > after.market ||
+                (market.market === after.market &&
+                  outcome.tokenId.localeCompare(after.tokenId) > 0)))
+          );
+        })
+      : ranked;
+  const limit = Number(query.limit);
+  const items = remainder.slice(0, limit);
+  const last = remainder.length > limit ? items.at(-1) : undefined;
+  return {
+    items,
+    nextCursor: last
+      ? encodeCursor({
+          q: query.q,
+          category: query.category,
+          status: query.status,
+          asOf: asOf.toString(),
+          key: last.outcome.marketCap,
+          market: last.market.market,
+          tokenId: last.outcome.tokenId,
         })
       : null,
   };
@@ -472,7 +639,7 @@ export async function getMarket(
     ...marketRow
   } = row;
   const [output, evidence] = await Promise.all([
-    findOutcomes(db, deployment, [market]),
+    findOutcomes(db, deployment, [market], toUnixSeconds(now)),
     resolvedAt !== null && row.status !== 'timeout'
       ? db
           .select({ uri: resolutions.evidenceUri })
@@ -526,6 +693,105 @@ async function requireMarket(db: Database, chainId: number, market: Address) {
   return row;
 }
 
+export async function listMarketHolders(
+  db: Database,
+  chainId: number,
+  market: Address,
+  query: ReadQuery<'marketHolders'>,
+): Promise<ReadResponse<'marketHolders'>> {
+  const { questionId } = await requireMarket(db, chainId, market);
+  const ranked = db
+    .select({
+      tokenId: holdings.tokenId,
+      address: holdings.address,
+      amount: holdings.amount,
+      rank: sql<number>`row_number() over (
+      partition by ${holdings.tokenId} order by ${holdings.amount} desc, ${holdings.address}
+    )`.as('holder_rank'),
+    })
+    .from(holdings)
+    .where(
+      and(
+        eq(holdings.chainId, chainId),
+        eq(holdings.market, market),
+        gt(holdings.amount, 0n),
+      ),
+    )
+    .as('ranked_holders');
+  const rows = await db
+    .select({
+      tokenId: outcomes.tokenId,
+      supply: outcomeSupplies.supply,
+      address: ranked.address,
+      amount: ranked.amount,
+    })
+    .from(outcomes)
+    .leftJoin(
+      outcomeSupplies,
+      and(
+        eq(outcomeSupplies.chainId, chainId),
+        eq(outcomeSupplies.market, market),
+        eq(outcomeSupplies.tokenId, outcomes.tokenId),
+      ),
+    )
+    .leftJoin(
+      ranked,
+      and(
+        eq(ranked.tokenId, outcomes.tokenId),
+        lte(ranked.rank, Number(query.limit)),
+      ),
+    )
+    .where(
+      and(eq(outcomes.chainId, chainId), eq(outcomes.questionId, questionId)),
+    )
+    .orderBy(asc(outcomes.tokenId), asc(ranked.rank));
+  const groups = new Map<
+    string,
+    ReadResponse<'marketHolders'>['outcomes'][number]
+  >();
+  for (const row of rows) {
+    const tokenId = row.tokenId.toString();
+    const group = groups.get(tokenId) ?? { tokenId, holders: [] };
+    if (row.address && row.amount !== null)
+      group.holders.push({
+        address: row.address,
+        amount: row.amount.toString(),
+        share: marketShare(row.amount, row.supply ?? 0n).toString(),
+      });
+    groups.set(tokenId, group);
+  }
+  return { outcomes: [...groups.values()] };
+}
+
+export async function listRelatedMarkets(
+  db: Database,
+  deployment: Deployment,
+  market: Address,
+  now = new Date(),
+): Promise<ReadResponse<'relatedMarkets'>> {
+  const { questionId } = await requireMarket(db, deployment.chainId, market);
+  const [metadata] = await db
+    .select({ category: questionBank.category })
+    .from(questionBank)
+    .where(
+      and(
+        eq(questionBank.market, market),
+        eq(questionBank.questionId, questionId),
+      ),
+    )
+    .limit(1);
+  if (!metadata) return { items: [] };
+  const list = await listMarkets(
+    db,
+    deployment,
+    { sort: 'hot', limit: '7', category: metadata.category },
+    now,
+  );
+  return {
+    items: list.items.filter((item) => item.market !== market).slice(0, 6),
+  };
+}
+
 export async function getPriceHistory(
   db: Database,
   chainId: number,
@@ -544,7 +810,7 @@ export async function getPriceHistory(
       : 0n;
   if (
     from >= to ||
-    to - from > maxPriceSpan ||
+    (seconds < 86400n && to - from > maxPriceSpan) ||
     (to - 1n) / seconds - from / seconds >= maxPriceBuckets
   ) {
     throw new ApiError(
@@ -574,6 +840,11 @@ export async function getPriceHistory(
     sql<bigint>`(${pricePoints.blockTimestamp} / ${bucketSize}) * ${bucketSize}`.mapWith(
       BigInt,
     );
+  const scope = and(
+    eq(pricePoints.chainId, chainId),
+    eq(pricePoints.market, market),
+    eq(pricePoints.tokenId, tokenId),
+  );
   const rows = await db
     .selectDistinctOn([bucket], {
       bucketStart: bucket,
@@ -583,9 +854,7 @@ export async function getPriceHistory(
     .from(pricePoints)
     .where(
       and(
-        eq(pricePoints.chainId, chainId),
-        eq(pricePoints.market, market),
-        eq(pricePoints.tokenId, tokenId),
+        scope,
         gte(pricePoints.blockTimestamp, from),
         lt(pricePoints.blockTimestamp, to),
       ),
@@ -596,6 +865,21 @@ export async function getPriceHistory(
       desc(pricePoints.transactionIndex),
       desc(pricePoints.logIndex),
     );
+  const [prior] =
+    query.carry && rows[0]?.bucketStart !== (from / seconds) * seconds
+      ? await db
+          .select({ price: pricePoints.price, supply: pricePoints.supply })
+          .from(pricePoints)
+          .where(and(scope, lt(pricePoints.blockTimestamp, from)))
+          .orderBy(
+            desc(pricePoints.blockTimestamp),
+            desc(pricePoints.blockNumber),
+            desc(pricePoints.transactionIndex),
+            desc(pricePoints.logIndex),
+          )
+          .limit(1)
+      : [];
+  if (prior) rows.unshift({ ...prior, bucketStart: from });
   return {
     market,
     tokenId: query.tokenId,
@@ -622,9 +906,31 @@ export async function listTrades(
   }
   if ('market' in scope) await requireMarket(db, chainId, scope.market);
   const limit = Number(query.limit);
+  const tradePoint = db
+    .select({
+      supply: pricePoints.supply,
+      price: pricePoints.price,
+    })
+    .from(pricePoints)
+    .where(
+      and(
+        eq(pricePoints.chainId, trades.chainId),
+        eq(pricePoints.txHash, trades.txHash),
+        eq(pricePoints.market, trades.market),
+        eq(pricePoints.tokenId, trades.tokenId),
+        lt(pricePoints.logIndex, trades.logIndex),
+      ),
+    )
+    .orderBy(desc(pricePoints.logIndex))
+    .limit(1)
+    .as('trade_point');
   const rows = await db
-    .select()
+    .select({
+      trade: trades,
+      point: { supply: tradePoint.supply, price: tradePoint.price },
+    })
     .from(trades)
+    .leftJoinLateral(tradePoint, sql`true`)
     .where(
       and(
         eq(trades.chainId, chainId),
@@ -644,9 +950,12 @@ export async function listTrades(
     )
     .limit(limit + 1);
   const page = rows.slice(0, limit);
-  const last = rows.length > limit ? page.at(-1) : undefined;
+  const last = rows.length > limit ? page.at(-1)?.trade : undefined;
   return {
-    items: page.map((row) => ({
+    items: page.map(({ trade: row, point }) => ({
+      ...(point && {
+        marketCap: marketCap(point.supply, point.price).toString(),
+      }),
       txHash: row.txHash,
       logIndex: row.logIndex,
       market: row.market,

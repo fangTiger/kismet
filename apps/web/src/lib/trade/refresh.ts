@@ -13,6 +13,9 @@ export async function refreshIndexedMarket(
     client.invalidateQueries({ queryKey: ['market-history', market] }),
     client.invalidateQueries({ queryKey: ['market-detail', market] }),
     client.invalidateQueries({ queryKey: ['markets'] }),
+    client.invalidateQueries({ queryKey: ['market-outcomes'] }),
+    client.invalidateQueries({ queryKey: ['market-holders', market] }),
+    client.invalidateQueries({ queryKey: ['market-pool-total'] }),
   ]);
 }
 
