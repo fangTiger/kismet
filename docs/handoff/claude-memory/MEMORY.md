@@ -1,0 +1,5 @@
+- [Arc 长期方向](arc-long-term-direction.md) — 已定 Kismet：42 式事件市场，先 Arc 测试网；关键决策与协作偏好
+- [Kismet Arc 测试网部署](kismet-arc-testnet-deployment.md) — 地址、Safe、待办（12-08 移交、12-14 超时结算）与 Arc 工具链坑
+- [本地优先再部署](local-first-before-deploy.md) — 本地连真实 Arc+Neon 跑通全部功能再部署；公共 RPC；停 dev 用端口 PID
+- [Circle 钱包配置](circle-wallet-setup.md) — 首期 PIN 流程、凭证位置、WalletConnect 来源、用户管理钱包地址
+- [功能路线图](kismet-feature-roadmap.md) — 对标 42：蓝色改版→A 积分社交→B 批量上新→C Blitz→D AI 代理与 NFT
