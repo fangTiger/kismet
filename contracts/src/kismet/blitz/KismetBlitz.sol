@@ -18,6 +18,8 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     using SafeERC20 for IERC20;
 
     uint256 public constant MAX_FEE_BPS = 500;
+    uint128 public constant MIN_BET = 10_000;
+    uint64 public constant MAX_CLAIM_DELAY = 1 days;
     uint256 private constant BPS = 10_000;
 
     bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
@@ -29,6 +31,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     uint64 public immutable PERIOD;
     uint64 public immutable BETTING_BUFFER;
     uint64 public immutable SETTLE_MIN_DELAY;
+    uint64 public immutable CLAIM_DELAY;
     uint64 public immutable TIMEOUT;
     uint256 public immutable PRICE_PRECISION;
     uint256 public immutable PRICE_UPPER_BOUND;
@@ -52,7 +55,8 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         Timeout,
         Guardian,
         SignedVoid,
-        Equivocation
+        Equivocation,
+        SignerQuarantined
     }
 
     struct DeploymentConfig {
@@ -61,6 +65,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         uint64 period;
         uint64 bettingBuffer;
         uint64 settleMinDelay;
+        uint64 claimDelay;
         uint64 timeout;
         bytes32[3] assets;
         uint256 pricePrecision;
@@ -75,10 +80,11 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     struct Params {
         uint16 protocolBps;
         uint16 integratorBps;
+        address signer;
         uint128 minBet;
         uint128 maxUserBet;
         uint128 maxRoundPool;
-        address signer;
+        uint128 maxOutcomePool;
     }
 
     struct Snapshot {
@@ -114,6 +120,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     mapping(uint256 roundId => Round) private _rounds;
     mapping(uint256 roundId => mapping(address user => Position)) private _positions;
     mapping(address signer => bool) public quarantinedSigners;
+    mapping(address signer => mapping(bytes32 evidenceHash => bool)) private _provedEquivocations;
 
     Params private _previousParams;
     Params private _scheduledParams;
@@ -135,6 +142,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     error BelowMinimum();
     error UserLimitExceeded();
     error RoundLimitExceeded();
+    error OutcomeLimitExceeded();
     error InvalidRoundState();
     error SettlementClosed();
     error RefundUnavailable();
@@ -167,10 +175,12 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         uint16 integratorBps,
         uint128 minBet,
         uint128 maxUserBet,
-        uint128 maxRoundPool
+        uint128 maxRoundPool,
+        uint128 maxOutcomePool
     );
     event EquivocationProved(uint64 indexed t, address indexed signer, bytes32 digestA, bytes32 digestB);
     event SignerQuarantinedAt(address indexed signer, uint64 indexed t);
+    event FeesReleased(uint256 indexed roundId, uint256 protocol, uint256 integrator, bool isDust);
     event FeesWithdrawn(uint256 protocolAmount, uint256 integratorAmount);
 
     constructor(DeploymentConfig memory config)
@@ -183,7 +193,9 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
                 || config.protocolTreasury == address(0) || config.integrator == address(0)
                 || config.guardian == address(0) || config.genesis % 60 != 0 || config.genesis > firstMinute
                 || config.genesis > type(uint64).max - 120 || config.period != 60 || config.bettingBuffer != 2
-                || config.timeout != 6 hours || config.settleMinDelay < 10 || config.settleMinDelay >= config.timeout
+                || uint256(config.genesis) + config.period <= block.timestamp || config.timeout != 6 hours
+                || config.settleMinDelay < 10 || config.settleMinDelay >= config.timeout
+                || config.claimDelay < config.settleMinDelay || config.claimDelay > MAX_CLAIM_DELAY
                 || config.pricePrecision == 0 || config.priceUpperBound < config.pricePrecision
                 || config.priceUpperBound > type(uint128).max
         ) revert InvalidConfig();
@@ -199,6 +211,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         PERIOD = config.period;
         BETTING_BUFFER = config.bettingBuffer;
         SETTLE_MIN_DELAY = config.settleMinDelay;
+        CLAIM_DELAY = config.claimDelay;
         TIMEOUT = config.timeout;
         PRICE_PRECISION = config.pricePrecision;
         PRICE_UPPER_BOUND = config.priceUpperBound;
@@ -211,13 +224,14 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         _scheduledParams = Params({
             protocolBps: 100,
             integratorBps: 60,
+            signer: config.initialSigner,
             minBet: 1e6,
             maxUserBet: 50e6,
             maxRoundPool: 1000e6,
-            signer: config.initialSigner
+            maxOutcomePool: 500e6
         });
         _grantRole(GUARDIAN_ROLE, config.guardian);
-        emit ParamsUpdated(0, 100, 60, 1e6, 50e6, 1000e6);
+        emit ParamsUpdated(0, 100, 60, 1e6, 50e6, 1000e6, 500e6);
         emit SignerRotated(address(0), config.initialSigner, 0);
     }
 
@@ -259,22 +273,24 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         uint16 integratorBps,
         uint128 minBet,
         uint128 maxUserBet,
-        uint128 maxRoundPool
+        uint128 maxRoundPool,
+        uint128 maxOutcomePool
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (
-            uint256(protocolBps) + integratorBps > MAX_FEE_BPS || minBet == 0 || minBet > maxUserBet
-                || maxUserBet > maxRoundPool
+            uint256(protocolBps) + integratorBps > MAX_FEE_BPS || minBet < MIN_BET || minBet > maxUserBet
+                || minBet > maxOutcomePool || maxUserBet > maxRoundPool || maxOutcomePool >= maxRoundPool
         ) revert InvalidConfig();
         Params memory params = Params({
             protocolBps: protocolBps,
             integratorBps: integratorBps,
+            signer: _scheduledParams.signer,
             minBet: minBet,
             maxUserBet: maxUserBet,
             maxRoundPool: maxRoundPool,
-            signer: _scheduledParams.signer
+            maxOutcomePool: maxOutcomePool
         });
         uint256 effective = _schedule(params);
-        emit ParamsUpdated(effective, protocolBps, integratorBps, minBet, maxUserBet, maxRoundPool);
+        emit ParamsUpdated(effective, protocolBps, integratorBps, minBet, maxUserBet, maxRoundPool, maxOutcomePool);
     }
 
     function rotateSigner(address signer) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -327,6 +343,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         Position storage position = _positions[roundId][msg.sender];
         if (amount > params.maxUserBet - _stake(position.stakes, 7)) revert UserLimitExceeded();
         if (amount > params.maxRoundPool - round.total) revert RoundLimitExceeded();
+        if (amount > params.maxOutcomePool - round.stakes[outcome]) revert OutcomeLimitExceeded();
 
         position.stakes[outcome] += amount;
         round.stakes[outcome] += amount;
@@ -374,7 +391,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         bytes calldata sigEnd
     ) external nonReentrant returns (uint256 amount) {
         Round storage round = _rounds[roundId];
-        if (round.status == Status.Pending && !_expired(roundId)) {
+        if (round.status == Status.Pending && !_refundPending(roundId, round)) {
             _settle(roundId, start, end, sigStart, sigEnd);
         }
         amount = _claim(roundId, round, msg.sender);
@@ -423,7 +440,6 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         round.winningStake = winningStake;
         uint256 total = round.total;
         if (winningStake == 0 || winningStake == total) {
-            _emitSettled(roundId, round, start, end);
             _voidRound(roundId, round, VoidReason.NoCounterparty, bytes32(0));
             return;
         }
@@ -487,7 +503,8 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     function voidSnapshot(VoidSnapshot calldata snapshot, bytes calldata signature) external nonReentrant {
         address signer = _recover(voidSnapshotDigest(snapshot), signature);
         if (quarantinedSigners[signer]) revert SignerQuarantined();
-        _applyEvidence(snapshot.t, signer, VoidReason.SignedVoid, snapshot.evidenceHash);
+        uint256 lockRound = _evidenceLockRound(snapshot.t);
+        if (!_applyEvidence(lockRound, signer, VoidReason.SignedVoid, snapshot.evidenceHash)) revert NoAffectedRound();
     }
 
     function proveEquivocation(
@@ -498,14 +515,33 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         bytes calldata sigB
     ) external nonReentrant {
         if (snapA.t != t || snapB.t != t) revert InvalidSnapshotTime();
-        _validatePrices(snapA.prices);
-        _validatePrices(snapB.prices);
-        bytes32 digestA = _snapshotDigest(snapA);
-        bytes32 digestB = _snapshotDigest(snapB);
+        _proveEquivocation(t, _snapshotDigest(snapA), sigA, _snapshotDigest(snapB), sigB);
+    }
+
+    function proveMixedEquivocation(
+        uint64 t,
+        Snapshot calldata snapshot,
+        bytes calldata snapshotSignature,
+        VoidSnapshot calldata invalid,
+        bytes calldata voidSignature
+    ) external nonReentrant {
+        if (snapshot.t != t || invalid.t != t) revert InvalidSnapshotTime();
+        _proveEquivocation(t, _snapshotDigest(snapshot), snapshotSignature, voidSnapshotDigest(invalid), voidSignature);
+    }
+
+    function _proveEquivocation(uint64 t, bytes32 digestA, bytes calldata sigA, bytes32 digestB, bytes calldata sigB)
+        private
+    {
+        uint256 lockRound = _evidenceLockRound(t);
         address signer = _recover(digestA, sigA);
         if (digestA == digestB || _recover(digestB, sigB) != signer) revert InvalidEquivocation();
 
-        _applyEvidence(t, signer, VoidReason.Equivocation, keccak256(abi.encode(digestA, digestB)));
+        if (digestA > digestB) (digestA, digestB) = (digestB, digestA);
+        bytes32 evidenceHash = keccak256(abi.encode(digestA, digestB));
+        // 不同签名者可以签同一组负载，证据去重需按签名者隔离。
+        if (_provedEquivocations[signer][evidenceHash]) return;
+        _provedEquivocations[signer][evidenceHash] = true;
+        _applyEvidence(lockRound, signer, VoidReason.Equivocation, evidenceHash);
         emit EquivocationProved(t, signer, digestA, digestB);
         if (!quarantinedSigners[signer]) {
             quarantinedSigners[signer] = true;
@@ -513,15 +549,20 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         }
     }
 
-    function _applyEvidence(uint64 t, address signer, VoidReason reason, bytes32 evidenceHash) private {
+    function _evidenceLockRound(uint64 t) private view returns (uint256) {
         uint256 firstLock = uint256(GENESIS) + PERIOD;
         if (t < firstLock || (t - firstLock) % PERIOD != 0 || block.timestamp < uint256(t) + SETTLE_MIN_DELAY) {
             revert InvalidSnapshotTime();
         }
-        uint256 lockRound = (t - firstLock) / PERIOD;
-        bool matched = _voidMatching(lockRound, signer, reason, evidenceHash);
+        return (t - firstLock) / PERIOD;
+    }
+
+    function _applyEvidence(uint256 lockRound, address signer, VoidReason reason, bytes32 evidenceHash)
+        private
+        returns (bool matched)
+    {
+        matched = _voidMatching(lockRound, signer, reason, evidenceHash);
         if (lockRound != 0 && _voidMatching(lockRound - 1, signer, reason, evidenceHash)) matched = true;
-        if (!matched) revert NoAffectedRound();
     }
 
     function _voidMatching(uint256 roundId, address signer, VoidReason reason, bytes32 evidenceHash)
@@ -548,13 +589,18 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
 
     function markRefund(uint256 roundId) external nonReentrant {
         Round storage round = _rounds[roundId];
-        if (round.status != Status.Pending || !_expired(roundId)) revert RefundUnavailable();
-        _voidRound(roundId, round, VoidReason.Timeout, bytes32(0));
+        if (round.status != Status.Pending || !_refundPending(roundId, round)) revert RefundUnavailable();
     }
 
-    function _expired(uint256 roundId) private view returns (bool) {
+    function _refundPending(uint256 roundId, Round storage round) private returns (bool) {
+        if (quarantinedSigners[round.params.signer]) {
+            _voidRound(roundId, round, VoidReason.SignerQuarantined, bytes32(0));
+            return true;
+        }
         (,, uint64 close) = roundTimes(roundId);
-        return block.timestamp >= uint256(close) + TIMEOUT;
+        if (block.timestamp < uint256(close) + TIMEOUT) return false;
+        _voidRound(roundId, round, VoidReason.Timeout, bytes32(0));
+        return true;
     }
 
     function _voidRound(uint256 roundId, Round storage round, VoidReason reason, bytes32 evidenceHash) private {
@@ -579,11 +625,13 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
     }
 
     function _claim(uint256 roundId, Round storage round, address user) private returns (uint256 amount) {
-        if (round.status == Status.Pending && _expired(roundId)) {
-            _voidRound(roundId, round, VoidReason.Timeout, bytes32(0));
-        }
+        if (round.status == Status.Pending) _refundPending(roundId, round);
         bool isRefund = round.status == Status.Refundable;
-        if (!isRefund && round.status != Status.Settled) return 0;
+        if (!isRefund) {
+            if (round.status != Status.Settled) return 0;
+            (,, uint64 close) = roundTimes(roundId);
+            if (block.timestamp < uint256(close) + CLAIM_DELAY) return 0;
+        }
         Position storage position = _positions[roundId][user];
         if (position.claimed) return 0;
         uint256 principal = _stake(position.stakes, isRefund ? 7 : round.winnerMask);
@@ -593,7 +641,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         if (isRefund) {
             amount = principal;
         } else {
-            if (!round.claimStarted) _releaseFees(round.fee, round.params);
+            if (!round.claimStarted) _releaseFees(roundId, round.fee, round.params, false);
             amount = Math.mulDiv(round.payoutPool, principal, round.winningStake);
             round.claimedWinningStake += principal;
         }
@@ -605,7 +653,7 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
             uint256 dust = round.payoutPool - round.paid;
             outstanding -= dust;
             feesAccrued += dust;
-            _releaseFees(dust, round.params);
+            _releaseFees(roundId, dust, round.params, true);
         }
         emit Claimed(roundId, user, amount, isRefund);
     }
@@ -614,12 +662,14 @@ contract KismetBlitz is AccessControlDefaultAdminRules, EIP712, Pausable, Reentr
         return uint256(params.protocolBps) + params.integratorBps;
     }
 
-    function _releaseFees(uint256 amount, Params storage params) private {
+    function _releaseFees(uint256 roundId, uint256 amount, Params storage params, bool isDust) private {
         if (amount == 0) return;
         uint256 feeBps = _feeBps(params);
         uint256 protocol = feeBps == 0 ? amount : Math.mulDiv(amount, params.protocolBps, feeBps);
         protocolFeesWithdrawable += protocol;
-        integratorFeesWithdrawable += amount - protocol;
+        uint256 integrator = amount - protocol;
+        integratorFeesWithdrawable += integrator;
+        emit FeesReleased(roundId, protocol, integrator, isDust);
     }
 
     /// @notice 任何人可触发提取，只向固定金库和集成方付款。

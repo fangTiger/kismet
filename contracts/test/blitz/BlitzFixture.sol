@@ -12,6 +12,7 @@ abstract contract BlitzFixture is Test {
     uint256 internal constant SIGNER_KEY = 0xB1172;
     uint256 internal constant NEW_SIGNER_KEY = 0xB1173;
     uint128 internal constant USDC = 1e6;
+    uint64 internal constant CLAIM_DELAY = 120;
     uint256 internal constant PRICE_LIMIT = 1e18;
     address internal constant ALICE = address(0xA11CE);
     address internal constant BOB = address(0xB0B);
@@ -49,6 +50,7 @@ abstract contract BlitzFixture is Test {
             period: 60,
             bettingBuffer: 2,
             settleMinDelay: 10,
+            claimDelay: CLAIM_DELAY,
             timeout: 6 hours,
             assets: symbols,
             pricePrecision: 1e8,
@@ -121,9 +123,12 @@ abstract contract BlitzFixture is Test {
     }
 
     function _voidSig(KismetBlitz.VoidSnapshot memory snap) internal view returns (bytes memory) {
+        return _voidSig(snap, SIGNER_KEY);
+    }
+
+    function _voidSig(KismetBlitz.VoidSnapshot memory snap, uint256 key) internal view returns (bytes memory) {
         bytes32 payload = keccak256(abi.encode(VOID_TYPE, snap.t, snap.evidenceHash));
-        return
-            _sign(SIGNER_KEY, keccak256(abi.encodePacked(hex"1901", _domain(address(blitz), block.chainid), payload)));
+        return _sign(key, keccak256(abi.encodePacked(hex"1901", _domain(address(blitz), block.chainid), payload)));
     }
 
     function _settleAt(uint256 roundId, uint256 key) internal {
@@ -143,6 +148,11 @@ abstract contract BlitzFixture is Test {
         ids[0] = roundId;
         vm.prank(user);
         return blitz.claim(ids);
+    }
+
+    function _openPayouts(uint256 roundId) internal {
+        (,, uint64 close) = _time(roundId);
+        if (block.timestamp < close + CLAIM_DELAY) vm.warp(close + CLAIM_DELAY);
     }
 
     function _assertSolvent() internal view {

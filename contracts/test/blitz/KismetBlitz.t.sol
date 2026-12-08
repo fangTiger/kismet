@@ -65,7 +65,7 @@ contract KismetBlitzTest is BlitzFixture {
         for (uint160 i = 10; i < 29; ++i) {
             address user = address(i + 1000);
             _fund(user);
-            _bet(user, 0, 2, 50 * USDC);
+            _bet(user, 0, i < 19 ? 0 : 2, 50 * USDC);
         }
         vm.expectRevert(KismetBlitz.RoundLimitExceeded.selector);
         _bet(BOB, 0, 0, USDC);
@@ -75,7 +75,7 @@ contract KismetBlitzTest is BlitzFixture {
 
     function test_UpdatesOnlyFutureRoundsIncludingAnEmptyCurrentRound() public {
         vm.startPrank(SAFE);
-        blitz.setParams(200, 100, 2 * USDC, 5 * USDC, 8 * USDC);
+        blitz.setParams(200, 100, 2 * USDC, 5 * USDC, 8 * USDC, 5 * USDC);
         blitz.rotateSigner(vm.addr(NEW_SIGNER_KEY));
         vm.stopPrank();
 
@@ -103,15 +103,15 @@ contract KismetBlitzTest is BlitzFixture {
             abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, ALICE, bytes32(0))
         );
         vm.prank(ALICE);
-        blitz.setParams(100, 60, USDC, 50 * USDC, 1000 * USDC);
+        blitz.setParams(100, 60, USDC, 50 * USDC, 1000 * USDC, 500 * USDC);
         vm.startPrank(SAFE);
         vm.expectRevert(KismetBlitz.InvalidConfig.selector);
-        blitz.setParams(499, 2, USDC, 50 * USDC, 1000 * USDC);
+        blitz.setParams(499, 2, USDC, 50 * USDC, 1000 * USDC, 500 * USDC);
         vm.expectRevert(KismetBlitz.InvalidConfig.selector);
-        blitz.setParams(100, 60, 0, 50 * USDC, 1000 * USDC);
+        blitz.setParams(100, 60, 0, 50 * USDC, 1000 * USDC, 500 * USDC);
         vm.expectRevert(KismetBlitz.InvalidConfig.selector);
         blitz.rotateSigner(address(0));
-        blitz.setParams(499, 1, USDC, 50 * USDC, 1000 * USDC);
+        blitz.setParams(499, 1, USDC, 50 * USDC, 1000 * USDC, 500 * USDC);
         vm.stopPrank();
     }
 
@@ -126,6 +126,7 @@ contract KismetBlitzTest is BlitzFixture {
         KismetBlitz.Round memory round = blitz.roundInfo(0);
         assertEq(round.winnerMask, 3);
         assertEq(round.winningStake, 5 * USDC);
+        _openPayouts(0);
         assertEq(_claim(ALICE, 0), 5_904_000);
         assertEq(_claim(BOB, 0), 3_936_000);
         assertEq(_claim(CAROL, 0), 0);
@@ -226,6 +227,10 @@ contract KismetBlitzTest is BlitzFixture {
         invalid.evidenceHash = keccak256("missing");
         vm.prank(GUARDIAN);
         blitz.pause();
+        vm.expectEmit(true, true, false, true, address(blitz));
+        emit KismetBlitz.RoundVoided(1, KismetBlitz.VoidReason.SignedVoid, invalid.evidenceHash);
+        vm.expectEmit(true, true, false, true, address(blitz));
+        emit KismetBlitz.RoundVoided(0, KismetBlitz.VoidReason.SignedVoid, invalid.evidenceHash);
         blitz.voidSnapshot(invalid, sig);
         assertEq(blitz.feesAccrued(), 0);
         assertEq(blitz.unsettledDeposits(), 0);
@@ -274,6 +279,7 @@ contract KismetBlitzTest is BlitzFixture {
         vm.warp(GENESIS + 60);
         _competing(1);
         _settleAt(0, SIGNER_KEY);
+        _openPayouts(0);
         assertEq(_claim(ALICE, 0), 29_520_000);
         (, KismetBlitz.Snapshot memory end) = _pair(0);
         KismetBlitz.Snapshot memory conflict = _snap(end.t, end.prices);
@@ -297,13 +303,14 @@ contract KismetBlitzTest is BlitzFixture {
         assertEq(_claim(ALICE, 0), 10 * USDC);
         assertEq(uint8(blitz.roundInfo(1).status), uint8(KismetBlitz.Status.Pending));
         _settleAt(1, NEW_SIGNER_KEY);
+        _openPayouts(1);
         assertEq(_claim(ALICE, 1), 29_520_000);
     }
 
     function test_SettleAndClaimIsIdempotentEvenDuringPause() public {
         _competing(0);
         (KismetBlitz.Snapshot memory start, KismetBlitz.Snapshot memory end) = _pair(0);
-        vm.warp(end.t + 10);
+        _openPayouts(0);
         bytes memory sigStart = _sig(start, SIGNER_KEY);
         bytes memory sigEnd = _sig(end, SIGNER_KEY);
         vm.prank(ALICE);
@@ -328,6 +335,7 @@ contract KismetBlitzTest is BlitzFixture {
         _bet(CAROL, 2, 2, USDC);
         vm.expectRevert(Pausable.EnforcedPause.selector);
         _settleAt(1, SIGNER_KEY);
+        _openPayouts(0);
         assertEq(_claim(ALICE, 0), 29_520_000);
         vm.prank(GUARDIAN);
         vm.expectRevert(KismetBlitz.InvalidRoundState.selector);
@@ -380,6 +388,7 @@ contract KismetBlitzTest is BlitzFixture {
         blitz.withdrawFees();
         assertEq(collateral.balanceOf(TREASURY), 0);
         assertEq(blitz.feesAccrued(), 480_000);
+        _openPayouts(0);
         assertEq(_claim(ALICE, 0), 29_520_000);
         blitz.withdrawFees();
         assertEq(collateral.balanceOf(TREASURY), 300_000);
@@ -395,6 +404,7 @@ contract KismetBlitzTest is BlitzFixture {
         _bet(BOB, 0, 0, 2 * USDC);
         _bet(CAROL, 0, 1, 4 * USDC + 1);
         _settleAt(0, SIGNER_KEY);
+        _openPayouts(0);
         assertGt(_claim(ALICE, 0), 0);
         collateral.setBlacklisted(INTEGRATOR, true);
         vm.expectRevert(abi.encodeWithSelector(MockCollateral.Blacklisted.selector, INTEGRATOR));

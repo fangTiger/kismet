@@ -1,0 +1,34 @@
+{
+  "domain": {
+    "name": "KismetBlitz",
+    "version": "1",
+    "chainId": 31337,
+    "verifyingContract": "0x5615dEB798BB3E4dFa0139dFa1b3D433Cc23b72f"
+  },
+  "types": {
+    "Snapshot": [
+      { "name": "t", "type": "uint64" },
+      { "name": "prices", "type": "uint256[3]" },
+      { "name": "evidenceHash", "type": "bytes32" }
+    ],
+    "VoidSnapshot": [
+      { "name": "t", "type": "uint64" },
+      { "name": "evidenceHash", "type": "bytes32" }
+    ]
+  },
+  "Snapshot": {
+    "message": {
+      "t": "1260",
+      "prices": ["100", "200", "300"],
+      "evidenceHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "digest": "0xd53c24200ec5a13eff504ef08b099a19949d7d981ba9d5d1abc632395c93e640"
+  },
+  "VoidSnapshot": {
+    "message": {
+      "t": "1260",
+      "evidenceHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "digest": "0x4b5a5ab2b7dd0062d833b78b474129068605fa66aca717c76e6d2be0342cc90e"
+  }
+}

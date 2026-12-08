@@ -91,3 +91,27 @@
 | `Unlocked(uint256)` | KismetBadge 的 ERC-5192 接口 | `tokenId` 解锁的徽章 ID。首版默认始终锁定。 |
 | `EIP712DomainChanged()` | KismetBadge 的 EIP-5267 接口 | 无字段。首版按合约地址和链 ID 读取固定签名域。 |
 | `RoleAdminChanged(bytes32,bytes32,bytes32)` | 权限合约的 AccessControl 接口 | **★** `role`、**★** `previousAdminRole` 原管理角色、**★** `newAdminRole` 新管理角色。首版各业务角色由 DEFAULT_ADMIN 管理。 |
+
+## KismetBlitz
+
+使用 Blitz 清单的合约地址，从 `startBlock` 含部署交易开始索引。结果索引 0、1、2 对应 BTC、ETH、SOL，`winnerMask` 的第 `outcome` 位对应获胜结果。金额均为 USDC 最小单位。轮次的唯一键包含链 ID、合约地址和轮号。
+
+| 事件签名 | 字段和索引用途 |
+| --- | --- |
+| `BetPlaced(uint256,address,uint8,uint256)` | **★** `roundId`、**★** `user`、**★** `outcome`、`amount`。增加账户和结果的实押。轮次参数在该轮首笔成功下注时固定。 |
+| `RoundSettled(uint256,uint256[3],uint256[3],uint8,uint256,uint256,bytes32,bytes32)` | **★** `roundId`、`startPrices`、`endPrices`、`winnerMask`、`total`、`fee`、`evidenceHashStart`、`evidenceHashEnd`。记录暂计费用，派彩从 `close + CLAIM_DELAY` 起开放。 |
+| `RoundVoided(uint256,uint8,bytes32)` | **★** `roundId`、**★** `reason`、`evidenceHash`。理由值依次为 0 无对手盘、1 超时、2 Guardian 作废、3 签名作废、4 双签、5 签名者已隔离。标记为可全额退款。 |
+| `Claimed(uint256,address,uint256,bool)` | **★** `roundId`、**★** `user`、`amount`、`isRefund`。记录实际用户到账。批量领取同笔交易按轮发事件，可与合并的 USDC 转账对账。 |
+| `SignerRotated(address,address,uint256)` | **★** `previousSigner`、**★** `newSigner`、**★** `effectiveRound`。构造事件的旧签名者为零地址。后续按生效轮适用。 |
+| `ParamsUpdated(uint256,uint16,uint16,uint128,uint128,uint128,uint128)` | **★** `effectiveRound`、`protocolBps`、`integratorBps`、`minBet`、`maxUserBet`、`maxRoundPool`、`maxOutcomePool`。同一生效轮按日志顺序应用最新配置。 |
+| `EquivocationProved(uint64,address,bytes32,bytes32)` | **★** `t`、**★** `signer`、`digestA`、`digestB`。两个摘要已排序。同一签名者的同一摘要对只发一次。证明可关联零个、一轮或两轮退款。 |
+| `SignerQuarantinedAt(address,uint64)` | **★** `signer`、**★** `t`。首次隔离时在证明事件后发出。签名者对应的其余待结算轮立即具备退款资格，实际转换时发 `RoundVoided`。 |
+| `FeesReleased(uint256,uint256,uint256,bool)` | **★** `roundId`、`protocol`、`integrator`、`isDust`。首位赢家领取释放非零暂计费用，最后一位赢家领取释放非零余尘，均先于同笔 `Claimed`。 |
+| `FeesWithdrawn(uint256,uint256)` | `protocolAmount`、`integratorAmount`。核对向固定费用地址的实际转账。 |
+| `Paused(address)`、`Unpaused(address)` | `account` 是操作者。跟踪下注和价格结算的开放状态。 |
+| `RoleGranted(bytes32,address,address)`、`RoleRevoked(bytes32,address,address)` | **★** `role`、**★** `account`、**★** `sender`。跟踪 Safe 默认管理员及 Guardian 的授权和撤销。 |
+| `DefaultAdminTransferScheduled(address,uint48)`、`DefaultAdminTransferCanceled()` | **★** `newAdmin`、`acceptSchedule`。跟踪默认管理员移交的预约与取消。 |
+| `DefaultAdminDelayChangeScheduled(uint48,uint48)`、`DefaultAdminDelayChangeCanceled()` | `newDelay`、`effectSchedule`。跟踪管理员移交延迟的变更与取消。 |
+| `RoleAdminChanged(bytes32,bytes32,bytes32)`、`EIP712DomainChanged()` | 继承的 ABI 声明。当前 Blitz 实现没有对应的发出路径。 |
+
+无对手盘时，轮次终态直接来自 `RoundVoided(NoCounterparty)`。已收到 `RoundSettled` 的轮次在首位赢家完成领取前仍可能收到 `RoundVoided`。索引器应按区块、交易和日志顺序回退暂计费用及 XP，并以当前最终状态区分派彩与退款。空边界的证明事件本身不会产生轮次记录。收到同笔交易内的作废、证明与隔离日志时，应先应用作废，再更新签名者状态。
