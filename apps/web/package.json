@@ -13,6 +13,7 @@
     "reindex": "pnpm --filter kismet-sdk build && tsx scripts/reindex.ts"
   },
   "dependencies": {
+    "@circle-fin/w3s-pw-web-sdk": "^1.1.11",
     "@neondatabase/serverless": "^1.0.0",
     "@rainbow-me/rainbowkit": "^2.2.11",
     "@tailwindcss/postcss": "^4.3.5",
