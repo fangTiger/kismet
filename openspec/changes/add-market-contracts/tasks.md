@@ -61,7 +61,7 @@
 - [x] 9.3 `script/Deploy.s.sol`：链接库 → 实现 → TransparentUpgradeableProxy（ProxyAdmin owner = 高权限持有方，构造时原子初始化）→ 注册 adaptor/router → 部署者临时授予自身 OPERATOR 并将 PowerCurve 加入白名单 → 配置参数（6 位 `collateralSeedMin`、手续费、限额、treasury、集成方）→ 角色授予（OPERATOR 等给高权限持有方）→ DEFAULT_ADMIN 两步移交 → 撤销部署者全部角色（含临时 OPERATOR）
 - [x] 9.4 `script/Verify.s.sol` 核对链上角色持有者（含 OPERATOR）、ProxyAdmin owner、部署者无残留权限及关键参数。严格模式从部署首个区块分段查询四个合约的授权日志，拒绝名单外的当前持有者。将 SSTORE2 中的 Market 创建码哈希分别与本地默认编译产物及部署记录比对。
 - [x] 9.5 导出 ABI 到 `contracts/abi/`，编写 `contracts/EVENTS.md` 事件清单（供索引器使用）
-- [ ] 9.6 发布版已部署到 Arc 测试网，部署记录为 `contracts/deployments/5042002.json`，12 个合约已在 Blockscout 验证源码。待 2026-12-08 10:12 CST 后由 Safe 接受四项 `DEFAULT_ADMIN` 移交，再运行严格核对。见 [README 操作手册](../../../contracts/README.md#safe-接受-arc-发布版管理员移交)。
+- [x] 9.6 发布版已部署到 Arc 测试网，部署记录为 `contracts/deployments/5042002.json`，12 个合约已在 Blockscout 验证源码。2026-12-08 已由 Safe 接受四项 `DEFAULT_ADMIN` 移交（controller `0xda09dd…0a3d`、router `0x027e58…ce5c`、adaptor `0xf1fe57…b08c`、badge `0x5c9ae7…2327`），严格核对 `Verify.s.sol` 通过；演练版四项移交同日一并接受。见 [README 操作手册](../../../contracts/README.md#safe-接受-arc-发布版管理员移交)。
 - [ ] 9.7 独立短窗口演练版已部署，常规市场已完成开市、买卖、判定、Safe 终裁与领奖。超时市场已开市并完成买卖，待 2026-12-14 11:05:27 CST 后执行阶段 3 完成超时结算与领奖。交易哈希记录在 `contracts/deployments/5042002.drill-state.json`。见 [README 操作手册](../../../contracts/README.md#完成超时市场阶段-3)。
 - [x] 9.8 用户确认 Arc 测试网沿用 42 上游 `deployments/56-core.json` 中的 `PowerCurve[0]`，种子门槛为 1 USDC。发布及演练部署记录与 README 已记录该配置。
 - [x] 9.9 提供 Blockscout v2 验证脚本，按明确指定的广播回执生成参数，支持空跑、按间隔逐个提交及状态查询。已用两套实际回执空跑，并用离线接口测试核对请求与状态。
