@@ -44,7 +44,7 @@ export interface TradeReceipt {
 
 export type TradeStage =
   | { phase: 'awaitingApproval' | 'awaitingTrade' }
-  | { phase: 'confirmingApproval' | 'confirmingTrade'; hash: Hash }
+  | { phase: 'confirmingApproval' | 'confirmingTrade'; hash?: Hash }
   | { phase: 'success'; hash: Hash }
   | {
       phase: 'failure';
@@ -71,17 +71,18 @@ export interface TradeExecutor {
 
 interface PendingTrade {
   action: TradeAction;
-  hash: Hash;
+  hash?: Hash;
 }
 
-interface ResumableTradeExecutor extends TradeExecutor {
+export interface ResumableTradeExecutor extends TradeExecutor {
   pendingConfirmation(account: Address): PendingTrade | undefined;
   resume(account: Address, notify: Notify): Promise<TradeReceipt>;
 }
 
 export function createTradeExecutor(
-  send: (action: TradeAction) => Promise<Hash>,
+  send: (action: TradeAction, confirming: () => void) => Promise<Hash>,
   wait: (hash: Hash, action: TradeAction) => Promise<TradeReceipt>,
+  retry?: (action: TradeAction, issue: TradeIssue) => boolean,
 ): ResumableTradeExecutor {
   const operations = new Map<string, Promise<TradeReceipt>>();
   const activeAccounts = new Set<string>();
@@ -91,27 +92,29 @@ export function createTradeExecutor(
     return pending.get(account.toLowerCase());
   }
 
-  function execute(action: TradeAction, notify: Notify, knownHash?: Hash) {
-    const { key, account } = action.request;
+  function execute(action: TradeAction, notify: Notify, saved?: PendingTrade) {
+    const { key: businessKey, account } = action.request;
     const sender = account.toLowerCase();
+    const key = `${sender}:${businessKey}`;
     const existing = operations.get(key);
     if (existing) return existing;
     if (activeAccounts.has(sender))
       return Promise.reject(new TradeFailure('busy'));
-    if (!knownHash && pending.has(sender))
+    if (!saved && pending.has(sender))
       return Promise.reject(new TradeFailure('receiptPending'));
     activeAccounts.add(sender);
     const approval =
       action.kind === 'approveCollateral' || action.kind === 'approveOutcome';
-    let hash = knownHash;
+    const phase = approval ? 'confirmingApproval' : 'confirmingTrade';
+    let hash = saved?.hash;
     const promise = Promise.resolve().then(async () => {
       try {
         if (!hash) {
-          notify({ phase: approval ? 'awaitingApproval' : 'awaitingTrade' });
-          hash = await send(action);
+          if (!saved) notify({ phase: approval ? 'awaitingApproval' : 'awaitingTrade' });
+          hash = await send(action, () => notify({ phase }));
         }
         notify({
-          phase: approval ? 'confirmingApproval' : 'confirmingTrade',
+          phase,
           hash,
         });
         const receipt = await wait(hash, action);
@@ -121,11 +124,12 @@ export function createTradeExecutor(
       } catch (error) {
         const mapped = tradeError(error);
         const issue = hash && mapped === 'network' ? 'receiptPending' : mapped;
-        if (issue === 'receiptPending' && hash) {
+        if (issue === 'receiptPending' && (hash || retry)) {
           pending.set(sender, { action, hash });
           operations.delete(key);
         } else {
           pending.delete(sender);
+          if (retry?.(action, issue)) operations.delete(key);
         }
         notify(error instanceof WalletNonceConflict
           ? {
@@ -157,7 +161,7 @@ export function createTradeExecutor(
     resume(account: Address, notify: Notify) {
       const saved = pendingConfirmation(account);
       if (!saved) throw new TradeFailure('busy');
-      return execute(saved.action, notify, saved.hash);
+      return execute(saved.action, notify, saved);
     },
     approveCollateral: (request, notify) =>
       execute({ kind: 'approveCollateral', request }, notify),

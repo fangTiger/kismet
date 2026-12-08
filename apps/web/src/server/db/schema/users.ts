@@ -134,6 +134,7 @@ export const nonces = pgTable(
     nonce: text('nonce').primaryKey(),
     chainId: integer('chain_id').notNull(),
     purpose: text('purpose').notNull(),
+    messageHash: hash('message_hash'),
     address: address('address'),
     createdAt: dateTime('created_at').notNull().defaultNow(),
     expiresAt: dateTime('expires_at').notNull(),

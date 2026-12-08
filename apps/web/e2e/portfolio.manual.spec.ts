@@ -22,6 +22,7 @@ test('Arc 演练钱包查看资产、按资格领取并查看排行榜', async (
     await page.goto('/zh/portfolio');
     const header = page.locator('header').first();
     await header.getByRole('button', { name: '连接钱包' }).click();
+    await page.getByRole('button', { name: '外部钱包' }).click();
     await page
       .getByRole('button', { name: 'Kismet E2E' })
       .or(page.getByRole('button', { name: /Browser Wallet|浏览器钱包/ }))

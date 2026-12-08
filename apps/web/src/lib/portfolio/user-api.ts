@@ -43,7 +43,7 @@ type InviteChallenge = Exclude<
 
 export async function inviteAction(
   challenge: InviteChallenge,
-  sign: (message: string, chainId: number) => Promise<Hex>,
+  sign: (message: string, chainId: number, nonce: string) => Promise<Hex>,
   {
     post = postUser,
     waiting = () => {},
@@ -63,7 +63,7 @@ export async function inviteAction(
     challenge,
   );
   checkWallet();
-  const signature = await sign(message, chainId);
+  const signature = await sign(message, chainId, nonce);
   const authorization = { address, nonce, chainId, signature };
   checkWallet();
   if (challenge.purpose === 'invite_code')

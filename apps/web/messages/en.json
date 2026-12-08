@@ -229,6 +229,10 @@
     "sendUnknown": "The wallet returned no transaction hash. Check wallet activity before submitting again.",
     "receiptPending": "The on-chain receipt is still pending.",
     "busy": "A transaction is already being confirmed.",
+    "circleDenied": "Circle declined the transaction.",
+    "circleCancelled": "Circle canceled the transaction.",
+    "challengeExpired": "The Circle confirmation expired. Try again to reopen it.",
+    "circleSessionExpired": "Your Circle session expired. Sign in again.",
     "termsDeclined": "Accept the terms to continue.",
     "termsUnavailable": "The terms could not be verified."
   },
@@ -458,5 +462,33 @@
       "maxSeedSpend": "Enter a positive USDC cap with up to six decimal places.",
       "status": "Select Draft or Scheduled."
     }
+  },
+  "CircleWallet": {
+    "choose": "Choose a wallet",
+    "chooseHelp": "Connect a wallet to continue.",
+    "pinWallet": "Circle wallet (PIN, recommended for beginners)",
+    "external": "External wallet",
+    "recover": "Restore a Circle wallet",
+    "recoverHelp": "Enter the recovery code saved when you created your wallet.",
+    "code": "Recovery code",
+    "setup": "Set up your Circle wallet",
+    "setupHelp": "Use Circle to set a PIN and security questions.",
+    "saveHelp": "Save this code now. It is shown once and lets another device restore your session. Your PIN is still required to move funds.",
+    "saved": "I saved my recovery code",
+    "setPin": "Set up PIN",
+    "account": "Circle wallet",
+    "accountHelp": "Your Arc Testnet wallet.",
+    "balance": "Balance: {amount} USDC",
+    "copy": "Copy wallet address",
+    "copied": "Address copied",
+    "faucet": "Get test USDC (Arc Testnet)",
+    "logout": "Sign out of Circle",
+    "close": "Close",
+    "working": "Working…",
+    "rateLimit": "Too many attempts. Try again shortly.",
+    "unavailable": "Circle wallet is temporarily unavailable. Please try again.",
+    "setupExpired": "This Circle challenge expired. Try again to continue setup.",
+    "cancelled": "Circle confirmation was canceled.",
+    "invalidCode": "Invalid recovery code."
   }
 }

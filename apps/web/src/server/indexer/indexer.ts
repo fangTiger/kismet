@@ -28,6 +28,7 @@ import {
   ContractFunctionZeroDataError,
   createPublicClient,
   erc20Abi,
+  parseEventLogs,
   toEventSelector,
   toFunctionSelector,
   TransactionReceiptNotFoundError,
@@ -716,12 +717,24 @@ export function createIndexer({
     if (receipt.status !== 'success' || receipt.blockNumber < first)
       return false;
     await getCursor();
-    const contracts = new Set<Address>([...fixed, ...(await getRouters())]);
+    const routers = await getRouters();
+    const contracts = new Set<Address>([...fixed, ...routers]);
     if (
       (receipt.to && contracts.has(lower(receipt.to))) ||
       receipt.logs.some((log) => contracts.has(lower(log.address)))
     ) {
       return true;
+    }
+    if (receipt.to && lower(receipt.to) === collateral) {
+      const approvals = parseEventLogs({
+        abi: erc20Abi,
+        eventName: 'Approval',
+        logs: receipt.logs.filter((log) => lower(log.address) === collateral),
+      });
+      const allowed = new Set([lower(deployment.addresses.router), ...routers]);
+      if (approvals.some(({ args }) =>
+        lower(args.owner) === lower(receipt.from) && allowed.has(lower(args.spender)),
+      )) return true;
     }
     const candidates = new Set<Address>();
     if (receipt.to) candidates.add(lower(receipt.to));

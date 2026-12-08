@@ -1,25 +1,35 @@
 ## ADDED Requirements
 
-### Requirement: Circle 钱包最小可行验证（开发前置）
-在实现统一交易执行器之前，SHALL 在 Arc 测试网完成并记录以下验证：EOA 类型用户控制钱包创建；邮箱 OTP 与社交登录（deviceId → deviceToken 流程，Preview 域名回调是否可用）；从 Circle 测试水龙头注资；USDC 授权 + KismetRouter 买入两次合约执行挑战；feeLevel 估算的费用是否满足 Arc 最低 20 gwei；交易状态异步轮询或 webhook；取消与挑战过期后的恢复；ERC-6909 OT 授权与徽章领取挑战；EIP-191 消息签名挑战（用于条款同意与邀请绑定）及其签名可被服务端校验。结论写入 `apps/web/docs/circle-wallet-findings.md`，任一关键项不可行时 MUST 报告并调整方案后再继续。
-
+### Requirement: Circle 钱包最小可行验证（Preview 开放前）
+PIN 首期在沙箱以夹具开发，接入 Preview 前 SHALL 在 Arc 测试网记录真实验证：配置实体与用户会话、PIN 和安全问题初始化、EOA 钱包创建、恢复码跨设备恢复、水龙头注资、USDC 授权 + Router 买入两次挑战、两种费用策略是否满足 Arc 最低费用（规范基线 20 gwei）、异步交易状态、取消与过期恢复、ERC-6909 授权、徽章领取、EIP-191 消息签名及服务端验证。结论写入 `apps/web/docs/circle-wallet-findings.md`。关键项不可行时 MUST 报告并调整后再开放。后续启用邮箱 OTP 与社交登录时 SHALL 验证 deviceId → deviceToken 流程、SMTP 与 Preview 回调。
 #### Scenario: 估费不足
 - **WHEN** Circle 默认 feeLevel 的 maxFee 低于 Arc 下限
 - **THEN** 记录结论并采用可行的费用配置或替代方案，不上线不可用路径
 
 ### Requirement: 延迟登录
-系统 SHALL 允许未登录浏览；在用户首次点击交易、领奖、领取徽章、生成或绑定邀请码时弹出登录选择：Circle 用户控制钱包（邮箱/社交，主入口）或外部钱包（备选），登录后回到原操作并保留输入。
+系统 SHALL 允许未登录浏览；在用户首次点击交易、领奖、领取徽章、生成或绑定邀请码时弹出登录选择：Circle 用户控制钱包（PIN，推荐给新手）或外部钱包（备选），登录后回到原操作并保留输入。
 
 #### Scenario: 点击买入触发登录
 - **WHEN** 未登录用户点击"买入"
 - **THEN** 弹出登录选择，登录成功后回到原买入面板且保留输入
 
 ### Requirement: Circle 用户控制钱包
-系统 SHALL 集成 Circle User-Controlled Wallets：邮箱 OTP 与社交登录采用 deviceId → deviceToken → userToken 流程（PIN 流程仅作备选）；钱包类型为 EOA、链为 ARC-TESTNET；服务端持有 API Key 创建合约执行挑战（授权、买入、卖出、领奖、领取徽章），挑战 MUST 绑定当前会话钱包、白名单合约与方法；前端以 Web SDK 执行挑战并轮询交易状态直至上链；userToken 过期时引导重新登录。
+系统 SHALL 首期使用 PIN 与安全问题初始化 EOA / ARC-TESTNET 钱包。登录方式保持可插拔，后续邮箱 OTP 与社交登录采用 deviceId → deviceToken → userToken 流程。服务端持有 API Key，为授权、买入、卖出、领奖与徽章领取创建挑战，挑战 MUST 绑定当前钱包、白名单合约及方法。SDK 执行挑战并轮询交易；userToken 过期时恢复有效应用会话，会话失效时引导重新登录。
 
-#### Scenario: 邮箱登录后交易
-- **WHEN** 新用户以邮箱登录、注资后完成首笔买入
-- **THEN** 授权与买入两次挑战完成，交易状态由异步轮询确认成功
+#### Scenario: PIN 初始化后买入
+- **WHEN** 新用户设置 PIN 和安全问题、注资并完成首笔买入
+- **THEN** SDK 分别确认授权与买入，交易状态由异步轮询确认成功
+
+### Requirement: 账户与设备绑定及恢复码
+服务端 SHALL 生成高熵用户标识，并通过长期 HttpOnly、Secure、SameSite=Lax Cookie 将浏览器与账户绑定。Cookie MUST 仅包含不透明令牌，库内仅保存令牌与恢复码的哈希。恢复码仅在创建时展示一次，确认保存后继续。恢复 SHALL 按 IP 与账户限流并审计，退出 SHALL 吊销当前会话。
+
+#### Scenario: 新设备恢复账户
+- **WHEN** 用户在新设备提交有效恢复码
+- **THEN** 为原账户签发独立设备会话，转账和签名仍需 Circle PIN
+
+#### Scenario: 退出设备
+- **WHEN** 用户退出当前设备
+- **THEN** 当前 Cookie 失效，其他设备的会话和钱包保留
 
 ### Requirement: 新用户注资引导
 系统 SHALL 在钱包余额不足时显示"领取测试 USDC"引导：展示钱包地址（一键复制）与 Circle 测试水龙头链接（ARC-TESTNET、USDC），并在余额到账后自动刷新进入交易。验收口径统一为：**注资到账后至首笔交易成功 ≤ 60 秒**；注资耗时与含注资总耗时单独统计、不纳入 60 秒验收。

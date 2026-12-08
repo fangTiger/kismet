@@ -30,6 +30,7 @@ test('Arc 演练钱包买入后卖出 1 OT', async ({ page }) => {
     await page.goto('/zh');
     const header = page.locator('header').first();
     await header.getByRole('button', { name: '连接钱包' }).click();
+    await page.getByRole('button', { name: '外部钱包' }).click();
     await page
       .getByRole('button', { name: 'Kismet E2E' })
       .or(page.getByRole('button', { name: /Browser Wallet|浏览器钱包/ }))

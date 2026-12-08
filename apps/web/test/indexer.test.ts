@@ -303,6 +303,21 @@ describe('链上索引', () => {
     15_000,
   );
 
+  it('仅接受钱包直接给 Kismet Router 发出的 USDC 授权回执', async () => {
+    const { rpc } = source(open, 2n);
+    const indexer = createIndexer({ db: fixture.db, rpc, deployment });
+    const receipt = (spender: Address) => ({
+      status: 'success', from: alice, to: collateral, blockNumber: 2n,
+      blockHash: toHex(2, { size: 32 }), contractAddress: null, cumulativeGasUsed: 25_000n,
+      effectiveGasPrice: 40_000_000_000n, gasUsed: 25_000n, logsBloom: toHex(0, { size: 256 }),
+      transactionHash: toHex(102, { size: 32 }), transactionIndex: 0, type: 'eip1559',
+      logs: [log('Approval(address indexed owner,address indexed spender,uint256 value)',
+        { owner: alice, spender, value: 10n }, collateral, 2, 0)],
+    }) as Parameters<typeof indexer.isKismetReceipt>[0];
+    expect(await indexer.isKismetReceipt(receipt(router))).toBe(true);
+    expect(await indexer.isKismetReceipt(receipt(recipient))).toBe(false);
+  });
+
   it('日志已有时间时只读取段尾，且区块跨度最多 10000', async () => {
     const { getLogs, rpc } = source(
       open.map((entry) => ({ ...entry, blockTimestamp: 101n })),

@@ -229,6 +229,10 @@
     "sendUnknown": "钱包未返回交易哈希。请先核对钱包活动，再决定是否提交。",
     "receiptPending": "链上回执尚未返回。",
     "busy": "有一笔交易正在确认。",
+    "circleDenied": "Circle 拒绝了这笔交易。",
+    "circleCancelled": "Circle 已取消这笔交易。",
+    "challengeExpired": "Circle 确认已过期，请重试以重新打开。",
+    "circleSessionExpired": "Circle 会话已过期，请重新登录。",
     "termsDeclined": "交易需要先同意用户条款。",
     "termsUnavailable": "暂时无法验证用户条款。"
   },
@@ -458,5 +462,33 @@
       "maxSeedSpend": "请输入正数 USDC 上限，最多 6 位小数。",
       "status": "请选择草稿或待开市。"
     }
+  },
+  "CircleWallet": {
+    "choose": "选择钱包",
+    "chooseHelp": "连接钱包以继续操作。",
+    "pinWallet": "Circle 钱包（PIN，推荐给新手）",
+    "external": "外部钱包",
+    "recover": "恢复 Circle 钱包",
+    "recoverHelp": "请输入创建钱包时保存的恢复码。",
+    "code": "恢复码",
+    "setup": "设置 Circle 钱包",
+    "setupHelp": "在 Circle 界面设置 PIN 和安全问题。",
+    "saveHelp": "请立即保存恢复码。恢复码只显示一次，可在其他设备恢复会话。动用资金仍需 PIN。",
+    "saved": "我已保存恢复码",
+    "setPin": "设置 PIN",
+    "account": "Circle 钱包",
+    "accountHelp": "你的 Arc 测试网钱包。",
+    "balance": "余额为 {amount} USDC",
+    "copy": "复制钱包地址",
+    "copied": "已复制地址",
+    "faucet": "领取测试 USDC（Arc 测试网）",
+    "logout": "退出 Circle 钱包",
+    "close": "关闭",
+    "working": "处理中…",
+    "rateLimit": "请求过于频繁，请稍后再试。",
+    "unavailable": "Circle 钱包暂不可用，请重试。",
+    "setupExpired": "Circle 挑战已过期，请重试以继续设置。",
+    "cancelled": "已取消 Circle 确认。",
+    "invalidCode": "恢复码无效。"
   }
 }

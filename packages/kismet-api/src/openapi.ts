@@ -5,6 +5,7 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { adminEndpoints, adminErrorSchema, cronTickEndpoint } from './admin.js';
+import { circleEndpoints } from './circle.js';
 import { apiErrorSchema, type Endpoint } from './common.js';
 import { readEndpoints } from './read.js';
 import { receiptEndpoints } from './receipt.js';
@@ -35,6 +36,11 @@ export function createOpenApiDocument(): ReturnType<
     type: 'apiKey',
     in: 'cookie',
     name: '__Host-kismet_admin',
+  });
+  registry.registerComponent('securitySchemes', 'circleSession', {
+    type: 'apiKey',
+    in: 'cookie',
+    name: '__Host-kismet-circle',
   });
   registry.registerComponent('securitySchemes', 'cronSecret', {
     type: 'http',
@@ -105,6 +111,22 @@ export function createOpenApiDocument(): ReturnType<
       [400, 401, 403, 404, 409, 429, 451, 503],
       apiErrorSchema,
     );
+  for (const [name, endpoint] of Object.entries(circleEndpoints)) {
+    const security: Record<string, string[]>[] | undefined =
+      name === 'recover'
+        ? undefined
+        : name === 'session' || name === 'logout'
+          ? [{}, { circleSession: [] }]
+          : [{ circleSession: [] }];
+    register(
+      `circle_${name}`,
+      endpoint,
+      'Circle 钱包',
+      [],
+      apiErrorSchema,
+      security,
+    );
+  }
   for (const [name, endpoint] of Object.entries(adminEndpoints)) {
     const security =
       name === 'nonce' || name === 'login' ? undefined : [{ adminSession: [] }];

@@ -2,9 +2,10 @@
 
 import { useTranslations } from 'next-intl';
 import type { Address } from 'viem';
-import { useAccount } from 'wagmi';
+import { useEffect, useState } from 'react';
 import { Link } from '../../i18n/navigation';
-import { walletChain } from '../../lib/wallet-config';
+import { useCircleWallet } from '../wallet/circle-wallet';
+import { useUserWallet } from '../wallet/use-user-wallet';
 import { Button } from '../ui/button';
 import { SwitchNetworkButton, WalletButton } from '../wallet/wallet-button';
 import { Badge } from './badge';
@@ -82,23 +83,50 @@ function ConnectedPortfolio({
 
 export function Portfolio({ deployment }: { deployment: PortfolioDeployment }) {
   const t = useTranslations('Portfolio');
-  const wallet = useAccount();
+  const wallet = useUserWallet();
+  const circle = useCircleWallet();
+  const [destination, setDestination] = useState<string>();
+
+  useEffect(() => {
+    if (!wallet.address || !destination) return;
+    const target = document.getElementById(destination);
+    if (target) {
+      target.tabIndex = -1;
+      target.focus();
+    }
+    setDestination(undefined);
+  }, [wallet.address, destination]);
+
   return (
     <div className="portfolio-page">
       <header className="market-intro">
         <h1>{t('title')}</h1>
       </header>
-      {wallet.isConnected && wallet.address ? (
+      {wallet.address ? (
         <ConnectedPortfolio
           key={wallet.address}
           account={wallet.address}
           deployment={deployment}
-          wrongChain={wallet.chainId !== walletChain.id}
+          wrongChain={wallet.wrongChain}
         />
       ) : (
         <section className="surface empty-state page-state portfolio-connect">
           <p>{t('connectHelp')}</p>
           <WalletButton />
+          {circle && (
+            <div className="portfolio-actions">
+              {([
+                ['claims', 'claim'],
+                ['badge', 'claimBadge'],
+                ['invites', 'generateInvite'],
+              ] as const).map(([section, label]) => (
+                <Button key={section} variant="outline" onClick={() => {
+                  setDestination(section);
+                  circle.openLogin();
+                }}>{t(label)}</Button>
+              ))}
+            </div>
+          )}
         </section>
       )}
     </div>
@@ -107,8 +135,9 @@ export function Portfolio({ deployment }: { deployment: PortfolioDeployment }) {
 
 export function InviteLanding({ code }: { code: string }) {
   const t = useTranslations('Portfolio');
-  const wallet = useAccount();
-  const wrongChain = wallet.isConnected && wallet.chainId !== walletChain.id;
+  const wallet = useUserWallet();
+  const wrongChain = wallet.wrongChain;
+  const circle = useCircleWallet();
   return (
     <div className="portfolio-page">
       <SaveInvitation code={code} />
@@ -117,7 +146,7 @@ export function InviteLanding({ code }: { code: string }) {
         <p>{t('inviteIntro')}</p>
       </header>
       {wrongChain && <WalletNetworkNotice />}
-      {wallet.isConnected && wallet.address ? (
+      {wallet.address ? (
         <Invites
           key={wallet.address}
           account={wallet.address}
@@ -127,7 +156,7 @@ export function InviteLanding({ code }: { code: string }) {
       ) : (
         <section className="surface empty-state page-state portfolio-connect">
           <p>{t('inviteConnect')}</p>
-          <WalletButton />
+          {circle ? <Button onClick={circle.openLogin}>{t('bindInvite')}</Button> : <WalletButton />}
         </section>
       )}
       <Link className="text-link" href="/portfolio">

@@ -39,7 +39,7 @@ it('先查版本与哈希，勾选后才签名并提交，已同意时直接继�
     purpose: 'terms_consent',
     ...official,
   });
-  expect(sign).toHaveBeenCalledWith('terms', 5042002);
+  expect(sign).toHaveBeenCalledWith('terms', 5042002, 'nonce');
   expect(post).toHaveBeenNthCalledWith(2, 'acceptTerms', {
     address,
     ...official,

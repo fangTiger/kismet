@@ -1,13 +1,13 @@
 ## Why
 
-合约与链下服务就绪后，普通用户仍需要一个能"一听就懂、点开就能用"的界面：浏览信息市场、用邮箱或钱包登录、按次买卖结果代币、查看持仓与领奖、领取测试网 XP 与早期测试者徽章；运营也需要可视化后台完成录题、判定与终裁准备。测试网验收指标（≥200 钱包、≥150 独立用户、新用户 60 秒内完成首笔交易、次周回访 ≥25%）都依赖这个前端。
+合约与链下服务就绪后，普通用户仍需要一个能"一听就懂、点开就能用"的界面：浏览信息市场、用 Circle PIN 钱包或外部钱包登录、按次买卖结果代币、查看持仓与领奖、领取测试网 XP 与早期测试者徽章；运营也需要可视化后台完成录题、判定与终裁准备。测试网验收指标（≥200 钱包、≥150 独立用户、新用户 60 秒内完成首笔交易、次周回访 ≥25%）都依赖这个前端。
 
 ## What Changes
 
 - 在 `apps/web` 中实现前端（Next.js 16 App Router，复用 `packages/kismet-sdk` 与 add-offchain-services 的读 API）：
   - 市场列表与详情（分类、热度、即将截止；各结果价格、价格曲线、奖池、规则、判定依据、争议窗口倒计时、终裁状态）。
   - 交易：按金额买入 / 按数量卖出，链上实时报价、滑点设置、限额提示、按需额度授权（不做无限授权）、交易状态与失败重试。
-  - 登录：不登录可浏览全部内容，点击交易时登录；**Circle 用户控制钱包（邮箱/社交，EOA）为主入口**，外部钱包（RainbowKit/wagmi，含 WalletConnect）为备选；开发前先完成 Circle 在 Arc 测试网的最小可行验证；确认界面保持开启；新用户注资引导（Circle 测试水龙头）。
+  - 登录：不登录可浏览全部内容，点击交易时登录；**Circle 用户控制钱包（PIN，EOA）为主入口**，外部钱包（RainbowKit/wagmi，含 WalletConnect）为备选；Preview 开放前完成 Circle 在 Arc 测试网的最小可行验证；确认界面保持开启；新用户注资引导（Circle 测试水龙头）。
   - 我的：持仓与估值、可领奖与一键领奖、成交历史、测试网 XP（按周）、邀请码、徽章领取。
   - 排行榜：按周与总计 XP。
   - 运营后台 `/admin`：白名单钱包登录；题库管理、开市状态、判定提交（含依据链接与二次确认）、Safe 终裁交易数据导出、告警与偿付面板。
@@ -30,5 +30,5 @@
 ## Impact
 
 - 代码：`apps/web` 前端页面、组件、钱包集成、i18n、`proxy.ts`、Playwright 测试。
-- 外部依赖：Circle Developer Console（User-Controlled Wallets 的 App ID 与 API Key，社交登录需配置 OAuth）、WalletConnect（Reown）projectId——**均需用户注册提供**。
+- 外部依赖：Circle Developer Console（User-Controlled Wallets 的 App ID 与 API Key，后续启用社交登录时配置 OAuth）、WalletConnect（Reown）projectId——**均需用户注册提供**。
 - 依赖 add-offchain-services 的读 API、后台 API、徽章签名 API 与 kismet-sdk；依赖 add-market-contracts 的合约与 ABI。

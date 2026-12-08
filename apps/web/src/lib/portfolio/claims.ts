@@ -41,6 +41,7 @@ export async function executeMarketClaim(
   plan: ClaimPlan,
   readAllowance: (tokenId: bigint) => Promise<bigint>,
   notify: (stage: TradeStage, approval?: ApprovalStep) => void,
+  onApproval?: (receipt: TradeReceipt) => void,
 ) {
   if (!plan.outcomes.length) return;
   const allowances = await Promise.all(
@@ -50,7 +51,7 @@ export async function executeMarketClaim(
     ({ balance }, index) => allowances[index]! < balance,
   );
   for (const [index, { tokenId, balance }] of needed.entries()) {
-    await executor.approveOutcome(
+    const receipt = await executor.approveOutcome(
       {
         ...request,
         key: `${request.key}/${tokenId}`,
@@ -60,6 +61,7 @@ export async function executeMarketClaim(
       },
       (stage) => notify(stage, [index + 1, needed.length]),
     );
+    onApproval?.(receipt);
   }
   return executor.claim(request, notify);
 }

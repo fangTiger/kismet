@@ -35,6 +35,7 @@ import { Button } from '../ui/button';
 import { Select } from '../ui/select';
 import { NonceRecoveryButton } from '../wallet/nonce-recovery-button';
 import { SwitchNetworkButton } from '../wallet/wallet-button';
+import { useCircleWallet } from '../wallet/circle-wallet';
 import { useTrade } from './use-trade';
 
 const desktopMedia = '(min-width: 800px)';
@@ -115,6 +116,7 @@ function TradeForm({
     issue === 'balance' ||
     issue === 'gas' ||
     funds?.gasBalance === 0n ||
+    funds?.balance === 0n ||
     (stage?.phase === 'failure' && ['balance', 'gas'].includes(stage.issue));
   const minimumBudget = state
     ? formatUsdc(minimumBuyBudget(state.limits.minBuy, state.feeBps), locale)
@@ -458,6 +460,7 @@ function ActiveTradePanel({
   );
   const [open, setOpen] = useState(false);
   const { openConnectModal, connectModalOpen } = useConnectModal();
+  const circle = useCircleWallet();
   const resumeDrawer = useRef(false);
   useEffect(() => {
     if (resumeDrawer.current && !connectModalOpen) {
@@ -467,6 +470,7 @@ function ActiveTradePanel({
   }, [connectModalOpen]);
 
   function connect() {
+    if (circle) { circle.openLogin(); return; }
     if (!openConnectModal) return;
     if (mobile) {
       resumeDrawer.current = true;
@@ -478,7 +482,7 @@ function ActiveTradePanel({
   const content = <TradeForm market={market} form={form} connect={connect} />;
   if (mobile)
     return (
-      <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Root open={open && !circle?.loginOpen && !circle?.sdkActive && !connectModalOpen} onOpenChange={setOpen}>
         <div className="mobile-trade-entry">
           <Dialog.Trigger asChild>
             <Button

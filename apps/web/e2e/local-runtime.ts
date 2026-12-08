@@ -83,6 +83,7 @@ export async function connectWallet(page: Page, address: string, locale: 'zh' | 
   const header = page.locator('header').first();
   const button = header.getByRole('button', { name: locale === 'zh' ? '连接钱包' : 'Connect wallet' });
   await button.click();
+  await page.getByRole('button', { name: locale === 'zh' ? '外部钱包' : 'External wallet' }).click();
   await page
     .getByRole('button', { name: 'Kismet E2E' })
     .or(page.getByRole('button', { name: /Browser Wallet|浏览器钱包/ }))

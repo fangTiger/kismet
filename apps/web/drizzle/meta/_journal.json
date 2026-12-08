@@ -22,6 +22,13 @@
       "when": 1796633498819,
       "tag": "0002_external_nonce",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796697643370,
+      "tag": "0003_circle_accounts",
+      "breakpoints": true
     }
   ]
 }

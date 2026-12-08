@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import { userWriteEndpoints, type UserWriteResponse } from 'kismet-api';
-import type { Address, Hex } from 'viem';
+import { keccak256, toBytes, type Address, type Hex } from 'viem';
 import type { z } from 'zod';
 import { ApiError, apiErrorResponse, contractJson } from '../api/http';
 import type { Database, DatabaseTransaction } from '../db/client';
@@ -213,11 +213,13 @@ export function createUserWriteHandlers(
       const nonce = randomBytes(16).toString('hex');
       const createdAt = now();
       const expiresAt = new Date(createdAt.getTime() + nonceLifetimeMs);
+      const message = authorizationMessage(controller, chainId, input, nonce, expiresAt);
       await db.transaction(async (tx) => {
         await tx.insert(nonces).values({
           nonce,
           chainId,
           purpose: purposeKey(controller, input),
+          messageHash: keccak256(toBytes(message)),
           address: input.address,
           createdAt,
           expiresAt,
@@ -228,13 +230,7 @@ export function createUserWriteHandlers(
         nonce,
         chainId,
         expiresAt: expiresAt.toISOString(),
-        message: authorizationMessage(
-          controller,
-          chainId,
-          input,
-          nonce,
-          expiresAt,
-        ),
+        message,
       };
     }),
 

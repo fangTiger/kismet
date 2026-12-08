@@ -8,6 +8,7 @@ import { useSwitchChain } from 'wagmi';
 import { walletChain } from '../../lib/wallet-config';
 import { tradeError } from '../../lib/trade/errors';
 import { Button } from '../ui/button';
+import { useCircleWallet } from './circle-wallet';
 
 export function SwitchNetworkButton({ className }: { className?: string }) {
   const t = useTranslations('Trade');
@@ -37,8 +38,18 @@ export function SwitchNetworkButton({ className }: { className?: string }) {
   );
 }
 
-export function WalletButton() {
+export function WalletButton({ externalOnly = false }: { externalOnly?: boolean } = {}) {
   const t = useTranslations('Nav');
+  const circle = useCircleWallet();
+  if (circle?.address && !externalOnly) {
+    const address = circle.address;
+    return (
+      <Button variant="outline" className="wallet-button" onClick={circle.openLogin}>
+        <Wallet aria-hidden="true" className="size-4" />
+        <span>{address.slice(0, 6)}…{address.slice(-4)}</span>
+      </Button>
+    );
+  }
   return (
     <ConnectButton.Custom>
       {({ account, chain, mounted, openAccountModal, openConnectModal }) => {
@@ -49,7 +60,7 @@ export function WalletButton() {
             variant="outline"
             className="wallet-button"
             disabled={!mounted}
-            onClick={account ? openAccountModal : openConnectModal}
+            onClick={account ? openAccountModal : !externalOnly && circle ? circle.openLogin : openConnectModal}
           >
             <Wallet aria-hidden="true" className="size-4" />
             <span>

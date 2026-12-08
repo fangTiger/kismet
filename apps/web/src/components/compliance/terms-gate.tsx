@@ -23,6 +23,7 @@ import {
 import { walletChain } from '../../lib/wallet-config';
 import type { OfficialTerms } from '../../server/users/terms';
 import { Button } from '../ui/button';
+import { useCircleWallet } from '../wallet/circle-wallet';
 
 const TermsContext = createContext<EnsureTermsConsent>(async () => {
   throw new TradeFailure('termsUnavailable');
@@ -40,6 +41,7 @@ export function TermsGate({
   children: ReactNode;
 }) {
   const config = useConfig();
+  const circle = useCircleWallet();
   const t = useTranslations('Compliance');
   const [open, setOpen] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -49,7 +51,9 @@ export function TermsGate({
   const ensure = useCallback(
     async (address: Address) => {
       if (!version || !contentHash) throw new TradeFailure('termsUnavailable');
+      const circleSigner = circle?.address && isAddressEqual(circle.address, address) ? circle : undefined;
       function checkWallet() {
+        if (circleSigner) return circleSigner.checkWallet(address);
         const wallet = getAccount(config);
         if (
           !wallet.isConnected ||
@@ -73,9 +77,10 @@ export function TermsGate({
               setChecked(false);
               setOpen(true);
             }),
-          sign: (message, chainId) => {
+          sign: (message, chainId, nonce) => {
             if (chainId !== walletChain.id)
               throw new TradeFailure('wrongChain');
+            if (circleSigner) return circleSigner.signMessage(address, message, nonce);
             const { connector } = getAccount(config);
             return signMessage(config, {
               account: address,
@@ -86,7 +91,7 @@ export function TermsGate({
         },
       );
     },
-    [config, version, contentHash],
+    [circle, config, version, contentHash],
   );
 
   useEffect(

@@ -2,7 +2,6 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import { useConfig } from 'wagmi';
 import type { Address, Hash } from 'viem';
 import {
   claimPayout,
@@ -16,8 +15,8 @@ import {
 import { postUser, UserApiError } from '../../lib/portfolio/user-api';
 import { TradeFailure, tradeError } from '../../lib/trade/errors';
 import type { TradeReceipt, TradeStage } from '../../lib/trade/executor';
-import { useTermsGate } from '../compliance/terms-gate';
-import { externalTradeExecutor } from '../../lib/trade/external';
+import { useCircleWallet } from '../wallet/circle-wallet';
+import { useUserTradeExecutor } from '../wallet/use-user-wallet';
 import { indexTradeReceipt } from '../../lib/trade/index-receipt';
 import {
   refreshIndexedMarket,
@@ -41,7 +40,10 @@ export function usePortfolioTransactions(
   account: Address,
   deployment: PortfolioDeployment,
 ) {
-  const executor = externalTradeExecutor(useConfig(), useTermsGate());
+  const executor = useUserTradeExecutor();
+  const circle = useCircleWallet();
+  const keys = useRef(new Map<Address, string>());
+  const badgeProof = useRef<{ badgeType: string; expiry: string; signature: `0x${string}` } | undefined>(undefined);
   const queryClient = useQueryClient();
   const locked = useRef(false);
   const minBlock = useRef(0n);
@@ -80,6 +82,11 @@ export function usePortfolioTransactions(
     try {
       await action();
     } catch (error) {
+      const issue = tradeError(error);
+      if (!['rejected', 'challengeExpired', 'network', 'receiptPending', 'circleSessionExpired', 'termsDeclined'].includes(issue)) {
+        keys.current.delete(target);
+        badgeProof.current = undefined;
+      }
       const code = error instanceof UserApiError ? error.code : undefined;
       if (code === 'badge_already_claimed' || code === 'badge_ineligible') {
         update(target, {
@@ -97,7 +104,7 @@ export function usePortfolioTransactions(
                 ...prior,
                 [target]: {
                   target,
-                  stage: { phase: 'failure', issue: tradeError(error) },
+                  stage: { phase: 'failure', issue },
                 },
               },
         );
@@ -113,16 +120,25 @@ export function usePortfolioTransactions(
       minBlock.current = receipt.blockNumber;
   }
 
+  function recordApproval(receipt: TradeReceipt) {
+    advanceBlock(receipt);
+    if (circle?.address)
+      void indexTradeReceipt(receipt.transactionHash, account)
+        .then(() => refreshUserQueries(queryClient, account)).catch(() => undefined);
+  }
+
   function record(
     target: Address,
     receipt: TradeReceipt,
     kind: 'claim' | 'claimBadge' | 'buy' | 'sell',
   ) {
+    keys.current.delete(target);
     if (kind === 'claim') {
       advanceBlock(receipt);
       update(target, { payout: claimPayout(receipt, target, account) });
     }
     if (kind === 'claimBadge') {
+      badgeProof.current = undefined;
       queryClient.setQueryData(
         ['portfolio-badge', account],
         (prior: object | undefined) =>
@@ -158,8 +174,12 @@ export function usePortfolioTransactions(
       .catch(() => update(target, { indexing: 'unavailable' }));
   }
 
-  const nextKey = (target: Address) =>
-    [account, target, 'portfolio', ++operationSequence].join('/');
+  function nextKey(target: Address) {
+    if (!circle?.address) return [account, target, 'portfolio', ++operationSequence].join('/');
+    const key = keys.current.get(target) ?? crypto.randomUUID();
+    keys.current.set(target, key);
+    return key;
+  }
 
   function claim(market: Address) {
     return run(market, async () => {
@@ -189,6 +209,7 @@ export function usePortfolioTransactions(
             position.blockNumber,
           ),
         observe(market),
+        circle?.address ? recordApproval : undefined,
       );
       if (receipt) record(market, receipt, 'claim');
     });
@@ -196,9 +217,12 @@ export function usePortfolioTransactions(
 
   function claimBadge(badge: Address) {
     return run(badge, async () => {
-      const { badgeType, expiry, signature } = await postUser('claimBadge', {
-        address: account,
-      });
+      const prior = circle?.address && badgeProof.current;
+      const fresh = prior && Number(prior.expiry) * 1000 > Date.now();
+      if (!fresh) keys.current.delete(badge);
+      const proof = fresh ? prior : await postUser('claimBadge', { address: account });
+      if (circle?.address) badgeProof.current = proof;
+      const { badgeType, expiry, signature } = proof;
       const receipt = await executor.claimBadge(
         {
           key: nextKey(badge),
@@ -221,8 +245,8 @@ export function usePortfolioTransactions(
     return run(target, async () => {
       const receipt = await executor.resume(account, observe(target));
       advanceBlock(receipt);
-      if (kind !== 'approveOutcome' && kind !== 'approveCollateral')
-        record(target, receipt, kind);
+      if (kind === 'approveOutcome' || kind === 'approveCollateral') recordApproval(receipt);
+      else record(target, receipt, kind);
     });
   }
 

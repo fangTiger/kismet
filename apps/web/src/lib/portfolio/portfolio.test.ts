@@ -151,7 +151,7 @@ describe('邀请签名', () => {
       sign,
       { post, waiting, sleep },
     );
-    expect(sign.mock.calls).toEqual([[message, 5042002]]);
+    expect(sign.mock.calls).toEqual([[message, 5042002, nonce]]);
     expect(waiting).toHaveBeenCalledTimes(1);
     expect(sleep).toHaveBeenCalledWith(1000);
     expect(submit.mock.calls).toEqual(

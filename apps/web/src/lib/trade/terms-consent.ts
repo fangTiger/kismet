@@ -19,7 +19,7 @@ export async function requireTermsConsent(
     read?: typeof readApi;
     post?: typeof postUser;
     confirm: () => Promise<boolean>;
-    sign: (message: string, chainId: number) => Promise<Hex>;
+    sign: (message: string, chainId: number, nonce: string) => Promise<Hex>;
     checkWallet: () => void;
   },
 ) {
@@ -40,7 +40,7 @@ export async function requireTermsConsent(
       ...official,
     });
     checkWallet();
-    const signature = await sign(message, chainId);
+    const signature = await sign(message, chainId, nonce);
     checkWallet();
     const saved = await post('acceptTerms', {
       address,

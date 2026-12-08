@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import type { Address } from 'viem';
-import { useAccount } from 'wagmi';
+import { useUserWallet } from '../wallet/use-user-wallet';
 import { readApi } from '../../lib/read-api';
 import { Select } from '../ui/select';
 import { QueryState } from './query-state';
@@ -13,10 +13,10 @@ const scopes = ['current', 'settled', 'total'] as const;
 type Scope = (typeof scopes)[number];
 
 export function Leaderboard() {
-  const wallet = useAccount();
+  const wallet = useUserWallet();
   return (
     <LeaderboardTable
-      viewer={wallet.isConnected ? wallet.address : undefined}
+      viewer={wallet.address}
     />
   );
 }

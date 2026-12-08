@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getDeploymentFromEnv } from 'kismet-sdk';
 import { cookies, headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { hasLocale, NextIntlClientProvider } from 'next-intl';
@@ -94,6 +95,8 @@ export default async function LocaleLayout({
         >
           <DataProvider>
             <WalletProvider
+              collateral={getDeploymentFromEnv().config.collateral}
+              circleSession={cookieStore.has('__Host-kismet-circle')}
               cookie={wagmiCookie && `wagmi.store=${wagmiCookie.value}`}
             >
               <TermsGate official={terms}>

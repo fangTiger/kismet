@@ -23,6 +23,7 @@ test('用 SIWE 登录并核对运营后台页面', async ({ page }) => {
   await page.goto('/zh/admin');
   const header = page.locator('header').first();
   await header.getByRole('button', { name: '连接钱包' }).click();
+  await page.getByRole('button', { name: '外部钱包' }).click();
   await page
     .getByRole('button', { name: 'Kismet E2E' })
     .or(page.getByRole('button', { name: /Browser Wallet|浏览器钱包/ }))

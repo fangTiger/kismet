@@ -8,6 +8,8 @@ import {
 import { useLocale } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { cookieToInitialState, WagmiProvider } from 'wagmi';
+import type { Address } from 'viem';
+import { CircleWalletProvider } from './circle-wallet';
 import { createWalletConfig } from '../../lib/wallet-config';
 
 const theme = {
@@ -20,9 +22,13 @@ const theme = {
 
 export function WalletProvider({
   cookie,
+  circleSession,
+  collateral,
   children,
 }: {
   cookie?: string;
+  circleSession?: boolean;
+  collateral?: Address;
   children: ReactNode;
 }) {
   const locale = useLocale();
@@ -42,7 +48,9 @@ export function WalletProvider({
         theme={theme}
         modalSize="compact"
       >
-        {children}
+        <CircleWalletProvider appId={process.env.NEXT_PUBLIC_CIRCLE_APP_ID} restore={Boolean(circleSession)} collateral={collateral}>
+          {children}
+        </CircleWalletProvider>
       </RainbowKitProvider>
     </WagmiProvider>
   );

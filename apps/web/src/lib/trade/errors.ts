@@ -46,6 +46,10 @@ export type TradeIssue =
   | 'previousNonceConsumed'
   | 'receiptPending'
   | 'busy'
+  | 'circleDenied'
+  | 'circleCancelled'
+  | 'challengeExpired'
+  | 'circleSessionExpired'
   | 'termsDeclined'
   | 'termsUnavailable';
 

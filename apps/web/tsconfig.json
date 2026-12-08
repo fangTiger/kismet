@@ -16,6 +16,7 @@
     "src/**/*.tsx",
     ".next/types/**/*.ts",
     "scripts/**/*.ts",
+    "scripts/circle-probe.mts",
     "test/**/*.ts",
     "e2e/**/*.ts",
     "playwright.config.ts",

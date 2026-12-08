@@ -49,7 +49,10 @@ Circle 不负责发送邮件，需要自备 SMTP 发信账号，在 Configurator
 |---|---|---|
 | `CIRCLE_API_KEY` | 服务端（敏感） | Standard API Key |
 | `NEXT_PUBLIC_CIRCLE_APP_ID` | 前端 | Configurator 中的 App ID |
+| `CIRCLE_FEE_STRATEGY` | 服务端 | `explicit`（默认）或 `level`（MEDIUM），以测试网上链实测选定 |
 | `NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID` | 前端 | 启用 Google 登录时配置 |
+
+PIN 首期的本机探针、浏览器手动规格与验证清单见 [Circle 钱包实测记录](./circle-wallet-findings.md)。
 
 参考：
 - [Create your first wallet with social logins](https://developers.circle.com/wallets/user-controlled/create-your-first-wallet-with-social-logins)

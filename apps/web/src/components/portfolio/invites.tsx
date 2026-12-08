@@ -12,6 +12,7 @@ import { TradeFailure, tradeError } from '../../lib/trade/errors';
 import { walletChain } from '../../lib/wallet-config';
 import { Button } from '../ui/button';
 import { QueryState } from './query-state';
+import { useCircleWallet } from '../wallet/circle-wallet';
 
 const storageKey = 'kismet-invitation';
 const errors = {
@@ -64,6 +65,7 @@ export function Invites({
   const trade = useTranslations('TradeErrors');
   const locale = useLocale();
   const config = useConfig();
+  const circle = useCircleWallet();
   const { signMessageAsync } = useSignMessage();
   const client = useQueryClient();
   const locked = useRef(false);
@@ -90,7 +92,12 @@ export function Invites({
     locked.current = true;
     setMessage(undefined);
     setProgress('signing');
+    const circleSigner = circle?.address && isAddressEqual(circle.address, account) ? circle : undefined;
     const checkWallet = () => {
+      if (circleSigner) {
+        circleSigner.checkWallet(account);
+        return;
+      }
       const wallet = getAccount(config);
       if (
         !wallet.isConnected ||
@@ -107,10 +114,11 @@ export function Invites({
         code
           ? { address: account, purpose: 'invite_bind', code }
           : { address: account, purpose: 'invite_code' },
-        (message, chainId) => {
-          const { connector } = checkWallet();
+        (message, chainId, nonce) => {
+          const wallet = checkWallet();
           if (chainId !== walletChain.id) throw new TradeFailure('wrongChain');
-          return signMessageAsync({ account, message, connector });
+          if (circleSigner) return circleSigner.signMessage(account, message, nonce);
+          return signMessageAsync({ account, message, connector: wallet?.connector });
         },
         { checkWallet, waiting: () => setProgress('lag') },
       );

@@ -1,7 +1,7 @@
-## 0. 前置验证（开发前完成）
+## 0. 前置验证（Preview 开放前完成）
 
-- [ ] 0.1 主持人：用户提供 Circle Developer Console 的 App ID、API Key（邮箱 OTP 需 SMTP 配置、社交登录需 OAuth client ID）与 WalletConnect/Reown projectId
-- [ ] 0.2 Circle 最小可行验证（wallet-access 规范第一条全部项目），写 `apps/web/docs/circle-wallet-findings.md`，结论报告主持人后再进入第 4 组
+- [ ] 0.1 主持人：用户提供 Circle Developer Console 的 App ID、API Key（后续启用邮箱 OTP 与社交登录时配置 SMTP 与 OAuth）与 WalletConnect/Reown projectId
+- [ ] 0.2 Circle 最小可行验证（wallet-access 规范第一条全部项目），写 `apps/web/docs/circle-wallet-findings.md`。本机探针与清单已就绪，真实 Circle 结果待主持人录入
 - [ ] 0.3 WalletConnect 移动钱包对 Arc 测试网自定义链（eip155:5042002）的实测记录
 
 ## 1. 前端基础
@@ -28,10 +28,11 @@
 
 ## 4. Circle 用户控制钱包（wallet-access）
 
-- [ ] 4.1 服务端路由：用户、deviceToken/userToken、钱包初始化（EOA、ARC-TESTNET）、合约执行挑战（白名单合约与方法、绑定会话钱包）
-- [ ] 4.2 前端 Web SDK：邮箱 OTP 与社交登录、挑战执行、异步状态轮询；统一执行器的 Circle 实现
-- [ ] 4.3 延迟登录与操作恢复；新用户注资引导
-- [ ] 4.4 测试：服务端路由集成测试；Preview 手动实测清单
+- [x] 4.1 服务端路由：PIN 用户、设备会话与恢复、userToken、钱包初始化（EOA、ARC-TESTNET）、合约执行挑战（白名单合约与方法、绑定会话钱包）
+- [x] 4.2 前端 Web SDK：PIN 初始化与恢复、挑战执行、异步状态轮询；统一执行器的 Circle 实现
+- [x] 4.3 延迟登录与操作恢复；新用户注资引导
+- [x] 4.4.1 本地测试覆盖 mock Circle HTTP、设备会话和恢复、挑战白名单、执行器状态、登录与恢复码确认。
+- [ ] 4.4.2 Preview 连接真实 Circle，按清单手动复核 PIN、注资、费用、签名与交易结果。
 
 ## 5. 我的、排行榜与徽章（portfolio-and-rewards）
 

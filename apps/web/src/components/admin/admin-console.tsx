@@ -173,7 +173,7 @@ export function AdminConsole({ section }: { section: Section }) {
               {t('refresh')}
             </Button>
           ) : !wallet.isConnected ? (
-            <WalletButton />
+            <WalletButton externalOnly />
           ) : wallet.chainId !== walletChain.id ? (
             <SwitchNetworkButton />
           ) : (
