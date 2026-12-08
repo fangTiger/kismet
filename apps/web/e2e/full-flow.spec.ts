@@ -4,11 +4,18 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect } from '@playwright/test';
 import { adminEndpoints, type ReadResponse } from 'kismet-api';
-import { ftControllerV2Abi, ftMarketV2Abi, kismetBadgeAbi } from 'kismet-sdk';
+import {
+  ftControllerV2Abi,
+  ftMarketV2Abi,
+  kismetAdaptorAbi,
+  kismetBadgeAbi,
+} from 'kismet-sdk';
 import {
   erc20Abi,
   isAddress,
   isHash,
+  keccak256,
+  stringToHex,
   parseEther,
   parseEventLogs,
   type Hash,
@@ -23,6 +30,7 @@ import {
   localChain,
   question,
   seedTitle,
+  signAdminSession,
   test,
   tick,
 } from './local-runtime';
@@ -464,4 +472,78 @@ test('从匿名浏览到交易、判定、Safe 终裁、领奖及徽章', async 
     expect(receipts.length).toBeGreaterThan(0);
     expect(receipts.every((href) => href?.endsWith(hash))).toBe(true);
   });
+});
+
+test('后台导入两道题目并由调度在链上开市', async ({ page }, info) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('kismet-market-tutorial', '1'),
+  );
+  const api = page.request;
+  await signAdminSession(api);
+  expect((await page.goto('/zh/admin'))?.status()).toBe(200);
+  await page.getByRole('button', { name: '批量建题', exact: true }).click();
+  const { rpc, deployment } = localChain();
+  const now = Math.max(
+    Number((await rpc.getBlock()).timestamp),
+    Math.ceil(Date.now() / 1000),
+  );
+  const stamp = (seconds: number) => new Date(seconds * 1_000).toISOString();
+  const rows = [1, 2].map((index) => ({
+    chainTitle: `E2E batch market ${index}`,
+    title: { zh: `批量开市题目 ${index}`, en: `E2E batch market ${index}` },
+    outcomes: [
+      { zh: '是', en: 'Yes' },
+      { zh: '否', en: 'No' },
+    ],
+    category: 'e2e-batch',
+    opensAt: stamp(now + 180 + index),
+    closesAt: stamp(now + 3600),
+    evidenceRequirements: '以本地夹具数据判定。',
+    otSeed: parseEther('3000').toString(),
+    maxSeedSpend: '20000000',
+  }));
+  await page.getByLabel('上传题目文件').setInputFiles({
+    name: 'test-batch.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(rows)),
+  });
+  await page.getByLabel('导入状态').selectOption('scheduled');
+  await page.getByRole('button', { name: '预检', exact: true }).click();
+  const submit = page.getByRole('button', { name: '确认写入整批' });
+  await expect(submit).toBeEnabled();
+  await submit.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: info.outputPath('batch-preflight.png'),
+    animations: 'disabled',
+  });
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/admin/questions/batch' &&
+      response.request().method() === 'POST',
+  );
+  await submit.click();
+  const response = await saved;
+  expect(response.status(), await response.text()).toBe(201);
+  const { items } = adminEndpoints.importQuestions.response.parse(
+    await response.json(),
+  );
+  expect(items.map(({ status }) => status)).toEqual(['scheduled', 'scheduled']);
+  await tick(api);
+
+  for (const item of items) {
+    const opened = await question(api, item.id);
+    expect(opened).toMatchObject({
+      status: 'opened',
+      market: expect.stringMatching(/^0x[\da-fA-F]{40}$/),
+      txHash: expect.stringMatching(/^0x[\da-fA-F]{64}$/),
+    });
+    expect(
+      await rpc.readContract({
+        address: deployment.addresses.adaptor,
+        abi: kismetAdaptorAbi,
+        functionName: 'titleUsed',
+        args: [keccak256(stringToHex(item.chainTitle))],
+      }),
+    ).toBe(true);
+  }
 });

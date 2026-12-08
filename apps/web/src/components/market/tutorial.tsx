@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, CircleHelp, Pause, Play, X } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { usePathname } from 'next/navigation';
 import { Dialog } from 'radix-ui';
 import {
   createContext,
@@ -18,6 +19,11 @@ import { readApi } from '../../lib/read-api';
 
 export const tutorialStorageKey = 'kismet-market-tutorial';
 const version = '1';
+
+/** 仅在首页与市场详情页首次访问时自动弹出教程，后台、条款等页面只允许手动打开。 */
+export function shouldAutoOpenTutorial(pathname: string | null) {
+  return /^\/(?:zh|en)(?:\/markets\/[^/]+)?\/?$/.test(pathname ?? '');
+}
 const TutorialContext = createContext<((trigger: HTMLElement) => void) | null>(
   null,
 );
@@ -143,14 +149,17 @@ export function TutorialProvider({ children }: { children: ReactNode }) {
   const returnFocus = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
+  const pathname = usePathname();
+
   useEffect(() => {
+    if (!shouldAutoOpenTutorial(pathname)) return;
     try {
       if (window.localStorage.getItem(tutorialStorageKey) !== version)
         setOpen(true);
     } catch {
       setOpen(true);
     }
-  }, []);
+  }, [pathname]);
 
   function openTutorial(trigger: HTMLElement) {
     returnFocus.current = trigger;

@@ -1,25 +1,69 @@
 'use client';
 
 import Image from 'next/image';
+import {
+  Bitcoin,
+  ChartNoAxesCombined,
+  Globe,
+  Landmark,
+  Palette,
+  Trophy,
+} from 'lucide-react';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { CSSProperties } from 'react';
 import type { MarketStatus } from '../../lib/market-data';
 import { Countdown, useMarketTime } from './clock';
 
-export function MarketIcon({ title, uri }: { title: string; uri: string }) {
+const categoryIcons = {
+  crypto: { icon: Bitcoin, hue: 34, end: '#743710' },
+  sports: { icon: Trophy, hue: 151, end: '#164a46' },
+  economy: { icon: Landmark, hue: 199, end: '#153667' },
+  finance: { icon: ChartNoAxesCombined, hue: 197, end: '#134862' },
+  culture: { icon: Palette, hue: 292, end: '#44215e' },
+  politics: { icon: Globe, hue: 237, end: '#26356c' },
+  tech: { icon: ChartNoAxesCombined, hue: 221, end: '#21366e' },
+  technology: { icon: ChartNoAxesCombined, hue: 221, end: '#21366e' },
+} as const;
+
+export function MarketIcon({
+  title,
+  uri,
+  category,
+}: {
+  title: string;
+  uri: string;
+  category?: string | null;
+}) {
   const [failed, setFailed] = useState<string>();
-  const hue = Array.from(title).reduce(
-    (hash, letter) => (hash * 31 + letter.codePointAt(0)!) % 360,
-    216,
-  );
+  const key = category?.toLowerCase();
+  const style =
+    key && Object.hasOwn(categoryIcons, key)
+      ? categoryIcons[key as keyof typeof categoryIcons]
+      : undefined;
+  const Icon = style?.icon;
+  const hue =
+    style?.hue ??
+    Array.from(title).reduce<number>(
+      (hash, letter) => (hash * 31 + letter.codePointAt(0)!) % 360,
+      216,
+    );
   return (
     <span
       className="market-icon"
-      style={{ '--market-hue': hue } as CSSProperties}
+      style={
+        {
+          '--market-hue': hue,
+          '--market-icon-end': style?.end,
+        } as CSSProperties
+      }
       aria-hidden="true"
     >
-      {Array.from(title.trim())[0]?.toUpperCase() || 'K'}
+      {Icon ? (
+        <Icon size={19} />
+      ) : (
+        Array.from(title.trim())[0]?.toUpperCase() || 'K'
+      )}
       {uri && failed !== uri && (
         <Image
           src={uri}

@@ -186,7 +186,7 @@ function TerminalHeader({ market }: { market: MarketDetails }) {
   return (
     <header className="surface terminal-header">
       <div className="terminal-title">
-        <MarketIcon title={title} uri={market.imageUri} />
+        <MarketIcon title={title} uri={market.imageUri} category={market.category} />
         <div>
           <h1>{title}</h1>
           <p>
@@ -266,7 +266,7 @@ function RelatedMarkets({
             return (
               <li key={item.market}>
                 <Link href={`/markets/${item.market}`}>
-                  <MarketIcon title={title} uri={item.imageUri} />
+                  <MarketIcon title={title} uri={item.imageUri} category={item.category} />
                   <span>{title}</span>
                   <ArrowUpRight size={14} aria-hidden="true" />
                 </Link>

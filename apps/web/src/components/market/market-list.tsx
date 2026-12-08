@@ -57,7 +57,7 @@ function MarketCard({ market }: { market: MarketSummary }) {
         aria-label={title}
       >
         <header className="market-card-heading">
-          <MarketIcon title={title} uri={market.imageUri} />
+          <MarketIcon title={title} uri={market.imageUri} category={market.category} />
           <h3>{title}</h3>
           {status !== 'trading' && <StatusBadge status={status} />}
         </header>
@@ -141,7 +141,7 @@ function OutcomeFeed({
             key={`${market.market}/${outcome.tokenId}`}
             className="surface outcome-feed-row"
           >
-            <MarketIcon title={title} uri={market.imageUri} />
+            <MarketIcon title={title} uri={market.imageUri} category={market.category} />
             <div className="outcome-feed-name">
               <strong>{name}</strong>
               <Link href={href}>{title}</Link>

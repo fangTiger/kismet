@@ -9,6 +9,12 @@ const defaultHosts = [
   'pbs.twimg.com',
 ];
 
+export const publicBlobHostname = '*.public.blob.vercel-storage.com';
+
+export function isPublicBlobHost(host: string) {
+  return /^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/.test(host);
+}
+
 export function marketImageHosts(config?: string): string[] {
   if (config === undefined) return defaultHosts.slice();
   return [
@@ -36,7 +42,7 @@ export function allowedMarketImage(
   hosts = marketImageHosts(),
 ): string | undefined {
   const url = httpsMarketImage(value);
-  if (url && hosts.includes(url.hostname)) return url.href;
+  if (url && (hosts.includes(url.hostname) || isPublicBlobHost(url.hostname))) return url.href;
 }
 
 export function chainMarketImage(

@@ -576,12 +576,13 @@ export async function listMarketOutcomes(
         market,
         title,
         titleTranslations,
+        category,
         imageUri,
         status,
         outcomes: items,
       } = summary(row, outcomes.get(row.market) ?? []);
       return items.map((outcome) => ({
-        market: { market, title, titleTranslations, imageUri, status },
+        market: { market, title, titleTranslations, category, imageUri, status },
         outcome,
       }));
     })

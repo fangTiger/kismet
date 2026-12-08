@@ -99,6 +99,51 @@ describe('XP 与系统状态', () => {
     await close?.();
   });
 
+  it('首周没有结算也按本周预估建立累计排名', async () => {
+    const engine = await import('../points/engine');
+    const original = engine.createPointsEngine;
+    const spy = vi
+      .spyOn(engine, 'createPointsEngine')
+      .mockImplementation((options) => ({
+        ...original(options),
+        estimateCurrentWeek: async (at) => ({
+          ...(await original(options).estimateCurrentWeek(at)),
+          results: new Map([
+            [owner, { xp: 70n, referralXp: 5n, volume: 0n, holdingScore: 0n }],
+          ]),
+        }),
+      }));
+    const empty = await createTestDb();
+    try {
+      const result = await getLeaderboard(
+        empty.db,
+        deployment,
+        { scope: 'total', viewer: owner },
+        now,
+      );
+      expect(result).toMatchObject({
+        settledWeeks: [],
+        distributedXp: '0',
+        currentWeekEstimatedXp: '75',
+        viewerEntry: { rank: 1, totalXp: '75', weekDelta: '75' },
+      });
+      const combined = await getLeaderboard(
+        db,
+        deployment,
+        { scope: 'total', viewer: owner },
+        now,
+      );
+      expect(combined).toMatchObject({
+        distributedXp: '38',
+        currentWeekEstimatedXp: '75',
+        viewerEntry: { rank: 1, totalXp: '98', weekDelta: '75' },
+      });
+    } finally {
+      spy.mockRestore();
+      await empty.close();
+    }
+  });
+
   it('返回最终周的规则版本、分项及累计 XP', async () => {
     const result = await getUserXp(
       db,

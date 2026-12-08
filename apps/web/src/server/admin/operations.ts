@@ -15,6 +15,10 @@ import { withAdmin } from './runtime';
 type Operations = Pick<
   ReturnType<typeof createArcOperations>,
   | 'listQuestions'
+  | 'listQuestionPage'
+  | 'previewQuestions'
+  | 'importQuestions'
+  | 'actOnQuestions'
   | 'getQuestion'
   | 'saveQuestion'
   | 'deleteQuestion'
@@ -31,7 +35,7 @@ async function readBody(request: Request) {
 
 export function createAdminOperationHandlers(
   protect: ReturnType<typeof createAdminAuth>['protect'],
-  loadOperations: (db: Database) => Operations,
+  loadOperations: (db: Database, deadline?: number) => Operations,
 ) {
   function execute(
     request: Request,
@@ -63,11 +67,68 @@ export function createAdminOperationHandlers(
       return execute(
         request,
         async ({ db }) => {
-          const items = await loadOperations(db).listQuestions();
-          return adminJson(adminEndpoints.questions.response, { items });
+          const search = new URL(request.url).searchParams;
+          const operations = loadOperations(db);
+          if (!search.size)
+            return adminJson(adminEndpoints.questions.response, {
+              items: await operations.listQuestions(),
+            });
+          const input = adminEndpoints.questions.query.safeParse(
+            Object.fromEntries(search),
+          );
+          if (!input.success) return adminError(400, '题库查询参数无效');
+          return adminJson(
+            adminEndpoints.questions.response,
+            await operations.listQuestionPage(input.data),
+          );
         },
         { readOnly: true },
       );
+    },
+
+    previewQuestions(request: Request) {
+      return execute(request, async ({ db }) => {
+        const endpoint = adminEndpoints.previewQuestions;
+        const input = endpoint.body.safeParse(await readBody(request));
+        if (!input.success) return adminError(400, '每批题目数量须为 1–50');
+        return adminJson(
+          endpoint.response,
+          await loadOperations(db, Date.now() + 25_000).previewQuestions(
+            input.data,
+          ),
+        );
+      });
+    },
+
+    importQuestions(request: Request) {
+      return execute(request, async ({ db, actor }) => {
+        const endpoint = adminEndpoints.importQuestions;
+        const input = endpoint.body.safeParse(await readBody(request));
+        if (!input.success) return adminError(400, '每批题目数量须为 1–50');
+        return adminJson(
+          endpoint.response,
+          await loadOperations(db, Date.now() + 25_000).importQuestions(
+            actor,
+            input.data,
+          ),
+          201,
+        );
+      });
+    },
+
+    actOnQuestions(request: Request) {
+      return execute(request, async ({ db, actor }) => {
+        const endpoint = adminEndpoints.actOnQuestions;
+        const input = endpoint.body.safeParse(await readBody(request));
+        if (!input.success) return adminError(400, '题目批量操作参数无效');
+        return adminJson(
+          endpoint.response,
+          await loadOperations(db, Date.now() + 25_000).actOnQuestions(
+            actor,
+            input.data,
+          ),
+        );
+      });
     },
 
     getQuestion(request: Request, id: string) {

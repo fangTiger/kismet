@@ -47,7 +47,7 @@ export async function GET(
         />
         <CardStat
           label={t('scope')}
-          value={scope === 'total' ? t('total') : t('weekly')}
+          value={scope === 'total' ? t('totalWithEstimate') : t('weekly')}
         />
       </>
     ),

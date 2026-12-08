@@ -386,7 +386,7 @@ export function XpLeaderboard({
               aria-pressed={scope === 'total'}
               onClick={() => setScope('total')}
             >
-              {t('total')}
+              {t('totalWithEstimate')}
             </button>
             <button
               type="button"
@@ -420,11 +420,24 @@ export function XpLeaderboard({
       </header>
       <dl className="xp-stats">
         <div>
-          <dt>{t('distributed')}</dt>
+          <dt>{t('totalWithEstimate')}</dt>
           <dd>
-            {summary ? number.format(BigInt(summary.distributedXp)) : '—'}{' '}
+            {summary
+              ? number.format(
+                  BigInt(summary.distributedXp) +
+                    BigInt(summary.currentWeekEstimatedXp),
+                )
+              : '—'}{' '}
             <small>XP</small>
           </dd>
+          {summary && (
+            <small>
+              {t('estimateBreakdown', {
+                settled: number.format(BigInt(summary.distributedXp)),
+                estimate: number.format(BigInt(summary.currentWeekEstimatedXp)),
+              })}
+            </small>
+          )}
         </div>
         <div>
           <dt>{t('ranked')}</dt>

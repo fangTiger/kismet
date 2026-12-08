@@ -24,6 +24,7 @@ const descriptions: Record<number, string> = {
   409: '索引水位不足或状态冲突',
   429: '请求过于频繁',
   451: '受限地区',
+  502: '上游服务暂时不可用',
   503: '服务暂时不可用',
 };
 
@@ -55,9 +56,33 @@ export function createOpenApiDocument(): ReturnType<
     errorSchema: z.ZodType,
     security?: Record<string, string[]>[],
   ) {
-    const { path, method, params, query, body, response, responseByStatus } =
-      endpoint;
+    const {
+      path,
+      method,
+      params,
+      query,
+      body,
+      binaryBody,
+      response,
+      responseByStatus,
+    } = endpoint;
     const json = (schema: z.ZodType) => ({ 'application/json': { schema } });
+    const requestBody = binaryBody
+      ? {
+          required: true,
+          description: binaryBody.description,
+          content: Object.fromEntries(
+            binaryBody.mediaTypes.map((mediaType) => [
+              mediaType,
+              {
+                schema: { type: 'string' as const, format: 'binary' },
+              },
+            ]),
+          ),
+        }
+      : body
+        ? { required: true, content: json(body) }
+        : undefined;
     const success = (endpoint.success ?? [200]).map(
       (status) =>
         [
@@ -89,7 +114,7 @@ export function createOpenApiDocument(): ReturnType<
       request: {
         params,
         query,
-        body: body ? { required: true, content: json(body) } : undefined,
+        body: requestBody,
       },
       responses: Object.fromEntries([...success, ...errors]),
     });

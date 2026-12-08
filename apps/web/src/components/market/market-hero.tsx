@@ -53,7 +53,7 @@ export function MarketHero({ featured }: { featured?: MarketSummary }) {
             {featured && title ? (
               <>
                 <div className="featured-title">
-                  <MarketIcon title={title} uri={featured.imageUri} />
+                  <MarketIcon title={title} uri={featured.imageUri} category={featured.category} />
                   <h2>{title}</h2>
                 </div>
                 <div className="featured-outcomes">

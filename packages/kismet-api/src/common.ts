@@ -6,6 +6,10 @@ export interface Endpoint {
   readonly params?: z.ZodObject;
   readonly query?: z.ZodObject;
   readonly body?: z.ZodType;
+  readonly binaryBody?: {
+    readonly mediaTypes: readonly string[];
+    readonly description: string;
+  };
   readonly response: z.ZodType;
   readonly success?: readonly number[];
   readonly responseByStatus?: Readonly<Record<number, z.ZodType>>;

@@ -74,6 +74,67 @@ const question = z.object({
 });
 const questionParams = z.object({ id: z.uuid() });
 
+export const QUESTION_BATCH_LIMIT = 50;
+const batchStatus = z.enum(['draft', 'scheduled']);
+const batchBody = z.object({
+  rows: z.array(z.unknown()).min(1).max(QUESTION_BATCH_LIMIT),
+  status: batchStatus.default('draft'),
+});
+const batchActions = z.object({
+  action: z.enum(['scheduled', 'draft', 'delete', 'copy']),
+  ids: z
+    .array(z.uuid())
+    .min(1)
+    .max(QUESTION_BATCH_LIMIT)
+    .refine((ids) => new Set(ids).size === ids.length),
+});
+const rowIssue = z.object({
+  code: z.enum([
+    'field',
+    'timeOrder',
+    'opensPast',
+    'imageHost',
+    'chainUnavailable',
+    'tick',
+    'batchDuplicate',
+    'bankDuplicate',
+    'chainDuplicate',
+    'rowBudget',
+  ]),
+  field: questionInputSchema.keyof().optional(),
+});
+const batchPreview = z.object({
+  rows: z.array(
+    z.object({
+      number: z.number(),
+      title: z.string(),
+      errors: z.array(rowIssue),
+      warnings: z.array(rowIssue),
+    }),
+  ),
+  totalSeedSpend: z.string().regex(/^(0|[1-9]\d{0,79})$/),
+  balance: uintString.nullable(),
+  warnings: z.array(z.enum(['budget', 'balanceUnavailable'])),
+  groups: z.array(z.array(z.number().int().positive())),
+});
+const queryDate = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value));
+const openSort = z.enum(['opensAsc', 'opensDesc', 'newest']);
+export const questionListQuery = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(50).default(25),
+    status: question.shape.status.optional(),
+    category: baseText(128).optional(),
+    opensFrom: queryDate.optional(),
+    opensTo: queryDate.optional(),
+    sort: openSort.default('newest'),
+  })
+  .refine(
+    ({ opensFrom, opensTo }) => !opensFrom || !opensTo || opensFrom <= opensTo,
+  );
+
 const resolveFields = {
   action: z.literal('resolve'),
   questionId: hashSchema,
@@ -228,7 +289,47 @@ export const adminEndpoints = {
   questions: {
     path: '/api/admin/questions',
     method: 'get',
+    query: questionListQuery,
+    response: z.object({
+      items: z.array(question),
+      total: z.number().int().nonnegative().optional(),
+      categories: z.array(z.string()).optional(),
+    }),
+  },
+  previewQuestions: {
+    path: '/api/admin/questions/preview',
+    method: 'post',
+    body: batchBody,
+    response: batchPreview,
+  },
+  importQuestions: {
+    path: '/api/admin/questions/batch',
+    method: 'post',
+    body: batchBody,
     response: z.object({ items: z.array(question) }),
+    success: [201],
+  },
+  actOnQuestions: {
+    path: '/api/admin/questions/actions',
+    method: 'post',
+    body: batchActions,
+    response: z.object({ ids: z.array(z.uuid()) }),
+  },
+  questionImageConfig: {
+    path: '/api/admin/questions/image',
+    method: 'get',
+    response: z.object({ enabled: z.boolean() }),
+  },
+  uploadQuestionImage: {
+    path: '/api/admin/questions/image',
+    method: 'post',
+    binaryBody: {
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp'],
+      description: '256×256 像素图片的原始字节，最多 1 MiB。',
+    },
+    response: z.object({ url: z.url() }),
+    success: [201],
+    errors: [400, 401, 403, 502, 503],
   },
   createQuestion: {
     path: '/api/admin/questions',

@@ -50,6 +50,7 @@ describe('后台运营接口', () => {
       chainId,
       tick: async () => 10000000000000000n,
       titleUsed,
+      seedBalance: async () => 3_000_000n,
       now: () => currentTime,
     });
     handlers = createAdminOperationHandlers(auth.protect, () => ({
@@ -168,5 +169,128 @@ describe('后台运营接口', () => {
         )
       ).status,
     ).toBe(400);
+  });
+  it('预检报告行级错误并分批，确认后原子写入及审计', async () => {
+    const first = { ...question, chainTitle: 'Batch first' };
+    const second = { ...question, chainTitle: 'Batch second' };
+    const body = { rows: [first, second], status: 'scheduled' };
+    const preview = await handlers.previewQuestions(
+      request('questions/preview', 'POST', {
+        ...body,
+        rows: [
+          first,
+          second,
+          {
+            ...second,
+            chainTitle: 'Batch invalid',
+            outcomes: [],
+            maxSeedSpend: '',
+          },
+        ],
+      }),
+    );
+    expect(await preview.json()).toMatchObject({
+      rows: [{ errors: [] }, { errors: [] }, { errors: expect.any(Array) }],
+      totalSeedSpend: '5000000',
+      balance: '3000000',
+      groups: [[1], [2]],
+    });
+    const highCap = ((1n << 256n) - 1n).toString();
+    const overBudget = await handlers.previewQuestions(
+      request('questions/preview', 'POST', {
+        rows: [
+          { ...first, maxSeedSpend: highCap },
+          { ...second, maxSeedSpend: highCap },
+        ],
+      }),
+    );
+    expect(await overBudget.json()).toMatchObject({
+      totalSeedSpend: (BigInt(highCap) * 2n).toString(),
+      groups: [],
+      warnings: ['budget'],
+      rows: [
+        { warnings: [{ code: 'rowBudget' }] },
+        { warnings: [{ code: 'rowBudget' }] },
+      ],
+    });
+    const route = 'questions/batch';
+    expect(
+      (
+        await handlers.importQuestions(
+          request(route, 'POST', {
+            ...body,
+            rows: [first, first],
+          }),
+        )
+      ).status,
+    ).toBe(409);
+    const response = await handlers.importQuestions(
+      request(route, 'POST', body),
+    );
+    expect(response.status).toBe(201);
+    const { items } = await response.json();
+    expect(items.map((item: { status: string }) => item.status)).toEqual([
+      'scheduled',
+      'scheduled',
+    ]);
+    const ids = items.map((item: { id: string }) => item.id);
+    const url = 'questions/actions';
+    expect(
+      (
+        await handlers.actOnQuestions(
+          request(url, 'POST', { action: 'delete', ids }),
+        )
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await handlers.actOnQuestions(
+          request(url, 'POST', { action: 'draft', ids }),
+        )
+      ).status,
+    ).toBe(200);
+    const partial = await handlers.actOnQuestions(
+      request(url, 'POST', {
+        action: 'delete',
+        ids: [ids[0], 'ccfa3e25-5c3b-4aa2-a6cf-091a8d43da4b'],
+      }),
+    );
+    expect(partial.status).toBe(409);
+    expect(
+      (await handlers.getQuestion(request(`questions/${ids[0]}`), ids[0]))
+        .status,
+    ).toBe(200);
+    const copied = await handlers.actOnQuestions(
+      request(url, 'POST', { action: 'copy', ids }),
+    );
+    expect(await copied.json()).toMatchObject({
+      ids: [expect.any(String), expect.any(String)],
+    });
+    const filtered = await handlers.listQuestions(
+      request(
+        'questions?status=draft&category=transport&page=2&pageSize=2&sort=opensAsc',
+      ),
+    );
+    expect(await filtered.json()).toMatchObject({
+      total: 4,
+      items: [{ status: 'draft' }, { status: 'draft' }],
+    });
+    expect(
+      (
+        await handlers.actOnQuestions(
+          request(url, 'POST', { action: 'delete', ids }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await fixture.db.select().from(auditLog))
+        .filter(({ action }) => action.startsWith('question.batch.'))
+        .map(({ action }) => action),
+    ).toEqual([
+      'question.batch.create',
+      'question.batch.draft',
+      'question.batch.copy',
+      'question.batch.delete',
+    ]);
   });
 });

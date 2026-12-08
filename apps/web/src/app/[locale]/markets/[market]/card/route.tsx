@@ -46,7 +46,7 @@ export async function GET(
   return socialCard({
     label: t('title'),
     title: marketTitle(details, locale).slice(0, 150),
-    footer: `${share('marketNotice')}${first ? ` · ${outcomeName(first, locale).slice(0, 30)}` : ''}`,
+    footer: `${share('marketNotice')}${first ? ` · ${share('primaryOutcome', { outcome: outcomeName(first, locale).slice(0, 30) })}` : ''}`,
     children: (
       <>
         <CardStat

@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { expect, type Locator } from '@playwright/test';
+import type { ReadResponse } from 'kismet-api';
 import {
   calMarginalPrice,
   powerCurveParams,
@@ -9,6 +10,7 @@ import { Pool } from 'pg';
 import { injectWallet } from './injected-wallet';
 import {
   connectWallet,
+  json,
   localChain,
   screenshotTitle,
   signAdminSession,
@@ -393,7 +395,16 @@ for (const locale of ['zh', 'en'] as const) {
       page.getByRole('heading', { name: heading, exact: true }),
     ).toBeVisible();
     const rules = locale === 'zh' ? '怎么赚 XP' : 'How to earn XP';
-    await expect(page.locator('.xp-spotlight-value')).toContainText('14,220');
+    const estimate = await json<ReadResponse<'leaderboard'>>(
+      await page.request.get(`/api/leaderboard?scope=week&viewer=${address}`),
+    );
+    const cumulative = new Intl.NumberFormat(locale).format(
+      14_220n + BigInt(estimate.viewerEntry?.totalXp ?? '0'),
+    );
+    await expect(page.locator('.xp-spotlight-value')).toContainText(cumulative);
+    await expect(page.locator('.xp-stats')).toContainText(
+      locale === 'zh' ? '含本周预估' : 'includes this week’s estimate',
+    );
     await page.screenshot({
       path: info.outputPath('xp-leaderboard.png'),
       animations: 'disabled',
@@ -414,6 +425,7 @@ for (const locale of ['zh', 'en'] as const) {
     const week = page.getByRole('combobox', {
       name: locale === 'zh' ? '选择 UTC 周' : 'Select UTC week',
     });
+    await expect(week).toHaveValue('');
     await week.selectOption(exampleXpWeek.slice(0, 10));
     await expect(page.locator('.xp-spotlight-value')).toContainText('14,220');
     await page.getByRole('button', { name: rules }).click();

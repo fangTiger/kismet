@@ -191,7 +191,7 @@ export async function getLeaderboard(
     .where(settledScope)
     .orderBy(desc(xpWeekSnapshots.weekStart));
 
-  const [snapshots, amounts, previous, estimate, ranked] = await Promise.all([
+  const [snapshots, amounts, previous, estimate] = await Promise.all([
     snapshotsRequest,
     db
       .select({
@@ -203,18 +203,7 @@ export async function getLeaderboard(
       .select({ address: xpWeekResults.address, total: total.mapWith(BigInt) })
       .from(xpWeekResults)
       .where(and(byChain, eq(xpWeekResults.weekStart, prior))),
-    scope === 'total' || estimated
-      ? createPointsEngine({ db, deployment }).estimateCurrentWeek(now)
-      : null,
-    estimated
-      ? null
-      : readSettledRanks(
-          db,
-          chainId,
-          scope === 'week' ? selected : undefined,
-          viewer,
-          shareId,
-        ),
+    createPointsEngine({ db, deployment }).estimateCurrentWeek(now),
   ]);
   const settled = snapshots.find(({ weekStart }) => asWeek(weekStart) === week);
   if (scope === 'week' && !estimated && !settled) missingWeek();
@@ -225,14 +214,23 @@ export async function getLeaderboard(
   const previousXp = new Map(
     previous.map(({ address, total }) => [address, total]),
   );
-  const positions =
-    ranked ?? rankEstimate(estimate?.results ?? new Map(), chainId, wanted);
+  const results = estimate.results;
+  const positions = estimated
+    ? rankEstimate(results, chainId, wanted)
+    : await readSettledRanks(
+        db,
+        chainId,
+        scope === 'week' ? selected : undefined,
+        viewer,
+        shareId,
+        scope === 'total' ? results : undefined,
+      );
   const entries = positions.rows.map((row) => {
     const { address, rank, xp, referralXp } = row;
     const score = pointsTotal(row);
     const weekXp =
       scope === 'total'
-        ? pointsTotal(estimate?.results.get(address) ?? emptyPoints)
+        ? pointsTotal(results.get(address) ?? emptyPoints)
         : score;
     const previousWeekDelta = comparisonAvailable
       ? (weekXp - (previousXp.get(address) ?? 0n)).toString()
@@ -260,6 +258,9 @@ export async function getLeaderboard(
     notice: XP_RULE_NOTICE,
     currentWeek: current,
     distributedXp: (amounts[0]?.distributed ?? 0n).toString(),
+    currentWeekEstimatedXp: [...results.values()]
+      .reduce((sum, row) => sum + pointsTotal(row), 0n)
+      .toString(),
     rankedTraders: positions.count,
     lastSettledAt:
       snapshots
@@ -281,33 +282,51 @@ async function readSettledRanks(
   week?: Date,
   viewer?: Address,
   shareId?: string,
+  estimate?: ReadonlyMap<Address, Pick<Points, 'xp' | 'referralXp'>>,
 ) {
-  const total = sql`sum(${xpWeekResults.xp} + ${xpWeekResults.referralXp})`;
+  const projected = estimate?.size
+    ? sql`
+    union all
+    select address, xp, referral_xp from jsonb_to_recordset(${JSON.stringify(
+      Array.from(estimate, ([address, { xp, referralXp }]) => ({
+        address,
+        xp: xp.toString(),
+        referral_xp: referralXp.toString(),
+      })),
+    )}::jsonb) as estimate(address text, xp numeric, referral_xp numeric)
+  `
+    : sql``;
+  const sources = db.$with('xp_sources').as(
+    db.select({
+      address: sql<Address>`address`.as('address'),
+      xp: sql<bigint>`xp`.as('xp'),
+      referralXp: sql<bigint>`referral_xp`.as('referral_xp'),
+    }).from(sql`(
+      select address, xp, referral_xp from ${xpWeekResults}
+      where ${and(eq(xpWeekResults.chainId, chainId), week ? eq(xpWeekResults.weekStart, week) : undefined)}
+      ${projected}
+    ) as scores`),
+  );
+  const total = sql`sum(${sources.xp} + ${sources.referralXp})`;
   const ranked = db.$with('xp_ranked').as(
     db
       .select({
-        address: xpWeekResults.address,
-        xp: sql<bigint>`sum(${xpWeekResults.xp})`.mapWith(BigInt).as('xp'),
-        referralXp: sql<bigint>`sum(${xpWeekResults.referralXp})`
+        address: sources.address,
+        xp: sql<bigint>`sum(${sources.xp})`.mapWith(BigInt).as('xp'),
+        referralXp: sql<bigint>`sum(${sources.referralXp})`
           .mapWith(BigInt)
           .as('referral_xp'),
-        rank: sql<number>`row_number() over (order by ${total} desc, ${xpWeekResults.address} asc)`
+        rank: sql<number>`row_number() over (order by ${total} desc, ${sources.address} asc)`
           .mapWith(Number)
           .as('rank'),
         count: sql<number>`count(*) over ()`.mapWith(Number).as('total_ranks'),
       })
-      .from(xpWeekResults)
-      .where(
-        and(
-          eq(xpWeekResults.chainId, chainId),
-          week ? eq(xpWeekResults.weekStart, week) : undefined,
-        ),
-      )
-      .groupBy(xpWeekResults.address)
+      .from(sources)
+      .groupBy(sources.address)
       .having(sql`${total} > 0`),
   );
   const rows = await db
-    .with(ranked)
+    .with(sources, ranked)
     .select()
     .from(ranked)
     .where(

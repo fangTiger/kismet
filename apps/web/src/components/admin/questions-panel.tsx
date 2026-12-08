@@ -2,10 +2,14 @@
 
 import { useLocale, useTranslations } from 'next-intl';
 import { useRef, useState, type FormEvent } from 'react';
-import { questionInputSchema } from 'kismet-api';
+import { QUESTION_BATCH_LIMIT, questionInputSchema } from 'kismet-api';
 import { OT_DECIMALS, USDC_DECIMALS } from 'kismet-sdk';
 import { formatUnits, parseUnits } from 'viem';
 import { Button } from '../ui/button';
+import { QuestionBatchPanel } from './question-batch-panel';
+import { QuestionImageInput } from './question-image-input';
+import { QuestionPreview } from './question-preview';
+import { QuestionTemplateForm } from './question-template-form';
 import { localInput, utcInput } from './question-time';
 import { adminApi, type AdminInput, type AdminResult } from './api';
 import {
@@ -65,18 +69,23 @@ function createDraft(question?: Question): Draft {
 
 function QuestionEditor({
   question,
+  actor,
+  openBatch,
   done,
 }: {
   question?: Question;
+  actor: string;
+  openBatch: (rows: Draft[]) => void;
   done: () => void;
 }) {
   const t = useTranslations('Admin');
-  const locale = useLocale();
   const [draft, setDraft] = useState(() => createDraft(question));
   const [invalid, setInvalid] = useState<Field[]>([]);
   const [preview, setPreview] = useState(false);
   const [error, setError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [showTemplate, setShowTemplate] = useState(false);
   const lock = useRef(false);
 
   function change<K extends Field>(field: K, value: Draft[K]) {
@@ -84,17 +93,21 @@ function QuestionEditor({
     setInvalid((prior) => prior.filter((entry) => entry !== field));
   }
 
+  function payload(value: Draft) {
+    return {
+      ...value,
+      opensAt: utcInput(value.opensAt, question?.opensAt),
+      closesAt: utcInput(value.closesAt, question?.closesAt),
+      otSeed: units(value.otSeed, OT_DECIMALS),
+      maxSeedSpend: units(value.maxSeedSpend, USDC_DECIMALS),
+    };
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (lock.current) return;
+    if (lock.current || uploading) return;
     setError(undefined);
-    const body = {
-      ...draft,
-      opensAt: utcInput(draft.opensAt, question?.opensAt),
-      closesAt: utcInput(draft.closesAt, question?.closesAt),
-      otSeed: units(draft.otSeed, OT_DECIMALS),
-      maxSeedSpend: units(draft.maxSeedSpend, USDC_DECIMALS),
-    };
+    const body = payload(draft);
     const result = questionInputSchema.safeParse(body);
     if (!result.success) {
       setInvalid([
@@ -156,10 +169,45 @@ function QuestionEditor({
 
   return (
     <form onSubmit={save} className="admin-editor" noValidate>
+      {!question && (
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            aria-expanded={showTemplate}
+            onClick={() => setShowTemplate(!showTemplate)}
+          >
+            {t('templates.label')}
+          </Button>
+        </div>
+      )}
+      {!question && showTemplate && (
+        <QuestionTemplateForm
+          apply={(content) => {
+            setDraft((prior) => ({ ...prior, ...content }));
+            setInvalid([]);
+            setPreview(true);
+            setShowTemplate(false);
+          }}
+          buildRow={(content, date) => {
+            const body = payload({ ...draft, ...content });
+            return {
+              ...body,
+              closesAt: body.closesAt || (date ? `${date}T23:59:59Z` : ''),
+            };
+          }}
+          openBatch={openBatch}
+        />
+      )}
       <fieldset disabled={saving} className="admin-form-grid">
         {textField('chainTitle')}
         {textField('category')}
         {textField('imageUri')}
+        <QuestionImageInput
+          actor={actor}
+          onChange={(uri) => change('imageUri', uri)}
+          onBusy={setUploading}
+        />
         {locales.map((lang) => (
           <label key={lang} className="admin-field">
             {t(lang === 'zh' ? 'titleZh' : 'titleEn')}
@@ -262,24 +310,7 @@ function QuestionEditor({
         </ul>
       )}
       <AdminError error={error} />
-      {preview && (
-        <article className="surface market-card admin-question-preview">
-          <p className="small-copy">{draft.category || t('category')}</p>
-          <h3 className="card-title">
-            {draft.title[locale] || draft.chainTitle || t('previewQuestion')}
-          </h3>
-          <ul>
-            {draft.outcomes.map((outcome, index) => (
-              <li key={index}>
-                {outcome[locale] || t('unnamedOutcome', { index: index + 1 })}
-              </li>
-            ))}
-          </ul>
-          {draft.evidenceRequirements && (
-            <p className="small-copy">{draft.evidenceRequirements}</p>
-          )}
-        </article>
-      )}
+      {preview && <QuestionPreview {...draft} />}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -289,7 +320,7 @@ function QuestionEditor({
         >
           {t('previewQuestion')}
         </Button>
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving || uploading}>
           {t(saving ? 'loading' : 'save')}
         </Button>
         <Button type="button" variant="ghost" disabled={saving} onClick={done}>
@@ -300,20 +331,85 @@ function QuestionEditor({
   );
 }
 
+const statuses = ['draft', 'scheduled', 'opened', 'failed'] as const;
+const pageSize = 25;
+type Action = AdminInput<'actOnQuestions'>['action'];
+const actions: Action[] = ['scheduled', 'draft', 'delete', 'copy'];
+
 export function QuestionsPanel({ actor }: { actor: string }) {
   const t = useTranslations('Admin');
   const locale = useLocale();
   const [editor, setEditor] = useState<Question | 'new'>();
-  const [filter, setFilter] = useState<Question['status'] | ''>('');
+  const [batch, setBatch] = useState<Draft[]>();
+  const [filters, setFilters] = useState({
+    status: '',
+    category: '',
+    opensFrom: '',
+    opensTo: '',
+    sort: 'newest',
+  });
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [action, setAction] = useState<Action>('scheduled');
+  const [confirm, setConfirm] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [feedback, setFeedback] = useState(0);
+  const [error, setError] = useState<unknown>();
+  const params = Object.fromEntries(
+    Object.entries({
+      ...filters,
+      opensFrom: utcInput(filters.opensFrom),
+      opensTo: utcInput(filters.opensTo),
+      page: String(page),
+      pageSize: String(pageSize),
+    }).filter(([, value]) => value),
+  );
   const query = useAdminQuery(
-    ['questions', actor],
-    () => adminApi('questions'),
+    ['questions', actor, params],
+    () => adminApi('questions', { query: params }),
     15_000,
   );
-  const items = query.data?.items.filter(
-    ({ status }) => !filter || filter === status,
-  );
-  const statuses = ['draft', 'scheduled', 'opened', 'failed'] as const;
+  const items = query.data?.items ?? [];
+  const pages = Math.max(1, Math.ceil((query.data?.total ?? 0) / pageSize));
+  const pageIds = items.map(({ id }) => id);
+  const allSelected =
+    pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+  const pageSelectionFits =
+    new Set([...selected, ...pageIds]).size <= QUESTION_BATCH_LIMIT;
+
+  function filter(name: keyof typeof filters, value: string) {
+    setFilters({ ...filters, [name]: value });
+    setPage(1);
+    setSelected([]);
+    setConfirm(false);
+  }
+
+  function openBatch(rows: Draft[]) {
+    setBatch(rows);
+  }
+
+  async function applyAction() {
+    setWorking(true);
+    setError(undefined);
+    setFeedback(0);
+    try {
+      const result = await adminApi('actOnQuestions', {
+        body: { action, ids: selected },
+      });
+      setSelected([]);
+      setConfirm(false);
+      setFeedback(result.ids.length);
+      if (page > 1) setPage(1);
+      else void query.refetch();
+    } catch (cause) {
+      setError(cause);
+      setConfirm(false);
+      void query.refetch();
+    } finally {
+      setWorking(false);
+    }
+  }
+
   return (
     <>
       <AdminSection
@@ -324,33 +420,180 @@ export function QuestionsPanel({ actor }: { actor: string }) {
               busy={query.isFetching}
               reload={() => void query.refetch()}
             />
-            <Button onClick={() => setEditor('new')}>{t('newQuestion')}</Button>
+            <Button
+              variant="outline"
+              onClick={() => (batch ? setBatch(undefined) : openBatch([]))}
+            >
+              {t('batch.title')}
+            </Button>
+            <Button
+              onClick={() => {
+                setBatch(undefined);
+                setEditor('new');
+              }}
+            >
+              {t('newQuestion')}
+            </Button>
           </div>
         }
       >
-        <label className="admin-field admin-filter">
-          {t('status')}
-          <select
-            value={filter}
-            onChange={(event) => setFilter(event.target.value as typeof filter)}
+        <div className="admin-form-grid">
+          <label className="admin-field">
+            {t('status')}
+            <select
+              value={filters.status}
+              onChange={(event) => filter('status', event.target.value)}
+            >
+              <option value="">{t('allStatuses')}</option>
+              {statuses.map((status) => (
+                <option key={status} value={status}>
+                  {t(status)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-field">
+            {t('category')}
+            <select
+              value={filters.category}
+              onChange={(event) => filter('category', event.target.value)}
+            >
+              <option value="">{t('batch.allCategories')}</option>
+              {[
+                ...new Set(
+                  [...(query.data?.categories ?? []), filters.category].filter(
+                    Boolean,
+                  ),
+                ),
+              ].map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="admin-field">
+            {t('batch.openFrom')}
+            <input
+              type="datetime-local"
+              step={1}
+              value={filters.opensFrom}
+              onChange={(event) => filter('opensFrom', event.target.value)}
+            />
+          </label>
+          <label className="admin-field">
+            {t('batch.openTo')}
+            <input
+              type="datetime-local"
+              step={1}
+              value={filters.opensTo}
+              onChange={(event) => filter('opensTo', event.target.value)}
+            />
+          </label>
+          <label className="admin-field">
+            {t('batch.sort')}
+            <select
+              value={filters.sort}
+              onChange={(event) => filter('sort', event.target.value)}
+            >
+              {(['newest', 'opensAsc', 'opensDesc'] as const).map((sort) => (
+                <option value={sort} key={sort}>
+                  {t(`batch.${sort}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {selected.length > 0 && (
+          <div className="flex flex-wrap items-end gap-2">
+            <span>{t('batch.selected', { count: selected.length })}</span>
+            <label className="admin-field">
+              {t('batch.action')}
+              <select
+                value={action}
+                disabled={working || confirm}
+                onChange={(event) => setAction(event.target.value as Action)}
+              >
+                {actions.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`batch.actions.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              disabled={working || confirm}
+              onClick={() => setConfirm(true)}
+            >
+              {t('batch.reviewAction')}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={working}
+              onClick={() => {
+                setSelected([]);
+                setConfirm(false);
+              }}
+            >
+              {t('batch.clearSelection')}
+            </Button>
+          </div>
+        )}
+        {confirm && (
+          <div
+            className="flex flex-wrap items-end gap-2"
+            role="group"
+            aria-label={t('batch.reviewAction')}
           >
-            <option value="">{t('allStatuses')}</option>
-            {statuses.map((status) => (
-              <option key={status} value={status}>
-                {t(status)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <AdminError error={query.error} />
+            <span>
+              {t('batch.actionConfirmation', {
+                action: t(`batch.actions.${action}`),
+                count: selected.length,
+              })}
+            </span>
+            <Button disabled={working} onClick={() => void applyAction()}>
+              {t('batch.confirmAction')}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={working}
+              onClick={() => setConfirm(false)}
+            >
+              {t('cancel')}
+            </Button>
+          </div>
+        )}
+        {feedback > 0 && (
+          <p role="status">{t('batch.actionDone', { count: feedback })}</p>
+        )}
+        <AdminError error={error ?? query.error} />
         {query.isPending && <AdminLoading />}
-        {items?.length === 0 && <p>{t('emptyQuestions')}</p>}
-        {Boolean(items?.length) && (
+        {query.data && !items.length && <p>{t('emptyQuestions')}</p>}
+        {items.length > 0 && (
           <div className="admin-table-wrap">
-            <table className="admin-table">
+            <table className="admin-table admin-question-bank">
               <thead>
                 <tr>
-                  <th>{t('question')}</th>
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label={t('batch.selectPage')}
+                      checked={allSelected}
+                      disabled={
+                        working ||
+                        confirm ||
+                        (!allSelected && !pageSelectionFits)
+                      }
+                      onChange={() =>
+                        setSelected(
+                          allSelected
+                            ? selected.filter((id) => !pageIds.includes(id))
+                            : [...new Set([...selected, ...pageIds])],
+                        )
+                      }
+                    />
+                  </th>
+                  <th className="admin-question-title">{t('question')}</th>
                   <th>{t('status')}</th>
                   <th>{t('opensAt')}</th>
                   <th>{t('market')}</th>
@@ -359,29 +602,69 @@ export function QuestionsPanel({ actor }: { actor: string }) {
                 </tr>
               </thead>
               <tbody>
-                {items?.map((question) => (
+                {items.map((question) => (
                   <tr key={question.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={t('batch.selectQuestion', {
+                          title: question.title[locale],
+                        })}
+                        checked={selected.includes(question.id)}
+                        disabled={
+                          working ||
+                          confirm ||
+                          (selected.length >= QUESTION_BATCH_LIMIT &&
+                            !selected.includes(question.id))
+                        }
+                        onChange={({ target }) =>
+                          setSelected(
+                            target.checked
+                              ? [...selected, question.id]
+                              : selected.filter((id) => id !== question.id),
+                          )
+                        }
+                      />
+                    </td>
                     <th scope="row">
                       {question.title[locale]}
                       <small>{question.category}</small>
                     </th>
-                    <td>{t(question.status)}</td>
+                    <td className="admin-question-status">
+                      {t(question.status)}
+                    </td>
                     <td>
-                      <time dateTime={question.opensAt}>
+                      <time
+                        className="admin-question-opening"
+                        dateTime={question.opensAt}
+                      >
                         {question.opensAt}
                       </time>
                     </td>
                     <td>
-                      <code>{question.market ?? '—'}</code>
+                      <code
+                        className="admin-question-hash"
+                        title={question.market ?? undefined}
+                      >
+                        {question.market ?? '—'}
+                      </code>
                     </td>
                     <td>
-                      <code>{question.txHash ?? '—'}</code>
+                      <code
+                        className="admin-question-hash"
+                        title={question.txHash ?? undefined}
+                      >
+                        {question.txHash ?? '—'}
+                      </code>
                     </td>
                     <td>
                       {question.status !== 'opened' && (
                         <Button
                           variant="outline"
-                          onClick={() => setEditor(question)}
+                          onClick={() => {
+                            setBatch(undefined);
+                            setEditor(question);
+                          }}
                         >
                           {t('edit')}
                         </Button>
@@ -393,18 +676,55 @@ export function QuestionsPanel({ actor }: { actor: string }) {
             </table>
           </div>
         )}
+        {(pages > 1 || page > 1) && (
+          <div
+            className="flex flex-wrap items-end gap-2"
+            aria-label={t('batch.pagination')}
+          >
+            <Button
+              variant="outline"
+              disabled={page <= 1 || query.isPending}
+              onClick={() => setPage((prior) => prior - 1)}
+            >
+              {t('batch.previous')}
+            </Button>
+            <span>
+              {t('batch.page', { page, pages, total: query.data?.total ?? 0 })}
+            </span>
+            <Button
+              variant="outline"
+              disabled={page >= pages || query.isPending}
+              onClick={() => setPage((prior) => prior + 1)}
+            >
+              {t('batch.next')}
+            </Button>
+          </div>
+        )}
       </AdminSection>
       {editor && (
-        <AdminSection
-          title={t(editor === 'new' ? 'newQuestion' : 'editQuestion')}
-        >
-          <QuestionEditor
-            key={editor === 'new' ? 'new' : editor.id}
-            question={editor === 'new' ? undefined : editor}
-            done={() => {
-              setEditor(undefined);
-              void query.refetch();
-            }}
+        <div hidden={Boolean(batch)}>
+          <AdminSection
+            title={t(editor === 'new' ? 'newQuestion' : 'editQuestion')}
+          >
+            <QuestionEditor
+              key={editor === 'new' ? 'new' : editor.id}
+              actor={actor}
+              question={editor === 'new' ? undefined : editor}
+              openBatch={openBatch}
+              done={() => {
+                setEditor(undefined);
+                void query.refetch();
+              }}
+            />
+          </AdminSection>
+        </div>
+      )}
+      {batch && (
+        <AdminSection title={t('batch.title')}>
+          <QuestionBatchPanel
+            initial={batch}
+            onImported={() => void query.refetch()}
+            close={() => setBatch(undefined)}
           />
         </AdminSection>
       )}

@@ -4,7 +4,7 @@ import {
   powerCurveAbi,
 } from 'kismet-sdk';
 import { createTransactionSender, rpcTimeoutMs } from 'kismet-sdk/server';
-import { getAddress, isAddress, type Hash, type Hex } from 'viem';
+import { erc20Abi, getAddress, isAddress, type Hash, type Hex } from 'viem';
 import { createArcServerClient } from '../arc-rpc';
 import type { Database } from '../db/client';
 import { createDbTransactionSenderPersistence } from '../db/transaction-sender';
@@ -83,6 +83,15 @@ export function createArcOperations(db: Database, deadline?: number) {
         functionName: 'titleUsed',
         args: [hash],
       }),
+    seedBalance:
+      sender &&
+      (() =>
+        rpc.readContract({
+          address: config.collateral,
+          abi: erc20Abi,
+          functionName: 'balanceOf',
+          args: [sender.address],
+        })),
     withWalletLock: sender?.withWalletLock,
     verifyLease: sender?.verifyLease,
   });
