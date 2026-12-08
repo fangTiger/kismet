@@ -55,12 +55,8 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
 
   return (
     <>
-      <div className="testnet-banner">
-        <BadgeCheck aria-hidden="true" className="size-3.5" />
-        {site('testnet')}
-      </div>
       <header className="site-header">
-        <div className="shell header-inner">
+        <div className="header-inner">
           <Link href="/" className="wordmark" aria-label={site('name')}>
             <span className="brand-mark" aria-hidden="true">
               <span />
@@ -68,6 +64,9 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
               <span />
             </span>
             {site('name')}
+            <span className="testnet-badge" title={site('testnet')}>
+              {site('testnetShort')}
+            </span>
           </Link>
           <nav className="desktop-nav" aria-label={t('primary')}>
             {[

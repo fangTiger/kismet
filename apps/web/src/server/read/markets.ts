@@ -906,6 +906,7 @@ export async function listTrades(
   }
   if ('market' in scope) await requireMarket(db, chainId, scope.market);
   const limit = Number(query.limit);
+  // Market 在 Router 成交日志之前记录成交后的供应与边际价格。
   const tradePoint = db
     .select({
       supply: pricePoints.supply,

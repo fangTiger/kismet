@@ -16,6 +16,7 @@ import {
 } from '../../lib/format';
 import {
   marketCap,
+  marketShare,
   marketTitle,
   outcomeName,
   outcomeResult,
@@ -65,6 +66,7 @@ function Outcomes({
   const d = useTranslations('Detail');
   const s = useTranslations('Status');
   const locale = useLocale();
+  const total = BigInt(market.totalMarketCap);
   return (
     <section
       className="surface detail-section terminal-outcomes"
@@ -143,7 +145,10 @@ function Outcomes({
                         price: formatOt(outcome.price, locale),
                       })}
                     >
-                      {formatProbability(outcome.impliedProbability, locale)}
+                      {formatProbability(
+                        marketShare(BigInt(outcome.marketCap), total).toString(),
+                        locale,
+                      )}
                     </small>
                   </td>
                 </tr>

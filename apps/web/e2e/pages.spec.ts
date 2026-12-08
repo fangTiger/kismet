@@ -244,7 +244,7 @@ test.beforeAll(async () => {
         `insert into trade (chain_id, tx_hash, log_index, block_number, block_timestamp,
            transaction_index, market, token_id, "user", side, collateral_amount,
            protocol_fee, integrator_fee, ot_amount)
-         values ($1, $2, 0, $3, $4, 0, $5, 2, $6, 'buy', 1000000, 1000, 1000, 1000000000000000000)`,
+         values ($1, $2, 1, $3, $4, 0, $5, 2, $6, 'buy', 1000000, 1000, 1000, 1000000000000000000)`,
         [
           deployment.chainId,
           hash,
@@ -254,6 +254,13 @@ test.beforeAll(async () => {
           screenshotWallet.address.toLowerCase(),
         ],
       );
+    // 较新成交有市值快照，较旧记录覆盖缺失快照的展示。
+    await pool.query(
+      `insert into price_point (chain_id, tx_hash, log_index, block_number,
+         transaction_index, block_timestamp, market, token_id, supply, price)
+       values ($1, $2, 0, 2, 0, $3, $4, 2, 3000000000000000000000, 450000000000000)`,
+      [deployment.chainId, historyHashes[1], timestamps[1], market.toLowerCase()],
+    );
   } finally {
     await pool.end();
   }
@@ -264,7 +271,7 @@ test.afterAll(async () => {
   try {
     await pool.query(
       'delete from price_point where tx_hash = any($1::text[])',
-      [chartHashes],
+      [[...chartHashes, ...historyHashes]],
     );
     if (originalOpen !== undefined)
       await pool.query('update market set timestamp_start=$2 where market=$1', [
@@ -604,3 +611,72 @@ for (const [device, viewport] of Object.entries({
     }
   }
 }
+
+test('全宽外壳、市场断点与详情栏线在各视口对齐', async ({ page }, info) => {
+  const market = process.env.E2E_PAGES_MARKET;
+  const main = page.locator('#main-content');
+  const terminal = main.locator('.market-terminal');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.addInitScript(() =>
+    window.localStorage.setItem('kismet-market-tutorial', '1'),
+  );
+
+  for (const { width, height, columns, screenshot } of [
+    { width: 390, height: 844, columns: 1, screenshot: true },
+    { width: 768, height: 900, columns: 2, screenshot: false },
+    { width: 1280, height: 900, columns: 3, screenshot: false },
+    { width: 1440, height: 900, columns: 3, screenshot: true },
+    { width: 1920, height: 1080, columns: 4, screenshot: true },
+    { width: 2560, height: 1080, columns: 4, screenshot: false },
+  ]) {
+    await test.step(`${width}px 布局`, async () => {
+      await page.setViewportSize({ width, height });
+      expect((await page.goto('/zh'))?.status()).toBe(200);
+      const categoryBar = main.getByRole('group', { name: '市场分类' });
+      await expect.poll(() => categoryBar.boundingBox()).toMatchObject({ x: 0, width });
+      await expect(categoryBar.locator('svg')).toHaveCount(0);
+      await expect(page.locator('.testnet-badge')).toBeVisible();
+      await expect(page.locator('.site-footer')).toContainText('测试代币无真实价值');
+      const grid = main.locator('.market-home-content > .market-grid').filter({
+        has: page.locator('.terminal-card'),
+      });
+      await expect(grid).toHaveCount(1);
+      await expect.poll(() => grid.evaluate(
+        (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
+      )).toBe(columns);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      if (screenshot)
+        await page.screenshot({
+          path: info.outputPath(`home-${width}.png`),
+          animations: 'disabled',
+        });
+
+      expect((await page.goto(`/zh/markets/${market}`))?.status()).toBe(200);
+      await expect(terminal.locator('.chart-canvas canvas').first()).toBeVisible();
+      await expect(
+        terminal.locator('.recent-trades').getByRole('cell', { name: '$1.35', exact: true }),
+      ).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const bounds = (await terminal.boundingBox())!;
+      expect(bounds.x).toBeGreaterThanOrEqual(8);
+      expect(bounds.x).toBeLessThanOrEqual(12);
+      expect(bounds.width).toBe(width - bounds.x * 2);
+      if (width >= 1280) {
+        const chart = (await terminal.locator('.terminal-chart').boundingBox())!;
+        const outcomes = (await terminal.locator('.terminal-outcomes').boundingBox())!;
+        const ticket = (await terminal.locator('.terminal-ticket').boundingBox())!;
+        const tabs = (await terminal.locator('.terminal-tabs').boundingBox())!;
+        const related = (await terminal.locator('.related-markets').boundingBox())!;
+        expect(outcomes.x - chart.x - chart.width).toBeCloseTo(8);
+        expect(ticket.x - outcomes.x - outcomes.width).toBeCloseTo(8);
+        expect(tabs.x + tabs.width).toBeCloseTo(outcomes.x + outcomes.width);
+        expect(related.x).toBeCloseTo(ticket.x);
+      }
+      if (screenshot)
+        await page.screenshot({
+          path: info.outputPath(`detail-${width}.png`),
+          animations: 'disabled',
+        });
+    });
+  }
+});

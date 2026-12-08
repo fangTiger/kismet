@@ -255,6 +255,12 @@ it('继续显示索引滞后，同时用链上供应与 18 位链上价格刷新
   expect(
     screen.getByTitle(/Supply 7 OT.*0.300000000000000001 USDC/),
   ).toBeVisible();
+  const outcomeRow = screen.getByRole('row', { name: /June/ });
+  expect(outcomeRow).toHaveTextContent('34.43%');
+  expect(outcomeRow).not.toHaveTextContent('37.5%');
+  expect(
+    screen.getByText('34.43%', { selector: '.chart-legend strong' }),
+  ).toBeVisible();
   expect(screen.getByRole('button', { name: 'June' })).toHaveAttribute(
     'aria-pressed',
     'true',

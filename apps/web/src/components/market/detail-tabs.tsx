@@ -82,7 +82,7 @@ function RecentTrades({
               <th>{labels('outcomeView')}</th>
               <th>{t('amount')}</th>
               <th>{t('executionPrice')}</th>
-              <th>{labels('marketCap')}</th>
+              <th title={t('tradeMarketCapHint')}>{labels('marketCap')}</th>
               <th>{t('trader')}</th>
             </tr>
           </thead>

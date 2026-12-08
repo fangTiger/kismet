@@ -3,6 +3,7 @@
     "name": "Kismet",
     "description": "在 Arc 测试网上探索信息市场，查看事件结果的价格与隐含概率。",
     "testnet": "Arc 测试网 · 测试代币无真实价值",
+    "testnetShort": "测试网",
     "skip": "跳转到主要内容",
     "terms": "用户条款",
     "risk": "风险提示",
@@ -173,6 +174,7 @@
     "positionsConnect": "连接钱包后查看本市场持仓",
     "time": "时间",
     "winnerHelp": "隐含概率 {probability} · 供应 {supply} OT · 边际价格 {price} USDC",
+    "tradeMarketCapHint": "该笔成交后对应结果的市值",
     "disputeDeadline": "争议窗口结束",
     "timeoutAt": "超时结算资格",
     "detailTabs": "市场信息"

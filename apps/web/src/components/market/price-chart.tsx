@@ -1,12 +1,24 @@
 'use client';
 
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import type { IChartApi, Time, UTCTimestamp } from 'lightweight-charts';
+import type {
+  AutoscaleInfoProvider,
+  IChartApi,
+  TickMarkFormatter,
+  TickmarksPriceFormatterFn,
+  Time,
+  UTCTimestamp,
+} from 'lightweight-charts';
 import { Activity, SlidersHorizontal } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReadResponse } from 'kismet-api';
-import { formatDollarNumber, formatProbability } from '../../lib/format';
+import {
+  chartPriceStep,
+  formatChartMarketCap,
+  minimumChartRange,
+} from '../../lib/chart-scale';
+import { formatProbability } from '../../lib/format';
 import {
   chartGranularity,
   initialHistory,
@@ -50,11 +62,11 @@ type History = ReadResponse<'priceHistory'>;
 function BrowserChart({
   series,
   log,
-  intraday,
+  showTime,
 }: {
   series: Series[];
   log: boolean;
-  intraday: boolean;
+  showTime: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
@@ -70,30 +82,68 @@ function BrowserChart({
     let active = true;
     let updateTheme: (() => void) | undefined;
     const system = window.matchMedia('(prefers-color-scheme: dark)');
-    const price = (value: number) =>
-      formatDollarNumber(value, locale, Math.abs(value) >= 1000);
+    const price = (value: number) => formatChartMarketCap(value, locale);
+    let minimum = Infinity;
+    let maximum = 0;
+    for (const item of series) {
+      for (const { value } of item.points) {
+        minimum = Math.min(minimum, value);
+        maximum = Math.max(maximum, value);
+      }
+    }
+    const minMove = chartPriceStep(maximum);
+    const tickmarksPriceFormatter: TickmarksPriceFormatterFn = (values) =>
+      values.map((value) => formatChartMarketCap(value, locale, minMove));
+    const scaleRange = minimumChartRange(minimum, maximum);
+    const autoscaleInfoProvider: AutoscaleInfoProvider | undefined = scaleRange
+      ? (original) => {
+          const visible = original();
+          return visible && { ...visible, priceRange: scaleRange };
+        }
+      : undefined;
     const dates = new Intl.DateTimeFormat(locale, {
       month: 'short',
       day: 'numeric',
       timeZone: 'UTC',
-      ...(intraday && { hour: '2-digit', minute: '2-digit' }),
+      ...(showTime && { hour: '2-digit', minute: '2-digit' }),
     });
     const timeLabel = (time: Time) =>
       typeof time === 'number' ? dates.format(time * 1000) : '';
 
+    const day = new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    const clock = new Intl.DateTimeFormat(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: 'UTC',
+    });
+
     void import('lightweight-charts')
-      .then(({ ColorType, LineSeries, PriceScaleMode, createChart }) => {
+      .then((charts) => {
         if (!active) return;
+        const { ColorType, LineSeries, PriceScaleMode, TickMarkType, createChart } =
+          charts;
+        const tickMarkFormatter: TickMarkFormatter = (time, type) => {
+          if (typeof time !== 'number') return null;
+          const formatter = type === TickMarkType.Time ? clock : day;
+          return formatter.format(time * 1000);
+        };
         chart = createChart(host, {
           autoSize: true,
           layout: {
             background: { type: ColorType.Solid, color: 'transparent' },
             attributionLogo: false,
             fontSize: 11,
+            fontFamily: getComputedStyle(host).fontFamily,
           },
           localization: {
             locale,
             priceFormatter: price,
+            tickmarksPriceFormatter,
             timeFormatter: timeLabel,
           },
           rightPriceScale: {
@@ -102,9 +152,12 @@ function BrowserChart({
           },
           timeScale: {
             borderVisible: false,
-            timeVisible: intraday,
+            timeVisible: showTime,
             secondsVisible: false,
-            tickMarkFormatter: timeLabel,
+            fixLeftEdge: true,
+            fixRightEdge: true,
+            tickMarkMaxCharacterLength: 10,
+            tickMarkFormatter,
           },
           handleScroll: { mouseWheel: false, vertTouchDrag: false },
           handleScale: { mouseWheel: false },
@@ -116,11 +169,11 @@ function BrowserChart({
             priceLineVisible: false,
             lastValueVisible: false,
             pointMarkersVisible: item.points.length === 1,
+            autoscaleInfoProvider,
             priceFormat: {
               type: 'custom',
               formatter: price,
-              minMove: 1e-6,
-              base: 1e6,
+              minMove,
             },
           });
           line.setData(item.points);
@@ -179,7 +232,7 @@ function BrowserChart({
       tooltip.current?.replaceChildren();
       chart?.remove();
     };
-  }, [intraday, locale, log, series]);
+  }, [locale, log, series, showTime]);
 
   return (
     <div className="chart-frame">
@@ -324,8 +377,9 @@ export function PriceChart({
           <BrowserChart
             series={series}
             log={log}
-            intraday={querySet.data.some(
-              (item) => item && Number(item.to) - Number(item.from) <= 86_400,
+            showTime={querySet.data.some(
+              (item) =>
+                item?.granularity.endsWith('m') || item?.granularity.endsWith('h'),
             )}
           />
         ) : (

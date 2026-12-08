@@ -198,8 +198,13 @@ function TradeForm({
               <label htmlFor={label}>{amountLabel}</label>
             </div>
             <div className="trade-input ticket-amount">
-              {buy && <span aria-hidden="true">$</span>}
+              {buy && (
+                <span className="ticket-currency" aria-hidden="true">
+                  $
+                </span>
+              )}
               <input
+                style={{ width: `calc(${Math.max(1, input.length)}ch + 2px)` }}
                 id={label}
                 value={input}
                 inputMode="decimal"
@@ -211,7 +216,7 @@ function TradeForm({
                 }}
                 autoComplete="off"
               />
-              <span>{buy ? 'USDC' : 'OT'}</span>
+              <span className="ticket-unit">{buy ? 'USDC' : 'OT'}</span>
             </div>
             <div className="trade-balance small-copy">
               <span title={t('gasHint')}>

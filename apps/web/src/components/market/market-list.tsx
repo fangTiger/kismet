@@ -19,7 +19,7 @@ import {
 import { readApi } from '../../lib/read-api';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
-import { CategoryIcon, useCategoryLabel } from './category';
+import { useCategoryLabel } from './category';
 import { MarketClock, useMarketTime } from './clock';
 import { MarketHero } from './market-hero';
 import { MarketSkeleton } from './market-skeleton';
@@ -51,72 +51,74 @@ function MarketCard({ market }: { market: MarketSummary }) {
 
   return (
     <article className="surface market-card terminal-card">
-      <header className="market-card-heading">
-        <MarketIcon title={title} uri={market.imageUri} />
-        <h3>
-          <Link href={`/markets/${market.market}`} className="card-link">
-            {title}
-          </Link>
-        </h3>
-        {status !== 'trading' && <StatusBadge status={status} />}
-      </header>
-      <div className="market-card-columns">
-        <span>{t('outcomeLabel')}</span>
-        <span>{t('marketCap')}</span>
-      </div>
-      <div className="market-card-results">
-        {outcomes.map((outcome) => {
-          const result = outcomeResult(status, outcome.tokenId, market.answer);
-          return (
-            <div
-              className="market-result"
-              data-result={result}
-              key={outcome.tokenId}
-            >
-              <div>
-                <strong className="outcome-name">
-                  {outcomeName(outcome, locale)}
-                </strong>
-                <small title={t('multipleHint')}>
-                  {t('multiple')}{' '}
-                  {formatMultiple(outcome.potentialMultiple, locale)}
-                </small>
-                {result && <small className="result-label">{t(result)}</small>}
-              </div>
-              <div>
-                <strong>{formatMarketMoney(outcome.marketCap, locale)}</strong>
-                <Change24h value={outcome.change24h} />
-              </div>
-            </div>
-          );
-        })}
-        {!outcomes.length && <p className="small-copy">{t('noOutcomes')}</p>}
-      </div>
-      <footer className="market-card-footer">
-        <div>
-          <span title={t('volume')}>
-            <b>{t('volumeShort')}</b>{' '}
-            {formatMarketMoney(market.volume24h, locale)}
-          </span>
-          <span title={t('totalCap')}>
-            <b>{t('capShort')}</b>{' '}
-            {formatMarketMoney(market.totalMarketCap, locale)}
-          </span>
+      <Link
+        href={`/markets/${market.market}`}
+        className="terminal-card-link"
+        aria-label={title}
+      >
+        <header className="market-card-heading">
+          <MarketIcon title={title} uri={market.imageUri} />
+          <h3>{title}</h3>
+          {status !== 'trading' && <StatusBadge status={status} />}
+        </header>
+        <div className="market-card-columns">
+          <span>{t('outcomeLabel')}</span>
+          <span>{t('marketCap')}</span>
         </div>
-        <TimeRing
-          start={market.timestampStart}
-          target={
-            status === 'upcoming' ? market.timestampStart : market.timestampEnd
-          }
-          status={status}
-        />
-      </footer>
-      {status === 'closed' && (
-        <TimeoutNotice timestampEnd={market.timestampEnd} />
-      )}
-      {status === 'timeout' && (
-        <p className="small-copy timeout-notice">{t('allWin')}</p>
-      )}
+        <div className="market-card-results">
+          {outcomes.map((outcome) => {
+            const result = outcomeResult(status, outcome.tokenId, market.answer);
+            return (
+              <div
+                className="market-result"
+                data-result={result}
+                key={outcome.tokenId}
+              >
+                <div>
+                  <strong className="outcome-name">
+                    {outcomeName(outcome, locale)}
+                  </strong>
+                  <small title={t('multipleHint')}>
+                    {t('multiple')}{' '}
+                    {formatMultiple(outcome.potentialMultiple, locale)}
+                  </small>
+                  {result && <small className="result-label">{t(result)}</small>}
+                </div>
+                <div>
+                  <strong>{formatMarketMoney(outcome.marketCap, locale)}</strong>
+                  <Change24h value={outcome.change24h} />
+                </div>
+              </div>
+            );
+          })}
+          {!outcomes.length && <p className="small-copy">{t('noOutcomes')}</p>}
+        </div>
+        <footer className="market-card-footer">
+          <div>
+            <span title={t('volume')}>
+              <b>{t('volumeShort')}</b>{' '}
+              {formatMarketMoney(market.volume24h, locale)}
+            </span>
+            <span title={t('totalCap')}>
+              <b>{t('capShort')}</b>{' '}
+              {formatMarketMoney(market.totalMarketCap, locale)}
+            </span>
+          </div>
+          <TimeRing
+            start={market.timestampStart}
+            target={
+              status === 'upcoming' ? market.timestampStart : market.timestampEnd
+            }
+            status={status}
+          />
+        </footer>
+        {status === 'closed' && (
+          <TimeoutNotice timestampEnd={market.timestampEnd} />
+        )}
+        {status === 'timeout' && (
+          <p className="small-copy timeout-notice">{t('allWin')}</p>
+        )}
+      </Link>
     </article>
   );
 }
@@ -264,115 +266,116 @@ export function MarketList({
             key={item}
             onClick={() => setCategory(item)}
           >
-            <CategoryIcon category={item} className="size-3.5" />{' '}
             {categoryLabel(item)}
           </button>
         ))}
       </div>
       <MarketClock now={now}>
-        <MarketHero featured={featured} />
-        <div className="market-toolbar terminal-toolbar">
-          <h2>
-            <Flame size={22} aria-hidden="true" />{' '}
-            {query ? `${t('trending')} · ${query}` : t('trending')}
-          </h2>
-          <div className="market-filters">
-            <Select
-              aria-label={t('sort')}
-              value={sort}
-              disabled={view === 'outcomeView'}
-              onChange={(event) => setSort(event.target.value as typeof sort)}
-            >
-              {marketSorts.map((value) => (
-                <option key={value} value={value}>
-                  {t(value)}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label={t('status')}
-              value={status ?? ''}
-              onChange={(event) =>
-                setStatus((event.target.value as typeof status) || undefined)
-              }
-            >
-              <option value="">{t('allStatuses')}</option>
-              {marketStatuses.map((value) => (
-                <option key={value} value={value}>
-                  {statusLabel(value)}
-                </option>
-              ))}
-            </Select>
-            <div className="view-toggle">
-              {(['marketView', 'outcomeView'] as const).map((item) => (
-                <button
-                  type="button"
-                  key={item}
-                  aria-pressed={view === item}
-                  onClick={() => setView(item)}
-                >
-                  {t(item)}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {active.isPending && <MarketSkeleton label={t('loading')} />}
-        {view === 'outcomeView'
-          ? outcomes.length > 0 && <OutcomeFeed items={outcomes} />
-          : items.length > 0 && (
-              <div className="market-grid">
-                {items.map((market) => (
-                  <MarketCard key={market.market} market={market} />
+        <div className="market-home-content">
+          <MarketHero featured={featured} />
+          <div className="market-toolbar terminal-toolbar">
+            <h2>
+              <Flame size={22} aria-hidden="true" />{' '}
+              {query ? `${t('trending')} · ${query}` : t('trending')}
+            </h2>
+            <div className="market-filters">
+              <Select
+                aria-label={t('sort')}
+                value={sort}
+                disabled={view === 'outcomeView'}
+                onChange={(event) => setSort(event.target.value as typeof sort)}
+              >
+                {marketSorts.map((value) => (
+                  <option key={value} value={value}>
+                    {t(value)}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label={t('status')}
+                value={status ?? ''}
+                onChange={(event) =>
+                  setStatus((event.target.value as typeof status) || undefined)
+                }
+              >
+                <option value="">{t('allStatuses')}</option>
+                {marketStatuses.map((value) => (
+                  <option key={value} value={value}>
+                    {statusLabel(value)}
+                  </option>
+                ))}
+              </Select>
+              <div className="view-toggle">
+                {(['marketView', 'outcomeView'] as const).map((item) => (
+                  <button
+                    type="button"
+                    key={item}
+                    aria-pressed={view === item}
+                    onClick={() => setView(item)}
+                  >
+                    {t(item)}
+                  </button>
                 ))}
               </div>
-            )}
-        {active.isSuccess &&
-          (view === 'outcomeView' ? outcomes.length : items.length) === 0 && (
-            <div className="surface empty-state">
-              <Layers3 aria-hidden="true" className="empty-icon" />
-              <p>{t('empty')}</p>
-              {!defaultFilters && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setCategory('');
-                    setStatus(undefined);
-                    setSort(initialMarketQuery.sort);
-                  }}
-                >
-                  {t('reset')}
-                </Button>
-              )}
             </div>
-          )}
-        {active.isError ? (
-          <div className="list-action" role="status">
-            <p>{t('loadError')}</p>
-            <Button
-              variant="outline"
-              onClick={() =>
-                void (active.isFetchNextPageError
-                  ? active.fetchNextPage()
-                  : active.refetch())
-              }
-            >
-              <RotateCw aria-hidden="true" className="size-4" /> {t('retry')}
-            </Button>
           </div>
-        ) : (
-          active.hasNextPage && (
-            <div className="list-action">
+          {active.isPending && <MarketSkeleton label={t('loading')} />}
+          {view === 'outcomeView'
+            ? outcomes.length > 0 && <OutcomeFeed items={outcomes} />
+            : items.length > 0 && (
+                <div className="market-grid">
+                  {items.map((market) => (
+                    <MarketCard key={market.market} market={market} />
+                  ))}
+                </div>
+              )}
+          {active.isSuccess &&
+            (view === 'outcomeView' ? outcomes.length : items.length) === 0 && (
+              <div className="surface empty-state">
+                <Layers3 aria-hidden="true" className="empty-icon" />
+                <p>{t('empty')}</p>
+                {!defaultFilters && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setCategory('');
+                      setStatus(undefined);
+                      setSort(initialMarketQuery.sort);
+                    }}
+                  >
+                    {t('reset')}
+                  </Button>
+                )}
+              </div>
+            )}
+          {active.isError ? (
+            <div className="list-action" role="status">
+              <p>{t('loadError')}</p>
               <Button
                 variant="outline"
-                disabled={active.isFetching}
-                onClick={() => void active.fetchNextPage()}
+                onClick={() =>
+                  void (active.isFetchNextPageError
+                    ? active.fetchNextPage()
+                    : active.refetch())
+                }
               >
-                {active.isFetchingNextPage ? t('loading') : t('loadMore')}
+                <RotateCw aria-hidden="true" className="size-4" /> {t('retry')}
               </Button>
             </div>
-          )
-        )}
+          ) : (
+            active.hasNextPage && (
+              <div className="list-action">
+                <Button
+                  variant="outline"
+                  disabled={active.isFetching}
+                  onClick={() => void active.fetchNextPage()}
+                >
+                  {active.isFetchingNextPage ? t('loading') : t('loadMore')}
+                </Button>
+              </div>
+            )
+          )}
+        </div>
       </MarketClock>
     </div>
   );

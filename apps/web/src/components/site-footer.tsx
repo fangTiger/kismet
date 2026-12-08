@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, ExternalLink } from 'lucide-react';
+import { BadgeCheck, BookOpen, ExternalLink } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { Link } from '../i18n/navigation';
@@ -22,8 +22,11 @@ export function SiteFooter() {
 
   return (
     <footer className="site-footer">
-      <div className="shell footer-inner">
+      <div className="footer-inner">
         <div className="footer-status">
+          <span className="footer-testnet">
+            <BadgeCheck aria-hidden="true" size={13} /> {t('testnet')}
+          </span>
           <span>
             <i aria-hidden="true" /> <time>{time || '––:––:––'}</time>{' '}
             {t('localTime')}

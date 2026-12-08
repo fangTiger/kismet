@@ -124,7 +124,7 @@ const trade = z.object({
   otAmount: uintString,
   marketCap: uintString
     .optional()
-    .describe('成交后的结果市值，按同交易价格和供应快照计算'),
+    .describe('成交后的结果市值，六位 USDC 最小单位。取同一交易的成交后供应和边际价格，缺少对应快照时省略'),
 });
 const holding = z.object({
   market: addressSchema,

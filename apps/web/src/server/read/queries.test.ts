@@ -543,6 +543,46 @@ describe('读 API 数据查询', () => {
     expect(secondPage.items[0]?.txHash).toBe(hash(41));
   });
 
+  it('读 API 用每笔成交后对应的供应与边际价格计算历史市值', async () => {
+    const buy = event(80, current - 200n, 5);
+    const sell = event(80, current - 200n, 10);
+    const row = {
+      market: finalised,
+      tokenId: 1n,
+      user,
+      collateralAmount: 1_000_000n,
+      protocolFee: 0n,
+      integratorFee: 0n,
+      otAmount: unit,
+    };
+    await db.insert(trades).values([
+      { ...buy, ...row, side: 'buy' },
+      { ...sell, ...row, side: 'sell' },
+      { ...event(81, current - 100n), ...row, side: 'sell' },
+    ]);
+    const point = (logIndex: number, tokenId: bigint, supply: bigint, price: bigint) => ({
+      ...buy,
+      logIndex,
+      market: finalised,
+      tokenId,
+      supply,
+      price,
+    });
+    await db.insert(pricePoints).values([
+      point(4, 1n, 3n * unit, unit / 2n),
+      point(8, 1n, 2n * unit, unit / 4n),
+      point(9, 2n, 4n * unit, unit),
+      point(11, 1n, 9n * unit, unit),
+    ]);
+    const result = await listTrades(db, chainId, { market: finalised }, {
+      limit: '10',
+    });
+    const payload = readEndpoints.marketTrades.response.parse(result);
+    expect(payload.items.map(({ marketCap }) => marketCap)).toEqual([
+      undefined, '500000', '1500000',
+    ]);
+  });
+
   it('滚动兑奖将多个获胜结果一起取整并排除失败结果', async () => {
     const items = await getClaimable(db, chainId, user);
     expect(items).toEqual([
