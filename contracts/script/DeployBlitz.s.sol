@@ -68,11 +68,13 @@ contract DeployBlitz is Script {
         console2.log(unicode"抵押品地址", address(config.usdc));
         console2.log(unicode"创世分钟 UTC", config.genesis);
         if (block.chainid == ARC_TESTNET) {
-            console2.log(unicode"广播成功后运行 record(address,address) 生成清单");
+            console2.log(
+                unicode"广播成功后运行 script/deploy-blitz.sh record <签名者> <Guardian> 生成清单"
+            );
         }
     }
 
-    /// @notice 读取成功的 Arc CREATE 回执和链上配置，再写入正式部署清单。
+    /// @notice 由包装脚本核对 RPC 回执后调用，再核验本地回执和链上合约并写入清单。
     function record(address signer, address guardian) external {
         if (block.chainid != ARC_TESTNET) revert UnsupportedChain();
         if (vm.exists(ARC_TARGET)) revert ManifestAlreadyExists();
@@ -85,7 +87,7 @@ contract DeployBlitz is Script {
         Creation memory creation = _readReceipt(receipts);
         (KismetBlitz.DeploymentConfig memory config, address deployer) = _config(signer, guardian);
         config.genesis = creation.blitz.GENESIS();
-        _verifyRpcCreation(creation, deployer, config);
+        _verifyLocalCreation(receipts, creation.blitz, deployer, config);
         _verifyRuntime(creation.blitz, config);
         _verifyDeployment(creation.blitz, config);
         _verifyCreationLog(creation, signer);
@@ -215,35 +217,23 @@ contract DeployBlitz is Script {
         return vm.parseUint(vm.parseJsonString(json, key));
     }
 
-    function _verifyRpcCreation(Creation memory creation, address deployer, KismetBlitz.DeploymentConfig memory config)
-        private
-    {
-        string memory params = string.concat('["', vm.toString(creation.txHash), '"]');
-        string memory txn = _rpc("eth_getTransactionByHash", params);
-        address deployed = address(creation.blitz);
+    function _verifyLocalCreation(
+        string memory json,
+        KismetBlitz blitz,
+        address deployer,
+        KismetBlitz.DeploymentConfig memory config
+    ) private pure {
+        // 包装脚本将 RPC 交易与本地广播文件核对，此处再用编译产物和部署配置核验创建输入。
         if (
-            vm.parseJsonBytes32(txn, ".hash") != creation.txHash
-                || vm.parseJsonBytes32(txn, ".blockHash") != creation.blockHash
-                || _quantity(txn, ".blockNumber") != creation.startBlock || _quantity(txn, ".value") != 0
-                || vm.parseJsonAddress(txn, ".from") != deployer || !vm.keyExistsJson(txn, ".to")
-                || keccak256(vm.parseJson(txn, ".to")) != keccak256(abi.encode(bytes32(0)))
-                || vm.computeCreateAddress(deployer, _quantity(txn, ".nonce")) != deployed
+            vm.parseJsonAddress(json, ".transactions[0].transaction.from") != deployer
+                || _quantity(json, ".transactions[0].transaction.value") != 0
+                || vm.computeCreateAddress(deployer, _quantity(json, ".transactions[0].transaction.nonce"))
+                    != address(blitz)
         ) revert InvalidReceipt();
         bytes memory expectedInput = abi.encodePacked(type(KismetBlitz).creationCode, abi.encode(config));
-        if (keccak256(vm.parseJsonBytes(txn, ".input")) != keccak256(expectedInput)) revert DeploymentMismatch();
-
-        string memory receipt = _rpc("eth_getTransactionReceipt", params);
-        if (
-            vm.parseJsonBytes32(receipt, ".transactionHash") != creation.txHash
-                || vm.parseJsonBytes32(receipt, ".blockHash") != creation.blockHash
-                || _quantity(receipt, ".blockNumber") != creation.startBlock || _quantity(receipt, ".status") != 1
-                || vm.parseJsonAddress(receipt, ".from") != deployer
-                || vm.parseJsonAddress(receipt, ".contractAddress") != deployed
-        ) revert InvalidReceipt();
-    }
-
-    function _rpc(string memory method, string memory params) internal virtual returns (string memory) {
-        return string(vm.rpc(method, params));
+        if (keccak256(vm.parseJsonBytes(json, ".transactions[0].transaction.input")) != keccak256(expectedInput)) {
+            revert DeploymentMismatch();
+        }
     }
 
     function _verifyCreationLog(Creation memory creation, address signer) private view {

@@ -65,7 +65,7 @@ stateDiagram-v2
 
 Arc 使用 `run(address,address)`，按价格签名者、Guardian 的顺序传参。脚本从现有部署记录读取 `config.highPriv`、`config.safeOwners`、`config.guardian`、部署者和费地址。广播前核验 Safe 的代理运行时代码、已知 v1.4.1 单例、2 签阈值与 3 个预期 owner 的集合。Guardian 必须是与部署记录一致的专用 EOA，与 Safe、部署者、热钱包和签名者分离。价格签名者与上述角色、徽章签名者、协议金库、集成方和脚本调用者分离。任一必需字段缺失即拒绝。实际 Guardian 和预期 Safe owner 集合需由主持人确认后写入部署记录。
 
-`record(address,address)` 复核角色与 Safe，基于本地成功 CREATE 回执，从 Arc RPC 核对交易发送者、完整构造输入、回执、区块和构造日志。脚本用同编译产物和构造参数生成参考运行时代码，按合约地址重建 EIP-712 缓存，和链上完整代码哈希比较，并核对当前默认参数。生成的 Blitz 清单包含 `config.guardian` 和 `config.claimDelay`。新版本另行部署，旧地址继续开放领取。
+`script/deploy-blitz.sh record <签名者> <Guardian>` 从本地广播文件读取 CREATE 哈希，通过 Cast 校验 Arc RPC 的交易发送者、完整构造输入、回执和区块，再调用 `record(address,address)`。Solidity 复核本地回执、构造输入、角色与 Safe 以及链上构造日志。它用同编译产物和构造参数生成参考运行时代码，按合约地址重建 EIP-712 缓存，和链上完整代码哈希比较，并核对当前默认参数。生成的 Blitz 清单包含 `config.guardian` 和 `config.claimDelay`。新版本另行部署，旧地址继续开放领取。
 
 ## Open Questions
 

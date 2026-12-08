@@ -26,7 +26,13 @@
     "protocolFeeRate": 10000000000000000,
     "treasury": "0x2AcC8647eD5a741dF252B6A7FBA644bBe93e7Cbf",
     "badgeSigner": "0xF1BA95B3ab4B5747BAbBc03ebE6893A3126FB661",
-    "collateralSeedMin": 1000000
+    "collateralSeedMin": 1000000,
+    "guardian": "0x1Bd00422D640F478482103C5A81AB702AE18735b",
+    "safeOwners": [
+      "0xDD2047822072Ea3d703f775a5667c57103CA7399",
+      "0xdD4ca36478cbD49F99EC893e52C9767Dd4D50c92",
+      "0x235c43FE7118afDa597d93F2928F9031a190b885"
+    ]
   },
   "chainId": 5042002,
   "startBlock": 76005265,

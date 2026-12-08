@@ -41,7 +41,8 @@ safe_cast() {
         message=$(<"$errors")
         if ((attempt == 4)) || {
             ! safe_rpc_transient "$message" &&
-            ! { [[ $1 == receipt ]] && LC_ALL=C grep -Eiq 'receipt.*not found|transaction.*not found' <<<"$message"; }
+            ! { [[ $1 == tx || $1 == receipt ]] &&
+                LC_ALL=C grep -Eiq '(receipt|transaction|tx).*not found|could not find (receipt|transaction|tx)' <<<"$message"; }
         }; then
             cat "$errors" >&2
             rm -f "$errors"

@@ -290,6 +290,36 @@ forge script script/Verify.s.sol:Verify --rpc-url "$RPC_URL" --offline
 
 运行码核对覆盖 Controller 和 Router 的代理实现，以及 Adaptor、Badge、DisputeRegistry 和 PowerCurve。Verify 读取产物中的 `deployedBytecode.object`，用部署记录中的 Registry 地址填入 Controller 的库链接占位符。它将链上运行码中 `immutableReferences` 标记的字节清零，检查同一 immutable 的所有副本一致，再对等长字节码比对 Keccak-256，包含编译器元数据。脚本还核对 Router、Adaptor、DisputeRegistry 绑定的 Controller、Adaptor 窗口、PowerCurve 构造参数和 Market 数据合约地址。
 
+## 部署 Blitz
+
+在 `contracts/` 执行。主持人在本机为价格签名者和 Guardian 分别生成专用账户，并将私钥保存在加密 keystore 中。将输出的公开地址分别赋给 `BLITZ_SIGNER` 和 `BLITZ_GUARDIAN`。以下以已有的本机 keystore 目录 `BLITZ_KEYSTORE_DIR` 为例。
+
+```sh
+cast wallet new "$BLITZ_KEYSTORE_DIR" blitz-signer
+cast wallet new "$BLITZ_KEYSTORE_DIR" blitz-guardian
+```
+
+在 `deployments/5042002.json` 的 `config` 中补齐 `guardian` 和 `safeOwners`。`guardian` 填专用 Guardian 地址，`safeOwners` 填现有 Safe 的三个所有者地址。确认 `highPriv` 指向该 2/3 Safe v1.4.1，`deployer` 对应广播账户，已有 `hotWallet`、`badgeSigner`、`treasury`、`integrator` 和 `collateral` 与发布记录一致。价格签名者应使用独立地址，与上述角色、Guardian 和脚本调用者分离。
+
+首次部署时，通过已导入 Foundry keystore 的 `arc-deployer` 账户广播。
+
+```sh
+export RPC_URL=https://rpc.testnet.arc.io
+forge script script/DeployBlitz.s.sol:DeployBlitz --sig 'run(address,address)' \
+  "$BLITZ_SIGNER" "$BLITZ_GUARDIAN" --account arc-deployer --rpc-url "$RPC_URL" \
+  --offline --broadcast --slow
+```
+
+成功广播后，使用该笔部署的原始签名者和 Guardian 地址生成清单。已部署的合约可直接执行此步。包装脚本依赖 `jq`、Cast 和 Forge，默认使用 Arc 测试网公共 RPC，可通过 `RPC_URL` 指定其他 Arc 测试网节点。
+
+```sh
+script/deploy-blitz.sh record "$BLITZ_SIGNER" "$BLITZ_GUARDIAN"
+```
+
+包装脚本从 `broadcast/DeployBlitz.s.sol/5042002/run-latest.json` 取交易哈希，通过 RPC 核对 CREATE 交易、构造输入、区块和成功回执。随后 Forge 核对本地回执、Safe、构造事件、含不可变量的运行时代码和当前默认参数，写入 `deployments/5042002.blitz.json`。记录步骤只需公开地址和 RPC。
+
+在 `contracts/` 运行 `bash -n script/deploy-blitz.sh` 检查语法，或运行 `bash test/deploy-blitz-integration.sh` 在本地 Anvil 验证广播、重试和清单生成。
+
 ## 编译体积
 
 Foundry 1.5.1、Solc 0.8.30、Cancun，使用 `forge build --force --sizes --offline`。Controller 及其救援实现与 Lens 使用 200 次优化，其余发布产物使用原有的 1,000,000 次优化。测试依赖树可同时生成 `.compact.json` 变体。Deploy 和 Verify 均从默认发布产物读取核对所用的字节码。`Deploy` 显式使用默认 Market 创建码，作为 Controller 实现的构造参数传入，由该实现构造 SSTORE2 数据合约。救援实现沿用现有 SSTORE2 数据，市场工厂逻辑与 Controller 存储布局沿用原有设计。 [Foundry 编译限制](https://getfoundry.sh/config/reference/solidity-compiler/#compilation-restrictions)

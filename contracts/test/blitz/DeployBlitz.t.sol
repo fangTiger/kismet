@@ -65,27 +65,18 @@ contract BlitzSafeSingletonFixture {
 contract DeployBlitzHarness is DeployBlitz {
     bytes32 internal constant BLOCK_HASH = keccak256("Blitz creation block");
     string private _source;
-    string private _txn;
-    string private _receipt;
     bytes32 private _constructorTx;
 
     function setSource(string memory source) external {
         _source = source;
     }
 
-    function setRpc(string memory txn, string memory receipt, bytes32 constructorTx) external {
-        _txn = txn;
-        _receipt = receipt;
+    function setConstructorTx(bytes32 constructorTx) external {
         _constructorTx = constructorTx;
     }
 
     function _deploymentRecord() internal view override returns (string memory) {
         return _source;
-    }
-
-    function _rpc(string memory method, string memory) internal view override returns (string memory) {
-        if (keccak256(bytes(method)) == keccak256("eth_getTransactionByHash")) return _txn;
-        return _receipt;
     }
 
     function _creationLogs(uint256 startBlock, address deployed, bytes32[] memory topics)
@@ -139,6 +130,7 @@ contract DeployBlitzTest is Test {
         owners.push(address(0x01C));
         BlitzSafeSingletonFixture(safe).setSafe(2, owners);
         script = new DeployBlitzHarness();
+        script.setConstructorTx(TX_HASH);
         _setRecord(GUARDIAN, true);
     }
 
@@ -214,11 +206,10 @@ contract DeployBlitzTest is Test {
         script.run(SIGNER, GUARDIAN);
     }
 
-    function test_ArcManifestVerifiesRpcAndWritesNestedConfig() public {
+    function test_ArcManifestWritesNestedConfigWithoutTransactionRpc() public {
         KismetBlitz blitz = script.run(SIGNER, GUARDIAN);
-        _setRpc(blitz, DEPLOYER, _input(blitz), "0x1", TX_HASH);
         vm.warp(1800);
-        string memory manifest = script.manifest(_localReceipt(blitz, "0x1"), SIGNER, GUARDIAN);
+        string memory manifest = script.manifest(_localReceipt(blitz, _input(blitz), "0x1"), SIGNER, GUARDIAN);
         assertEq(vm.getBlockTimestamp(), 1800);
         assertEq(vm.parseJsonUint(manifest, ".chainId"), 5042002);
         assertEq(vm.parseJsonUint(manifest, ".startBlock"), 99);
@@ -231,34 +222,26 @@ contract DeployBlitzTest is Test {
         assertEq(vm.parseJsonBytes32(manifest, ".deploymentTx"), TX_HASH);
     }
 
-    function test_ArcManifestRejectsBadLocalReceiptRpcSenderInputReceiptAndLog() public {
+    function test_ArcManifestRejectsFailedLocalReceiptAndUnrelatedConstructorLog() public {
         KismetBlitz blitz = script.run(SIGNER, GUARDIAN);
-        string memory valid = _localReceipt(blitz, "0x1");
         bytes memory input = _input(blitz);
         vm.expectRevert(DeployBlitz.InvalidReceipt.selector);
-        script.manifest(_localReceipt(blitz, "0x0"), SIGNER, GUARDIAN);
+        script.manifest(_localReceipt(blitz, input, "0x0"), SIGNER, GUARDIAN);
 
-        _setRpc(blitz, HOT_WALLET, input, "0x1", TX_HASH);
+        script.setConstructorTx(keccak256("Other transaction"));
         vm.expectRevert(DeployBlitz.InvalidReceipt.selector);
-        script.manifest(valid, SIGNER, GUARDIAN);
+        script.manifest(_localReceipt(blitz, input, "0x1"), SIGNER, GUARDIAN);
+    }
 
-        _setRpc(blitz, DEPLOYER, hex"6000", "0x1", TX_HASH);
+    function test_ArcManifestRejectsAlteredLocalCreationInput() public {
+        KismetBlitz blitz = script.run(SIGNER, GUARDIAN);
         vm.expectRevert(DeployBlitz.DeploymentMismatch.selector);
-        script.manifest(valid, SIGNER, GUARDIAN);
-
-        _setRpc(blitz, DEPLOYER, input, "0x0", TX_HASH);
-        vm.expectRevert(DeployBlitz.InvalidReceipt.selector);
-        script.manifest(valid, SIGNER, GUARDIAN);
-
-        _setRpc(blitz, DEPLOYER, input, "0x1", keccak256("Other transaction"));
-        vm.expectRevert(DeployBlitz.InvalidReceipt.selector);
-        script.manifest(valid, SIGNER, GUARDIAN);
+        script.manifest(_localReceipt(blitz, hex"6000", "0x1"), SIGNER, GUARDIAN);
     }
 
     function test_ArcManifestRejectsAlteredRuntimeAndNondefaultCurrentParams() public {
         KismetBlitz blitz = script.run(SIGNER, GUARDIAN);
-        _setRpc(blitz, DEPLOYER, _input(blitz), "0x1", TX_HASH);
-        string memory valid = _localReceipt(blitz, "0x1");
+        string memory valid = _localReceipt(blitz, _input(blitz), "0x1");
         bytes memory runtime = address(blitz).code;
         bytes memory changed = address(blitz).code;
         changed[changed.length - 1] ^= bytes1(uint8(1));
@@ -326,37 +309,11 @@ contract DeployBlitzTest is Test {
         );
     }
 
-    function _setRpc(KismetBlitz blitz, address sender, bytes memory input, string memory status, bytes32 logTx)
+    function _localReceipt(KismetBlitz blitz, bytes memory input, string memory status)
         private
+        pure
+        returns (string memory)
     {
-        string memory txn = string.concat(
-            '{"hash":"',
-            vm.toString(TX_HASH),
-            '","blockHash":"',
-            vm.toString(BLOCK_HASH),
-            '","from":"',
-            vm.toString(sender),
-            '","to":null,"blockNumber":"0x63","nonce":"0x01","value":"0x0","input":"',
-            vm.toString(input),
-            '"}'
-        );
-        string memory receipt = string.concat(
-            '{"transactionHash":"',
-            vm.toString(TX_HASH),
-            '","blockHash":"',
-            vm.toString(BLOCK_HASH),
-            '","from":"',
-            vm.toString(DEPLOYER),
-            '","blockNumber":"0x63","status":"',
-            status,
-            '","contractAddress":"',
-            vm.toString(address(blitz)),
-            '"}'
-        );
-        script.setRpc(txn, receipt, logTx);
-    }
-
-    function _localReceipt(KismetBlitz blitz, string memory status) private pure returns (string memory) {
         string memory deployed = vm.toString(address(blitz));
         string memory hash = vm.toString(TX_HASH);
         return string.concat(
@@ -364,7 +321,13 @@ contract DeployBlitzTest is Test {
             deployed,
             '","hash":"',
             hash,
-            '"}],"receipts":[{"status":"',
+            '","transaction":{"from":"',
+            vm.toString(DEPLOYER),
+            '","nonce":"',
+            vm.toString(bytes32(uint256(DEPLOYMENT_NONCE))),
+            '","value":"0x0","input":"',
+            vm.toString(input),
+            '"}}],"receipts":[{"status":"',
             status,
             '","blockNumber":"0x63","blockHash":"',
             vm.toString(BLOCK_HASH),
