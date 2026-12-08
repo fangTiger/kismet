@@ -12,8 +12,8 @@ import {
   xpWeekSnapshots,
 } from '../db/schema';
 import { createTestDb } from '../db/testing';
-import { DEFAULT_XP_RULES } from '../points/rules';
-import { getLeaderboard, getUserXp } from './rewards';
+import { DEFAULT_XP_RULES, makeXpSnapshot, xpChecksum } from '../points/rules';
+import { getLeaderboard, getLeaderboardRules, getUserXp } from './rewards';
 import { getStatus } from './status';
 
 const deployment = getDeployment('release');
@@ -23,6 +23,13 @@ const now = new Date('2026-08-01T00:00:00Z');
 const owner = '0x123400000000000000000000000000000000abcd' as Address;
 const next = '0x123400000000000000000000000000000000abce' as Address;
 const hash = `0x${'01'.repeat(32)}` as Hash;
+
+const oldRules = {
+  ...DEFAULT_XP_RULES,
+  version: 'v-older',
+  effectiveAt: finished.toISOString(),
+};
+const snapshot = makeXpSnapshot(oldRules, new Set());
 
 describe('XP 与系统状态', () => {
   let db: Database;
@@ -43,8 +50,8 @@ describe('XP 与系统状态', () => {
       chainId,
       weekStart: finished,
       ruleVersion: 'v-older',
-      config: {},
-      configChecksum: hash,
+      config: snapshot,
+      configChecksum: xpChecksum(snapshot),
       indexedBlock: 500n,
     });
     await db.insert(xpWeekResults).values([
@@ -126,6 +133,9 @@ describe('XP 与系统状态', () => {
       {
         rank: 1,
         address: '0x1234…abcd',
+        shareId: expect.stringMatching(/^[0-9a-f]{64}$/),
+        weekDelta: '0',
+        previousWeekDelta: '-23',
         xp: '20',
         referralXp: '3',
         totalXp: '23',
@@ -133,6 +143,9 @@ describe('XP 与系统状态', () => {
       {
         rank: 2,
         address: '0x1234…abce',
+        shareId: expect.stringMatching(/^[0-9a-f]{64}$/),
+        weekDelta: '0',
+        previousWeekDelta: '-15',
         xp: '12',
         referralXp: '3',
         totalXp: '15',
@@ -141,13 +154,114 @@ describe('XP 与系统状态', () => {
   });
 
   it('用完整地址计算当前排名，并公开可选的已结算周', async () => {
-    const matched = await getLeaderboard(db, deployment, { scope: 'total', viewer: owner }, now);
+    const matched = await getLeaderboard(
+      db,
+      deployment,
+      { scope: 'total', viewer: owner },
+      now,
+    );
     expect(matched.viewerRank).toBe(1);
     const sameMask = '0x123411111111111111111111111111111111abcd' as Address;
-    const unmatched = await getLeaderboard(db, deployment, { scope: 'total', viewer: sameMask }, now);
+    const unmatched = await getLeaderboard(
+      db,
+      deployment,
+      { scope: 'total', viewer: sameMask },
+      now,
+    );
     expect(unmatched.viewerRank).toBeUndefined();
-    const current = await getLeaderboard(db, deployment, { scope: 'week' }, now);
+    const current = await getLeaderboard(
+      db,
+      deployment,
+      { scope: 'week' },
+      now,
+    );
     expect(current.settledWeeks).toEqual(['2026-07-23']);
+  });
+
+  it('通过 HTTP 契约返回全榜统计及第 103 名的钱包', async () => {
+    const viewer = '0xaa00000000000000000000000000000000000000';
+    await db.insert(xpWeekResults).values(
+      Array.from({ length: 101 }, (_, index) => ({
+        chainId,
+        weekStart: finished,
+        holdingScore: 0n,
+        volume: 0n,
+        address: (index === 100
+          ? viewer
+          : `0x${index.toString(16).padStart(40, '0')}`) as Address,
+        xp: index === 100 ? 1n : 10n,
+      })),
+    );
+    const handler = createReadHandler(
+      readEndpoints.leaderboard,
+      ({ db, query }) => getLeaderboard(db, deployment, query, now),
+      {
+        withDb: (load) => load(db),
+        chainId: () => chainId,
+        rateLimit: () => true,
+      },
+    );
+    const response = await handler(
+      new Request(
+        `https://test.example/api/leaderboard?scope=total&viewer=${viewer}`,
+      ),
+    );
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload).toMatchObject({
+      distributedXp: '1039',
+      rankedTraders: 103,
+      settledWeeks: ['2026-07-23'],
+      lastSettledAt: expect.any(String),
+      viewerRank: 103,
+      viewerEntry: {
+        rank: 103,
+        shareId: expect.stringMatching(/^[0-9a-f]{64}$/),
+        address: '0xaa00…0000',
+      },
+    });
+    expect(payload.entries).toHaveLength(100);
+    expect(JSON.stringify(payload)).not.toContain(viewer);
+    const byShareId = await getLeaderboard(
+      db,
+      deployment,
+      { scope: 'total' },
+      now,
+      payload.viewerEntry.shareId,
+    );
+    expect(byShareId.viewerEntry).toEqual(payload.viewerEntry);
+    const week = await getLeaderboard(
+      db,
+      deployment,
+      { scope: 'week', week: '2026-07-23', viewer },
+      now,
+    );
+    expect(week.viewerEntry).toMatchObject({
+      weekDelta: '1',
+      previousWeekDelta: null,
+    });
+  });
+
+  it('通过规则接口读取已校验的历史配置及周结算时点', async () => {
+    const handler = createReadHandler(
+      readEndpoints.xpRules,
+      ({ db, query }) => getLeaderboardRules(db, deployment, query, now),
+      {
+        withDb: (load) => load(db),
+        chainId: () => chainId,
+        rateLimit: () => true,
+      },
+    );
+    const result = await handler(
+      new Request('https://test.example/api/xp/rules?week=2026-07-23'),
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      rules: oldRules,
+      estimated: false,
+      configChecksum: xpChecksum(snapshot),
+      settlesAfter: '2026-07-30T01:00:00.000Z',
+    });
   });
 
   it('当前周通过真实读处理器标注预估，并按 minBlock 禁用缓存', async () => {

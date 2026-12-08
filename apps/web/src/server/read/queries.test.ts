@@ -101,6 +101,16 @@ describe('读 API 数据查询', () => {
     );
   });
 
+  it('优先返回允许的链上图片，其次返回题库图片', async () => {
+    expect((await getMarket(db, deployment, first, now)).imageUri).toBe(
+      'https://ipfs.io/ipfs/QmExample/cover.png',
+    );
+    expect((await getMarket(db, deployment, second, now)).imageUri).toBe(
+      'https://i.imgur.com/cover.png',
+    );
+    expect((await getMarket(db, deployment, finalised, now)).imageUri).toBe('');
+  });
+
   it('查询各结果持有人及同分类关联市场', async () => {
     const marketQueries = await import('./markets');
     const holderData = await marketQueries.listMarketHolders(
@@ -190,6 +200,7 @@ describe('读 API 数据查询', () => {
         oracle: address(11),
         creator: address(12),
         title: `题目 ${index}`,
+        imageUri: index === 1 ? 'ipfs://QmExample/cover.png' : '',
         timestampEnd: index === 4 ? current - 200n : current + 400n,
         ancillaryData: '0x' as const,
         ...(index === 4
@@ -233,6 +244,7 @@ describe('读 API 数据查询', () => {
           { zh: '否', en: 'No' },
         ],
         category: index === 3 ? 'tech' : 'politics',
+        imageUri: 'https://i.imgur.com/cover.png',
         opensAt: new Date(Number(current - 1000n) * 1000),
         closesAt: new Date(Number(current + 400n) * 1000),
         evidenceRequirements: index === 1 ? '公开数据来源' : '',
@@ -560,7 +572,12 @@ describe('读 API 数据查询', () => {
       { ...sell, ...row, side: 'sell' },
       { ...event(81, current - 100n), ...row, side: 'sell' },
     ]);
-    const point = (logIndex: number, tokenId: bigint, supply: bigint, price: bigint) => ({
+    const point = (
+      logIndex: number,
+      tokenId: bigint,
+      supply: bigint,
+      price: bigint,
+    ) => ({
       ...buy,
       logIndex,
       market: finalised,
@@ -568,18 +585,27 @@ describe('读 API 数据查询', () => {
       supply,
       price,
     });
-    await db.insert(pricePoints).values([
-      point(4, 1n, 3n * unit, unit / 2n),
-      point(8, 1n, 2n * unit, unit / 4n),
-      point(9, 2n, 4n * unit, unit),
-      point(11, 1n, 9n * unit, unit),
-    ]);
-    const result = await listTrades(db, chainId, { market: finalised }, {
-      limit: '10',
-    });
+    await db
+      .insert(pricePoints)
+      .values([
+        point(4, 1n, 3n * unit, unit / 2n),
+        point(8, 1n, 2n * unit, unit / 4n),
+        point(9, 2n, 4n * unit, unit),
+        point(11, 1n, 9n * unit, unit),
+      ]);
+    const result = await listTrades(
+      db,
+      chainId,
+      { market: finalised },
+      {
+        limit: '10',
+      },
+    );
     const payload = readEndpoints.marketTrades.response.parse(result);
     expect(payload.items.map(({ marketCap }) => marketCap)).toEqual([
-      undefined, '500000', '1500000',
+      undefined,
+      '500000',
+      '1500000',
     ]);
   });
 
@@ -618,8 +644,10 @@ describe('读 API 数据查询', () => {
       tokenId: '1',
       name: '1',
       amount: unit.toString(),
-      cost: '45',
-      averageCost: '45',
+      cost: '50',
+      averageCost: '50',
+      unrealizedPnl: ((marginalPrice * unit) / 10n ** 30n - 50n).toString(),
+      unrealizedReturn: Number((marginalPrice * unit) / 10n ** 30n - 50n) * 2,
       marginalPrice: marginalPrice.toString(),
       estimatedValue: ((marginalPrice * unit) / 10n ** 30n).toString(),
     });
@@ -795,5 +823,80 @@ describe('读 API 数据查询', () => {
         })
       ).status,
     ).toBe(404);
+  });
+  it('用两次买入的移动平均成本核算部分卖出，并保留剩余成本', async () => {
+    const trader = address(199);
+    const router = deployment.addresses.router.toLowerCase() as Address;
+    const history = [
+      { id: 100, side: 'buy', quantity: 2n * unit, total: 200_000n },
+      { id: 101, side: 'buy', quantity: 3n * unit, total: 800_000n },
+      { id: 102, side: 'sell', quantity: 2n * unit, total: 450_000n },
+    ] as const;
+    for (const { id, side, quantity, total } of history) {
+      await db.insert(rawEvents).values([
+        {
+          ...event(id, current, 0),
+          address: first,
+          topics: encodeEventTopics({
+            abi: ftMarketV2Abi,
+            eventName: 'Transfer',
+            args: {
+              sender: side === 'buy' ? zeroAddress : trader,
+              receiver: side === 'buy' ? trader : router,
+              id: 1n,
+            },
+          }) as readonly Hex[],
+          data: encodeAbiParameters(
+            [{ type: 'address' }, { type: 'uint256' }],
+            [router, quantity],
+          ),
+        },
+        { ...event(id, current, 2), address: router, topics: [], data: '0x' },
+      ]);
+      await db.insert(trades).values({
+        ...event(id, current, 2),
+        user: trader,
+        market: first,
+        tokenId: 1n,
+        side,
+        otAmount: quantity,
+        collateralAmount: total,
+        protocolFee: 1000n,
+        integratorFee: 2000n,
+      });
+    }
+    await db
+      .insert(holdings)
+      .values({
+        chainId,
+        market: first,
+        address: trader,
+        tokenId: 1n,
+        amount: 3n * unit,
+      });
+    const page = readEndpoints.userTrades.response.parse(
+      await listTrades(db, chainId, { address: trader }, { limit: '3' }),
+    );
+    expect(
+      page.items.map(({ realizedPnl, realizedReturn }) => [
+        realizedPnl,
+        realizedReturn,
+      ]),
+    ).toEqual([
+      ['50000', 12.5],
+      [null, null],
+      [null, null],
+    ]);
+    const [position] = readEndpoints.userHoldings.response.parse(
+      await getHoldings(db, deployment, trader, now),
+    );
+    expect(position).toMatchObject({
+      cost: '600000',
+      averageCost: '200000',
+      amount: (3n * unit).toString(),
+    });
+    expect(position?.unrealizedPnl).toBe(
+      (BigInt(position!.estimatedValue) - 600_000n).toString(),
+    );
   });
 });

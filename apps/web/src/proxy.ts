@@ -5,7 +5,7 @@ import { isRestrictedRegion } from './server/users/region';
 
 const localize = createMiddleware(routing);
 const regionPage = 'region-restricted';
-const publicReadPages = new Set(['terms', 'risk', 'leaderboard']);
+const publicReadPages = new Set(['terms', 'risk', 'leaderboard', 'xp']);
 
 export function proxy(request: NextRequest) {
   if (/^\/api(?:\/|$)/.test(request.nextUrl.pathname))
@@ -23,8 +23,12 @@ export function proxy(request: NextRequest) {
   const path = segments.join('/');
   if (
     path === regionPage ||
-    (process.env.ADMIN_ALLOW_RESTRICTED === 'true' && segments[0] === 'admin') ||
-    (process.env.RESTRICT_READS === 'false' && publicReadPages.has(path))
+    (process.env.ADMIN_ALLOW_RESTRICTED === 'true' &&
+      segments[0] === 'admin') ||
+    (process.env.RESTRICT_READS === 'false' &&
+      (publicReadPages.has(path) ||
+        (segments[0] === 'xp' &&
+          (segments[1] === 'share' || segments[1] === 'card'))))
   )
     return response;
 

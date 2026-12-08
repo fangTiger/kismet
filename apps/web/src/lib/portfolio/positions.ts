@@ -82,7 +82,7 @@ export async function valueLivePosition(
         const { tokenId, balance, supply } = outcome;
         const worthless = losers.has(tokenId);
         let price = prices.get(supply);
-        if (!worthless && !price) {
+        if (!price) {
           price = arcRpc.readContract({
             address: position.curve,
             abi: powerCurveAbi,
@@ -92,9 +92,7 @@ export async function valueLivePosition(
           });
           prices.set(supply, price);
         }
-        const estimatedValue = worthless
-          ? 0n
-          : ((await price!) * balance) / valueScale;
+        const estimatedValue = ((await price) * balance) / valueScale;
         return { tokenId, balance, worthless, estimatedValue };
       }),
   );

@@ -29,6 +29,13 @@
       "when": 1796697643370,
       "tag": "0003_circle_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796706391663,
+      "tag": "0004_market_images",
+      "breakpoints": true
     }
   ]
 }

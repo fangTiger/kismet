@@ -3,6 +3,8 @@ import { getTranslations } from 'next-intl/server';
 import { MarketDetail } from '../../../../components/market/market-detail';
 import type { Locale } from '../../../../i18n/routing';
 import { marketTitle } from '../../../../lib/market-data';
+import { marketSharePaths } from '../../../../lib/share';
+import { shareMetadata } from '../../../../server/social/data';
 import {
   loadMarketDetails,
   loadMarketTrades,
@@ -25,17 +27,12 @@ export async function generateMetadata({
   const title = marketTitle(details, locale);
   const description =
     details.rules || details.evidenceRequirements || t('description');
-  return {
+  return shareMetadata(
+    locale,
+    marketSharePaths(locale, details.market),
     title,
     description,
-    openGraph: {
-      title,
-      description,
-      siteName: 'Kismet',
-      type: 'website',
-      locale: locale === 'zh' ? 'zh_CN' : 'en_US',
-    },
-  };
+  );
 }
 
 export default async function MarketPage({

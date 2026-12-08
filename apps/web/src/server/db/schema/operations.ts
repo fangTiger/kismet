@@ -34,6 +34,7 @@ export const questionBank = pgTable(
     title: jsonb('title').$type<LocalizedText>().notNull(),
     outcomes: jsonb('outcomes').$type<LocalizedText[]>().notNull(),
     category: text('category').notNull(),
+    imageUri: text('image_uri').notNull().default(''),
     opensAt: dateTime('opens_at').notNull(),
     closesAt: dateTime('closes_at').notNull(),
     evidenceRequirements: text('evidence_requirements').notNull(),

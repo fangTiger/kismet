@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { questionInputSchema } from 'kismet-api';
+import {
+  allowedMarketImage,
+  marketImageHosts,
+  questionInputSchema,
+} from 'kismet-api';
 import { keccak256, stringToHex, type Address, type Hash } from 'viem';
 import type { z } from 'zod';
 import type { Database, DatabaseTransaction } from '../db/client';
@@ -74,6 +78,14 @@ export function createQuestionBank({
     async saveQuestion(actor: Address, input: QuestionInput, id?: string) {
       return withWalletLock(async () => {
         const changedAt = now();
+        if (
+          input.imageUri &&
+          !allowedMarketImage(
+            input.imageUri,
+            marketImageHosts(process.env.MARKET_IMAGE_HOSTS),
+          )
+        )
+          throw new OperationError(400, '图片地址不在允许的 HTTPS 主机名单内');
         if (
           input.opensAt >= input.closesAt ||
           (input.status === 'scheduled' && input.opensAt <= changedAt)

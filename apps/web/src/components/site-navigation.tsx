@@ -11,7 +11,6 @@ import {
   Sparkles,
   Moon,
   Sun,
-  Trophy,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
@@ -24,7 +23,7 @@ import { WalletButton } from './wallet/wallet-button';
 
 const links = [
   { href: '/', label: 'markets', icon: Layers3 },
-  { href: '/leaderboard', label: 'leaderboard', icon: Trophy },
+  { href: '/xp', label: 'xp', icon: Sparkles },
   { href: '/portfolio', label: 'account', icon: CircleUserRound },
 ] as const;
 
@@ -43,7 +42,7 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
   const active = (href: string) =>
     href === '/'
       ? pathname === '/' || pathname.startsWith('/markets/')
-      : pathname === href;
+      : pathname === href || (href === '/xp' && pathname.startsWith('/xp/'));
   const [theme, setTheme] = useState(initialTheme);
   const ThemeIcon = theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor;
 
@@ -69,11 +68,7 @@ export function SiteNavigation({ initialTheme }: { initialTheme: Theme }) {
             </span>
           </Link>
           <nav className="desktop-nav" aria-label={t('primary')}>
-            {[
-              ...links.slice(0, 2),
-              { href: '/portfolio#xp', label: 'xp' as const },
-              links[2],
-            ].map(({ href, label }) => (
+            {links.map(({ href, label }) => (
               <Link
                 key={href}
                 href={href}

@@ -13,6 +13,7 @@ export interface HoldingMovement {
   timestamp: bigint;
   amount: bigint;
   cost: bigint;
+  sale?: { id: string; proceeds: bigint };
 }
 
 interface Lot {
@@ -79,17 +80,22 @@ async function readTransfersAndBuys(
   chainId: number,
   {
     address,
+    addresses = address ? [address] : undefined,
     marketAddresses,
     blockNumber,
+    forPnl = false,
   }: {
     address?: Address;
+    addresses?: readonly Address[];
+    forPnl?: boolean;
     marketAddresses?: readonly Address[];
     blockNumber?: bigint;
   },
 ) {
-  if (marketAddresses?.length === 0) return [];
-  const addressTopic = address ? pad(address, { size: 32 }) : undefined;
-  const [transfers, buys] = await Promise.all([
+  if (marketAddresses?.length === 0 || addresses?.length === 0) return [];
+  const owners = addresses && new Set(addresses);
+  const addressTopics = addresses?.map((owner) => pad(owner, { size: 32 }));
+  const [transfers, tradeRows] = await Promise.all([
     db
       .select()
       .from(rawEvents)
@@ -103,10 +109,10 @@ async function readTransfersAndBuys(
           blockNumber === undefined
             ? undefined
             : lte(rawEvents.blockNumber, blockNumber),
-          addressTopic
+          addressTopics
             ? or(
-                sql`${rawEvents.topics}->>1 = ${addressTopic}`,
-                sql`${rawEvents.topics}->>2 = ${addressTopic}`,
+                inArray(sql<string>`${rawEvents.topics}->>1`, addressTopics),
+                inArray(sql<string>`${rawEvents.topics}->>2`, addressTopics),
               )
             : undefined,
         ),
@@ -130,8 +136,8 @@ async function readTransfersAndBuys(
       .where(
         and(
           eq(trades.chainId, chainId),
-          eq(trades.side, 'buy'),
-          address ? eq(trades.user, address) : undefined,
+          forPnl ? undefined : eq(trades.side, 'buy'),
+          addresses ? inArray(trades.user, addresses) : undefined,
           marketAddresses ? inArray(trades.market, marketAddresses) : undefined,
           blockNumber === undefined
             ? undefined
@@ -145,6 +151,7 @@ async function readTransfersAndBuys(
       ),
   ]);
 
+  type Sale = NonNullable<HoldingMovement['sale']>;
   const decoded = transfers.flatMap((raw) => {
     const event = decodeMarket(raw);
     if (event?.eventName !== 'Transfer') return [];
@@ -152,30 +159,45 @@ async function readTransfersAndBuys(
     const from = lower(sender);
     const to = lower(receiver);
     return amount > 0n && from !== to
-      ? [{ raw, from, to, caller: lower(caller), id, amount, cost: 0n }]
+      ? [
+          {
+            raw,
+            from,
+            to,
+            caller: lower(caller),
+            id,
+            amount,
+            cost: 0n,
+            sale: undefined as Sale | undefined,
+          },
+        ]
       : [];
   });
 
-  // Router 买入事件位于铸币之后，使用同交易中对应的 OT 铸币作为批次起点。
-  const mintKey = (
-    txHash: string,
+  // 成交在份额转移后记录，按同一交易、市场、结果、用户和数量定位转移。
+  const keyFor = (
+    tx: string,
     market: Address,
     tokenId: bigint,
     owner: Address,
     quantity: bigint,
-  ) => `${txHash}:${market}:${tokenId}:${owner}:${quantity}`;
+  ) => `${tx}:${market}:${tokenId}:${owner}:${quantity}`;
   const mints = new Map<string, (typeof decoded)[number][]>();
+  const spends = new Map<string, (typeof decoded)[number][]>();
   for (const transfer of decoded) {
-    if (transfer.from !== zeroAddress) continue;
-    const { raw, id, to, amount } = transfer;
-    const key = mintKey(raw.txHash, raw.address, id, to, amount);
-    const matches = mints.get(key) ?? [];
+    const { raw, from, to, id, amount } = transfer;
+    const mint = from === zeroAddress;
+    if (!mint && !forPnl) continue;
+    const map = mint ? mints : spends;
+    const key = keyFor(raw.txHash, raw.address, id, mint ? to : from, amount);
+    const matches = map.get(key) ?? [];
     matches.push(transfer);
-    mints.set(key, matches);
+    map.set(key, matches);
   }
-  for (const { trade, router } of buys) {
-    const matches = mints.get(
-      mintKey(
+  for (const { trade, router } of tradeRows) {
+    const map = trade.side === 'buy' ? mints : spends;
+    const matches = map.get(
+      keyFor(
         trade.txHash,
         trade.market,
         trade.tokenId,
@@ -185,28 +207,45 @@ async function readTransfersAndBuys(
     );
     if (!matches) continue;
     for (let index = matches.length - 1; index >= 0; index--) {
-      const transfer = matches[index];
+      const transfer = matches[index]!;
       if (
         transfer.raw.logIndex >= trade.logIndex ||
         (router && transfer.caller !== router)
       )
         continue;
-      transfer.cost = tradeCollateral(trade);
+      if (trade.side === 'buy') {
+        transfer.cost = forPnl
+          ? trade.collateralAmount
+          : tradeCollateral(trade);
+      } else {
+        if (router && transfer.to !== router && transfer.to !== zeroAddress)
+          continue;
+        transfer.sale = {
+          id: tradeEventKey(trade),
+          proceeds: trade.collateralAmount,
+        };
+      }
       matches.splice(index, 1);
       break;
     }
   }
 
-  return decoded.flatMap(({ raw, from, to, id, amount, cost }) => {
+  return decoded.flatMap(({ raw, from, to, id, amount, cost, sale }) => {
     const movement = {
       market: raw.address,
       tokenId: id,
       timestamp: raw.blockTimestamp,
     };
     const changes: HoldingMovement[] = [];
-    if (from !== zeroAddress && (!address || address === from))
-      changes.push({ ...movement, owner: from, amount: -amount, cost: 0n });
-    if (to !== zeroAddress && (!address || address === to))
+    if (from !== zeroAddress && (!owners || owners.has(from)))
+      changes.push({
+        ...movement,
+        owner: from,
+        amount: -amount,
+        cost: 0n,
+        sale,
+      });
+    if (to !== zeroAddress && (!owners || owners.has(to)))
       changes.push({ ...movement, owner: to, amount, cost });
     return changes;
   });
@@ -236,4 +275,42 @@ export async function readHoldingCosts(
     costs.set(holdingKey(market, tokenId), cost);
   }
   return costs;
+}
+
+export function tradeEventKey(trade: { txHash: string; logIndex: number }) {
+  return `${trade.txHash}:${trade.logIndex}`;
+}
+
+export async function readPnlLedger(
+  db: Database,
+  chainId: number,
+  addresses: readonly Address[],
+  marketAddresses: readonly Address[],
+  blockNumber?: bigint,
+) {
+  const movements = await readTransfersAndBuys(db, chainId, {
+    addresses,
+    marketAddresses,
+    blockNumber,
+    forPnl: true,
+  });
+  const positions = new Map<string, { amount: bigint; cost: bigint }>();
+  const sales = new Map<string, { value: bigint; cost: bigint }>();
+  for (const { owner, market, tokenId, amount, cost, sale } of movements) {
+    const key = `${owner}:${holdingKey(market, tokenId)}`;
+    const position = positions.get(key) ?? { amount: 0n, cost: 0n };
+    if (amount > 0n) {
+      position.amount += amount;
+      position.cost += cost;
+    } else if (position.amount > 0n) {
+      const spent = -amount < position.amount ? -amount : position.amount;
+      const basis = (position.cost * spent) / position.amount;
+      position.amount -= spent;
+      position.cost -= basis;
+      if (sale && spent === -amount)
+        sales.set(sale.id, { value: sale.proceeds - basis, cost: basis });
+    }
+    positions.set(key, position);
+  }
+  return { positions, sales };
 }

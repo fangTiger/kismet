@@ -1,5 +1,8 @@
 'use client';
 
+import { Pnl } from './pnl';
+import { pnlReturn } from '../../lib/pnl';
+
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Address } from 'viem';
@@ -97,6 +100,14 @@ export function Positions({
         .filter(({ worthless }) => !settling || worthless)
         .map(({ tokenId, balance, worthless, estimatedValue }) => {
           const indexed = costs.get(`${market}/${tokenId}`);
+          const indexedCost =
+            indexed && BigInt(indexed.amount) === balance
+              ? BigInt(indexed.cost)
+              : undefined;
+          const unrealizedPnl =
+            indexedCost === undefined
+              ? undefined
+              : estimatedValue - indexedCost;
           const outcome = metadata?.outcomes.find(
             (row) => BigInt(row.tokenId) === tokenId,
           );
@@ -108,7 +119,13 @@ export function Positions({
             balance,
             worthless,
             estimatedValue,
-            averageCost: indexed?.averageCost,
+            averageCost:
+              indexedCost === undefined ? undefined : indexed?.averageCost,
+            unrealizedPnl,
+            unrealizedReturn:
+              unrealizedPnl === undefined || indexedCost === undefined
+                ? null
+                : pnlReturn(unrealizedPnl, indexedCost),
             label: outcome
               ? outcomeName(outcome, locale)
               : (indexed?.name ?? tokenId.toString()),
@@ -172,7 +189,10 @@ export function Positions({
                   <th scope="col">{t('outcome')}</th>
                   <th scope="col">{t('quantity')}</th>
                   <th scope="col">{t('averageCost')}</th>
-                  <th scope="col">{t('estimatedValue')}</th>
+                  <th scope="col" title={t('markValueHint')}>
+                    {t('estimatedValue')}
+                  </th>
+                  <th scope="col">{t('unrealizedPnl')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,6 +220,12 @@ export function Positions({
                         : `${formatUsdc(row.averageCost, locale)} USDC`}
                     </td>
                     <td>{formatUsdc(row.estimatedValue, locale)} USDC</td>
+                    <td>
+                      <Pnl
+                        value={row.unrealizedPnl}
+                        percent={row.unrealizedReturn}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>

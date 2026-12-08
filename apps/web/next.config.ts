@@ -1,3 +1,4 @@
+import { marketImageHosts } from 'kismet-api/market-image';
 import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
 
@@ -9,6 +10,17 @@ const cdpStub = './src/lib/stubs/cdp-sdk.ts';
 const config: NextConfig = {
   // 保留监听来源，避免 HTTPS 反代后的地区改写被识别为外部请求。
   skipProxyUrlNormalize: true,
+  images: {
+    remotePatterns: marketImageHosts(process.env.MARKET_IMAGE_HOSTS).map(
+      (hostname) => ({
+        protocol: 'https',
+        hostname,
+        port: '',
+        pathname: '/**',
+      }),
+    ),
+    maximumRedirects: 0,
+  },
   turbopack: {
     resolveAlias: { '@coinbase/cdp-sdk': cdpStub },
   },

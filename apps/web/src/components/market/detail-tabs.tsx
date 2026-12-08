@@ -1,5 +1,8 @@
 'use client';
 
+import { Pnl } from '../portfolio/pnl';
+import { pnlReturn } from '../../lib/pnl';
+
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -83,6 +86,7 @@ function RecentTrades({
               <th>{t('amount')}</th>
               <th>{t('executionPrice')}</th>
               <th title={t('tradeMarketCapHint')}>{labels('marketCap')}</th>
+              <th>{t('realizedPnl')}</th>
               <th>{t('trader')}</th>
             </tr>
           </thead>
@@ -131,6 +135,12 @@ function RecentTrades({
                     {trade.marketCap === undefined
                       ? '—'
                       : formatMarketMoney(trade.marketCap, locale)}
+                  </td>
+                  <td>
+                    <Pnl
+                      value={trade.realizedPnl}
+                      percent={trade.realizedReturn}
+                    />
                   </td>
                   <td>
                     <a
@@ -267,8 +277,8 @@ function MyPositions({
             <th>{m('outcomeView')}</th>
             <th>{t('amount')}</th>
             <th>{t('cost')}</th>
-            <th>{m('marketCap')}</th>
-            <th>{t('pnl')}</th>
+            <th title={t('markValueHint')}>{t('markValue')}</th>
+            <th>{t('unrealizedPnl')}</th>
           </tr>
         </thead>
         <tbody>
@@ -301,13 +311,15 @@ function MyPositions({
                     : formatMarketMoney(indexedCost, locale)}
                 </td>
                 <td>{formatMarketMoney(estimatedValue, locale)}</td>
-                <td
-                  className="change-24h"
-                  data-direction={
-                    pnl && pnl > 0n ? 'up' : pnl && pnl < 0n ? 'down' : 'flat'
-                  }
-                >
-                  {pnl === undefined ? '—' : formatMarketMoney(pnl, locale)}
+                <td>
+                  <Pnl
+                    value={pnl}
+                    percent={
+                      pnl === undefined || indexedCost === undefined
+                        ? null
+                        : pnlReturn(pnl, indexedCost)
+                    }
+                  />
                 </td>
               </tr>
             );

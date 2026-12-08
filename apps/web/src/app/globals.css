@@ -1921,7 +1921,7 @@ select {
   gap: 1px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--line);
+  background: transparent;
   overflow: clip;
 }
 .terminal-card {
@@ -1931,7 +1931,7 @@ select {
   padding: 0;
   border: 0;
   border-radius: 0;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .terminal-card:is(:hover, :focus-within) { box-shadow: none; }
 .terminal-card-link {
@@ -2253,4 +2253,99 @@ select {
 
 @media (max-width: 359px) {
   :root { --shell-gutter: 12px; }
+}
+
+.xp-page { width: min(100%, 1440px); margin-inline: auto; padding: clamp(14px, 3vw, 36px) clamp(11px, 2.5vw, 28px) 36px; }
+.xp-header, .xp-controls, .xp-rankings-header, .xp-spotlight-heading, .xp-spotlight-trader, .share-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.xp-header { margin-bottom: 21px; }
+.xp-header h1 { display: flex; align-items: center; gap: 10px; font-size: clamp(1.55rem, 3.5vw, 2.5rem); font-weight: 600; letter-spacing: -.04em; }
+.xp-header h1 svg, .xp-spotlight-heading svg { color: var(--quote); }
+.xp-header p { color: var(--muted); font-size: .83rem; margin-top: 4px; }
+.xp-controls { justify-content: flex-start; gap: 7px; }
+.xp-controls select { min-height: 40px; max-width: 100%; }
+.xp-controls .view-toggle { min-height: 40px; }
+.xp-stats {
+  margin: 0 0 15px; display: grid; grid-template-columns: 1.12fr 1fr 1fr;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.xp-stats > div { padding: clamp(10px, 2vw, 19px); min-width: 0; }
+.xp-stats > div + div { border-inline-start: 1px solid var(--line); }
+.xp-stats > div:first-child { background: linear-gradient(115deg, var(--wash), transparent 87%); }
+.xp-stats dt, .xp-comparison dt { font-size: .74rem; color: var(--muted); }
+.xp-stats dd { margin: 4px 0 0; font-size: clamp(1rem, 3vw, 1.75rem); font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.xp-stats > div:first-child dd { color: var(--quote); }
+.xp-stats > div:last-child dd { font-size: clamp(.79rem, 2vw, 1.15rem); margin-top: 8px; }
+.xp-stats dd small, .xp-spotlight-value small { font-size: .52em; }
+.xp-columns { display: grid; gap: 13px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.xp-rankings, .xp-spotlight { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.xp-rankings { scroll-margin-top: 78px; overflow: hidden; }
+.xp-rankings-header { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.xp-rankings h2, .xp-spotlight h2, .share-heading h2 { font-size: 1.04rem; font-weight: 600; }
+.xp-search { display: flex; align-items: center; gap: 8px; padding-inline: 10px; border: 1px solid var(--line); border-radius: 8px; min-height: 38px; color: var(--muted); width: min(100%, 300px); }
+.xp-search input { width: 100%; min-width: 0; color: var(--ink); }
+.xp-search:focus-within { border-color: var(--quote); }
+.xp-search input:focus { outline: none; }
+.xp-table-wrap { overflow-x: auto; }
+.xp-table { width: 100%; border-collapse: collapse; min-width: 457px; font-size: .83rem; font-variant-numeric: tabular-nums; }
+.xp-table :is(th, td) { text-align: left; padding: 9px 12px; white-space: nowrap; }
+.xp-table thead { color: var(--muted); font-size: .72rem; background: var(--panel-alt, var(--panel)); }
+.xp-table thead th { font-weight: 500; }
+.xp-table thead small { font-size: .9em; display: block; opacity: .85; }
+.xp-table tbody tr { border-top: 1px solid var(--line); }
+.xp-table tbody tr:hover { background: var(--subtle); }
+.xp-table tr[data-viewer='true'] { background: var(--wash); }
+.xp-table :is(th, td):first-child { padding-inline-start: 16px; }
+.xp-table td:last-child { text-align: right; }
+.xp-rank { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 29px; min-height: 28px; color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; }
+.xp-rank[data-medal] { border-radius: 7px; padding-inline: 4px; }
+.xp-rank[data-medal='1'] { color: light-dark(#865000, #ffca73); background: light-dark(#f9efdc, #3f3121); }
+.xp-rank[data-medal='2'] { color: light-dark(#4a6582, #b5d0ef); background: light-dark(#e8eff8, #25374d); }
+.xp-rank[data-medal='3'] { color: light-dark(#914722, #eaa884); background: light-dark(#f9eae1, #3a2a2b); }
+.xp-trader { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; }
+.xp-trader > span:last-child { min-width: 0; }
+.xp-trader strong { display: block; overflow: hidden; text-overflow: ellipsis; max-width: 19ch; font-weight: 600; }
+.xp-trader small, .xp-pinned, .xp-delta { display: block; font-size: .71rem; color: var(--muted); }
+.xp-pinned { color: var(--quote); margin-top: 3px; }
+.xp-delta { margin-top: 3px; }
+.xp-delta[data-direction='down'], .pnl-value[data-direction='down'] { color: var(--down); }
+.xp-delta[data-direction='up'], .pnl-value[data-direction='up'] { color: var(--up); }
+.xp-avatar { display: grid; place-items: center; flex: none; width: 33px; height: 33px; border-radius: 8px; color: #f4f8ff; font-size: .71rem; font-weight: 600; }
+.xp-meter { display: block; width: clamp(61px, 10vw, 140px); height: 6px; border: 0; border-radius: 99px; background: var(--line); }
+.xp-meter::-webkit-meter-bar { border: 0; border-radius: 99px; background: var(--line); }
+.xp-meter::-webkit-meter-optimum-value { border-radius: 99px; background: var(--quote); }
+.xp-meter::-moz-meter-bar { border-radius: 99px; background: var(--quote); }
+.xp-status { padding: 12px 16px; }
+.xp-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 9px; border-top: 1px solid var(--line); padding: 9px 13px; color: var(--muted); font-size: .74rem; }
+.xp-pagination button, .share-icon { min-height: 33px; min-width: 33px; padding: 0; }
+.xp-spotlight { display: grid; gap: 16px; padding: 16px; background: radial-gradient(ellipse at 100% 0%, var(--page-glow), transparent 68%), var(--panel); }
+.xp-spotlight-heading h2 { display: inline-flex; align-items: center; gap: 7px; }
+.xp-spotlight-trader .xp-avatar { width: 39px; height: 39px; }
+.xp-spotlight-value { font-size: clamp(1.9rem, 5vw, 3.25rem); color: var(--quote); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1.05; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.xp-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-block: 12px; border-block: 1px solid var(--line); }
+.xp-comparison dd { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.xp-spotlight .share-trigger { justify-content: space-between; }
+.share-dialog { position: fixed; z-index: 81; inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; display: grid; gap: 12px; padding: clamp(13px, 3vw, 22px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.share-preview { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 8px; border: 1px solid var(--line); }
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.xp-rules-dialog { max-width: 575px; }
+.xp-rule-list { margin: 0; font-size: .83rem; }
+.xp-rule-list > div { padding: 9px 0; border-top: 1px solid var(--line); }
+.xp-rule-list dt { font-weight: 600; margin-bottom: 4px; }
+.xp-rule-list dd { color: var(--muted); }
+.xp-checksum { overflow-wrap: anywhere; }
+.xp-shared { display: grid; gap: 13px; width: min(calc(100% - 24px), 760px); margin: 26px auto; padding: clamp(14px, 3vw, 25px); }
+.xp-shared h1 { font-size: clamp(1.3rem, 3vw, 1.95rem); font-weight: 600; }
+.pnl-value { display: inline-grid; white-space: nowrap; font-variant-numeric: tabular-nums; gap: 1px; }
+.pnl-value small { font-size: .81em; color: inherit; }
+
+@media (min-width: 920px) {
+  .xp-columns { grid-template-columns: minmax(0, 1fr) minmax(274px, .42fr); }
+}
+@media (max-width: 520px) {
+  .xp-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .xp-stats > div:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--line); }
+  .xp-stats > div:last-child dd { margin-top: 3px; }
+  .xp-controls .view-toggle { flex: 1; }
 }

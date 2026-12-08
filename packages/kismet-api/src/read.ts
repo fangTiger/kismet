@@ -109,6 +109,7 @@ const marketDetails = marketSummary.extend({
     finalisedAt: uintString.nullable(),
   }),
 });
+const signedAmount = z.string().regex(/^-?(?:0|[1-9][0-9]*)$/);
 const trade = z.object({
   txHash: hashSchema,
   logIndex: z.number().int().nonnegative(),
@@ -122,9 +123,20 @@ const trade = z.object({
   protocolFee: uintString,
   integratorFee: uintString,
   otAmount: uintString,
+  realizedPnl: signedAmount
+    .nullable()
+    .optional()
+    .describe('已实现盈亏，六位 USDC 最小单位'),
+  realizedReturn: z
+    .number()
+    .nullable()
+    .optional()
+    .describe('已实现收益率，单位为百分点'),
   marketCap: uintString
     .optional()
-    .describe('成交后的结果市值，六位 USDC 最小单位。取同一交易的成交后供应和边际价格，缺少对应快照时省略'),
+    .describe(
+      '成交后的结果市值，六位 USDC 最小单位。取同一交易的成交后供应和边际价格，缺少对应快照时省略',
+    ),
 });
 const holding = z.object({
   market: addressSchema,
@@ -138,6 +150,14 @@ const holding = z.object({
   ),
   cost: uintString.describe('持仓总成本，以 USDC 最小单位表示'),
   marginalPrice: uintString,
+  unrealizedPnl: signedAmount
+    .optional()
+    .describe('未实现盈亏，六位 USDC 最小单位'),
+  unrealizedReturn: z
+    .number()
+    .nullable()
+    .optional()
+    .describe('未实现收益率，单位为百分点'),
   estimatedValue: uintString.describe(
     '基于边际价格的持仓估值，以 USDC 最小单位向下取整',
   ),
@@ -176,8 +196,15 @@ const xpRules = z.object({
   effectiveAt: z.string(),
 });
 const leaderboardEntry = z.object({
-  rank: z.number().int().positive().max(100),
+  rank: z.number().int().positive(),
   address: z.string().regex(/^0x[a-f0-9]{4}…[a-f0-9]{4}$/),
+  shareId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .describe('用于共享排名的不透明地址标识'),
+  displayName: z.string().min(1).optional(),
+  weekDelta: signedAmount.nullable(),
+  previousWeekDelta: signedAmount.nullable(),
   xp: uintString,
   referralXp: uintString,
   totalXp: uintString,
@@ -392,8 +419,31 @@ export const readEndpoints = {
       estimated: z.boolean(),
       notice: z.string(),
       entries: z.array(leaderboardEntry).max(100),
-      viewerRank: z.number().int().positive().max(100).optional(),
-      settledWeeks: z.array(weekDate).optional(),
+      viewerRank: z.number().int().positive().optional(),
+      viewerEntry: leaderboardEntry.optional(),
+      currentWeek: weekDate,
+      settledWeeks: z.array(weekDate),
+      distributedXp: uintString,
+      rankedTraders: z.number().int().nonnegative(),
+      lastSettledAt: z.iso.datetime().nullable(),
+    }),
+  },
+  xpRules: {
+    path: '/api/xp/rules',
+    method: 'get',
+    params: emptyParams,
+    query: z.strictObject({ week: weekDate.optional() }),
+    response: z.object({
+      week: weekDate,
+      estimated: z.boolean(),
+      rules: xpRules,
+      settlesAfter: z.iso.datetime(),
+      settledAt: z.iso.datetime().nullable(),
+      configChecksum: hashSchema.nullable(),
+      indexedBlock: uintString.nullable(),
+      minHoldingSeconds: z.number().int().positive(),
+      referralWeeks: z.number().int().positive(),
+      notice: z.string(),
     }),
   },
   status: {

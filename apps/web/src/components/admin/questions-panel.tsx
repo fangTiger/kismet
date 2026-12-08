@@ -36,6 +36,7 @@ function createDraft(question?: Question): Draft {
       title: question.title,
       outcomes: question.outcomes,
       category: question.category,
+      imageUri: question.imageUri ?? '',
       opensAt: localInput(question.opensAt),
       closesAt: localInput(question.closesAt),
       evidenceRequirements: question.evidenceRequirements,
@@ -52,6 +53,7 @@ function createDraft(question?: Question): Draft {
       { zh: '', en: '' },
     ],
     category: '',
+    imageUri: '',
     opensAt: '',
     closesAt: '',
     evidenceRequirements: '',
@@ -126,6 +128,7 @@ function QuestionEditor({
     field:
       | 'chainTitle'
       | 'category'
+      | 'imageUri'
       | 'otSeed'
       | 'maxSeedSpend'
       | 'opensAt'
@@ -136,7 +139,7 @@ function QuestionEditor({
       <label key={field} className="admin-field">
         {t(field)}
         <input
-          type={time ? 'datetime-local' : 'text'}
+          type={time ? 'datetime-local' : field === 'imageUri' ? 'url' : 'text'}
           step={time ? 1 : undefined}
           inputMode={
             field === 'otSeed' || field === 'maxSeedSpend'
@@ -156,6 +159,7 @@ function QuestionEditor({
       <fieldset disabled={saving} className="admin-form-grid">
         {textField('chainTitle')}
         {textField('category')}
+        {textField('imageUri')}
         {locales.map((lang) => (
           <label key={lang} className="admin-field">
             {t(lang === 'zh' ? 'titleZh' : 'titleEn')}

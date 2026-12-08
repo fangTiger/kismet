@@ -1,20 +1,11 @@
-import { headers } from 'next/headers';
-import { getTranslations } from 'next-intl/server';
-import {
-  Leaderboard,
-  LeaderboardTable,
-} from '../../../components/portfolio/leaderboard';
-import { isRestrictedRegion } from '../../../server/users/region';
+import { redirect } from 'next/navigation';
+import { shareLocale } from '../../../server/social/data';
 
-export async function generateMetadata() {
-  const t = await getTranslations('Leaderboard');
-  return { title: t('title') };
-}
-
-export default async function LeaderboardPage() {
-  return isRestrictedRegion({ headers: await headers() }) ? (
-    <LeaderboardTable />
-  ) : (
-    <Leaderboard />
-  );
+export default async function LeaderboardPage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  return redirect(`/${shareLocale(locale)}/xp#rankings`);
 }

@@ -44,3 +44,38 @@ it('市值刻度按量级显示，并拉开平直曲线的范围', () => {
   expect(minimumChartRange(1, 10)).toBeUndefined();
   expect(minimumChartRange(0, 0)?.minValue).toBe(0);
 });
+
+it('终裁曲线以当前市值收尾，保留之前的历史点', async () => {
+  const { marketCapSeries } = await import('./market-data');
+  const history = {
+    market: '0x0000000000000000000000000000000000000001',
+    tokenId: '1',
+    granularity: '1h',
+    from: '10',
+    to: '50',
+    points: [
+      {
+        bucketStart: '10',
+        supply: '1000000000000000000',
+        price: '1000000000000000000',
+      },
+    ],
+  } as const;
+  const response = { ...history, points: [...history.points] };
+  expect(
+    marketCapSeries(response, { marketCap: '300000' }, 'finalised', 75),
+  ).toEqual([
+    { time: 10, value: 1 },
+    { time: 49, value: 1 },
+    { time: 75, value: 0.3 },
+  ]);
+  expect(
+    marketCapSeries(response, { marketCap: '1000000' }, 'finalised', 75).at(-1),
+  ).toEqual({ time: 75, value: 1 });
+  expect(
+    marketCapSeries(response, { marketCap: '300000' }, 'trading', 75),
+  ).toEqual([
+    { time: 10, value: 1 },
+    { time: 49, value: 1 },
+  ]);
+});

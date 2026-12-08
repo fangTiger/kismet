@@ -22,7 +22,7 @@ import { formatProbability } from '../../lib/format';
 import {
   chartGranularity,
   initialHistory,
-  marketCap,
+  marketCapSeries,
   marketHistoryQuery,
   marketShare,
   outcomeName,
@@ -125,8 +125,13 @@ function BrowserChart({
     void import('lightweight-charts')
       .then((charts) => {
         if (!active) return;
-        const { ColorType, LineSeries, PriceScaleMode, TickMarkType, createChart } =
-          charts;
+        const {
+          ColorType,
+          LineSeries,
+          PriceScaleMode,
+          TickMarkType,
+          createChart,
+        } = charts;
         const tickMarkFormatter: TickMarkFormatter = (time, type) => {
           if (typeof time !== 'number') return null;
           const formatter = type === TickMarkType.Time ? clock : day;
@@ -311,23 +316,19 @@ export function PriceChart({
   const series = useMemo(
     () =>
       market.outcomes.map((outcome, index) => {
-        const history = querySet.data[index];
-        const points =
-          history?.points.map(({ bucketStart, supply, price }) => ({
-            time: Number(bucketStart) as UTCTimestamp,
-            value: Number(marketCap(BigInt(supply), BigInt(price))) / 1e6,
-          })) ?? [];
-        const previous = points.at(-1);
-        const end = Number(history?.to) - 1;
-        if (previous && end > previous.time)
-          points.push({ ...previous, time: end as UTCTimestamp });
+        const points = marketCapSeries(
+          querySet.data[index],
+          outcome,
+          market.status,
+          now,
+        ).map(({ time, value }) => ({ time: time as UTCTimestamp, value }));
         return {
           label: outcomeName(outcome, locale),
           color: outcomeColor(index),
           points,
         };
       }),
-    [locale, market.outcomes, querySet.data],
+    [locale, market.outcomes, market.status, now, querySet.data],
   );
   const available = series.some(({ points }) => points.length > 0);
   const total = BigInt(market.totalMarketCap);
@@ -379,7 +380,8 @@ export function PriceChart({
             log={log}
             showTime={querySet.data.some(
               (item) =>
-                item?.granularity.endsWith('m') || item?.granularity.endsWith('h'),
+                item?.granularity.endsWith('m') ||
+                item?.granularity.endsWith('h'),
             )}
           />
         ) : (

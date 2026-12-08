@@ -399,7 +399,7 @@ export function createMarketOperations({
         timestampEnd: unix(question.closesAt),
         title: question.chainTitle,
         ancillaryData: '0x',
-        imageUri: '',
+        imageUri: question.imageUri,
         outcomeNames: question.outcomes.map(({ en }) => en),
         outcomeImageUris: question.outcomes.map(() => ''),
       },

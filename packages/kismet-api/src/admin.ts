@@ -1,3 +1,4 @@
+import { httpsMarketImage } from './market-image.js';
 import { z } from 'zod';
 import {
   hashSchema,
@@ -38,6 +39,12 @@ export const questionInputSchema = z.object({
       );
     }),
   category: baseText(128),
+  imageUri: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((uri) => !uri || Boolean(httpsMarketImage(uri)))
+    .optional(),
   opensAt: inputTime,
   closesAt: inputTime,
   evidenceRequirements: baseText(4096),
@@ -52,6 +59,7 @@ const question = z.object({
   title: localized,
   outcomes: z.array(localized).min(2).max(32),
   category: z.string(),
+  imageUri: z.string().optional(),
   opensAt: timestamp,
   closesAt: timestamp,
   evidenceRequirements: z.string(),

@@ -139,6 +139,29 @@ export function marketHistoryQuery(
   };
 }
 
+export function marketCapSeries(
+  history: ReadResponse<'priceHistory'> | undefined,
+  outcome: Pick<Outcome, 'marketCap'>,
+  status: MarketStatus,
+  now: number,
+) {
+  if (!history) return [];
+  const points = history.points.map(({ bucketStart, supply, price }) => ({
+    time: Number(bucketStart),
+    value: Number(marketCap(BigInt(supply), BigInt(price))) / 1e6,
+  }));
+  const previous = points.at(-1);
+  const end = Number(history.to) - 1;
+  if (previous && end > previous.time) points.push({ ...previous, time: end });
+  if (status === 'finalised' || status === 'timeout') {
+    const value = Number(outcome.marketCap) / 1e6;
+    const last = points.at(-1);
+    if (!last || now > last.time) points.push({ time: now, value });
+    else last.value = value;
+  }
+  return points;
+}
+
 export function externalEvidence(uri: string | null) {
   if (!uri) return;
   try {

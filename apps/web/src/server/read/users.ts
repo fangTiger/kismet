@@ -22,7 +22,8 @@ import {
   termsConsents,
   xpWeekResults,
 } from '../db/schema';
-import { holdingKey, readHoldingCosts } from '../points/holdings';
+import { holdingKey, readPnlLedger } from '../points/holdings';
+import { pnlReturn } from '../../lib/pnl';
 import { badgeEligibility, configuredBadgeType } from '../users/badge';
 import { readOfficialTerms } from '../users/terms';
 import { marketStatusSql } from './markets';
@@ -94,14 +95,23 @@ export async function getHoldings(
     )
     .orderBy(asc(markets.market), asc(holdings.tokenId));
   if (!rows.length) return [];
-  const costs = await readHoldingCosts(db, deployment.chainId, address);
+  const { positions } = await readPnlLedger(
+    db,
+    deployment.chainId,
+    [address],
+    [...new Set(rows.map(({ market }) => market))],
+  );
   const defaultCurve = powerCurveParams(deployment.config.curveParams);
   return rows.map(({ amount, tokenId, curve, supply, ...row }) => {
-    const cost = costs.get(holdingKey(row.market, tokenId)) ?? 0n;
+    const cost =
+      positions.get(`${address}:${holdingKey(row.market, tokenId)}`)?.cost ??
+      0n;
     const price = calMarginalPrice(
       curve ? { ...defaultCurve, ...curve } : defaultCurve,
       supply ?? 0n,
     );
+    const estimatedValue = (price * amount) / priceValueScale;
+    const unrealizedPnl = estimatedValue - cost;
     return {
       ...row,
       tokenId: tokenId.toString(),
@@ -109,7 +119,9 @@ export async function getHoldings(
       cost: cost.toString(),
       averageCost: ((cost * otUnit) / amount).toString(),
       marginalPrice: price.toString(),
-      estimatedValue: ((price * amount) / priceValueScale).toString(),
+      estimatedValue: estimatedValue.toString(),
+      unrealizedPnl: unrealizedPnl.toString(),
+      unrealizedReturn: pnlReturn(unrealizedPnl, cost),
     };
   });
 }

@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { expect, type Locator } from '@playwright/test';
 import {
   calMarginalPrice,
@@ -13,13 +14,18 @@ import {
   signAdminSession,
   test,
 } from './local-runtime';
+import {
+  DEFAULT_XP_RULES,
+  makeXpSnapshot,
+  xpChecksum,
+} from '../src/server/points/rules';
 import { testAccount, testAccountKey } from '../test/anvil-fixture';
 
 const headings = {
   zh: {
     home: '信息市场',
     portfolio: '我的',
-    leaderboard: '排行榜',
+    leaderboard: '测试网 XP',
     admin: '题库',
     risk: '风险提示',
     invite: 'Kismet 邀请',
@@ -34,7 +40,7 @@ const headings = {
   en: {
     home: 'Information markets',
     portfolio: 'My portfolio',
-    leaderboard: 'Leaderboard',
+    leaderboard: 'Testnet XP',
     admin: 'Question bank',
     risk: 'Risk disclosure',
     invite: 'Kismet invitation',
@@ -50,6 +56,8 @@ const headings = {
 
 // 截图成交与主流程的真实链上成交使用不同地址，保证历史数据有独立时间线。
 const screenshotWallet = testAccount(8);
+const exampleXpWeek = '2026-07-23T00:00:00Z';
+const exampleXpRules = { ...DEFAULT_XP_RULES, version: 'xp-page-fixture' };
 const historyHashes = ['e1', 'e2'].map((byte) => `0x${byte.repeat(32)}`);
 const examples = [
   [
@@ -238,6 +246,35 @@ test.beforeAll(async () => {
   const pool = new Pool({ connectionString });
   try {
     await seedExampleMarkets(pool, deployment, market.toLowerCase(), now);
+    const snapshot = makeXpSnapshot(exampleXpRules, new Set());
+    await pool.query(
+      'insert into rule_version (version, config, effective_at) values ($1, $2, $3)',
+      [exampleXpRules.version, exampleXpRules, exampleXpRules.effectiveAt],
+    );
+    await pool.query(
+      `insert into xp_week_snapshot (chain_id, week_start, rule_version, config, config_checksum, indexed_block)
+       values ($1, $2, $3, $4, $5, 10)`,
+      [
+        deployment.chainId,
+        exampleXpWeek,
+        exampleXpRules.version,
+        snapshot,
+        xpChecksum(snapshot),
+      ],
+    );
+    for (const [index, xp] of [14220, 9875, 8125].entries()) {
+      await pool.query(
+        `insert into xp_week_result (chain_id, week_start, address, volume, holding_score, xp)
+         values ($1, $2, $3, 0, 0, $4)`,
+        [
+          deployment.chainId,
+          exampleXpWeek,
+          testAccount(8 + index).address.toLowerCase(),
+          xp,
+        ],
+      );
+    }
+
     await seedChart(pool, deployment.chainId, market.toLowerCase(), now);
     for (const [index, hash] of historyHashes.entries())
       await pool.query(
@@ -259,7 +296,12 @@ test.beforeAll(async () => {
       `insert into price_point (chain_id, tx_hash, log_index, block_number,
          transaction_index, block_timestamp, market, token_id, supply, price)
        values ($1, $2, 0, 2, 0, $3, $4, 2, 3000000000000000000000, 450000000000000)`,
-      [deployment.chainId, historyHashes[1], timestamps[1], market.toLowerCase()],
+      [
+        deployment.chainId,
+        historyHashes[1],
+        timestamps[1],
+        market.toLowerCase(),
+      ],
     );
   } finally {
     await pool.end();
@@ -269,6 +311,15 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   const pool = new Pool({ connectionString: process.env.E2E_DATABASE_URL });
   try {
+    await pool.query('delete from xp_week_result where week_start = $1', [
+      exampleXpWeek,
+    ]);
+    await pool.query('delete from xp_week_snapshot where week_start = $1', [
+      exampleXpWeek,
+    ]);
+    await pool.query('delete from rule_version where version = $1', [
+      exampleXpRules.version,
+    ]);
     await pool.query(
       'delete from price_point where tx_hash = any($1::text[])',
       [[...chartHashes, ...historyHashes]],
@@ -325,6 +376,117 @@ async function expectSingleLine(times: Locator) {
 }
 
 for (const locale of ['zh', 'en'] as const) {
+  test(`${locale} XP 与市场分享链接返回元数据和 1200×630 PNG`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript(() =>
+      localStorage.setItem('kismet-market-tutorial', '1'),
+    );
+    const address = screenshotWallet.address.toLowerCase();
+    const market = process.env.E2E_PAGES_MARKET?.toLowerCase();
+    expect(market).toBeTruthy();
+    const heading = locale === 'zh' ? '测试网 XP' : 'Testnet XP';
+    const xp = await page.goto(`/${locale}/leaderboard`);
+    expect(xp?.status()).toBe(200);
+    await expect(page).toHaveURL(new RegExp(`/${locale}/xp#rankings$`));
+    await expect(
+      page.getByRole('heading', { name: heading, exact: true }),
+    ).toBeVisible();
+    const rules = locale === 'zh' ? '怎么赚 XP' : 'How to earn XP';
+    await expect(page.locator('.xp-spotlight-value')).toContainText('14,220');
+    await page.screenshot({
+      path: info.outputPath('xp-leaderboard.png'),
+      animations: 'disabled',
+    });
+    await page.getByRole('button', { name: rules }).click();
+    await expect(
+      page
+        .getByRole('dialog', { name: rules })
+        .getByText(/xp-v1|xp-page-fixture/),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page
+      .getByRole('button', {
+        name: locale === 'zh' ? '周榜' : 'Weekly',
+        exact: true,
+      })
+      .click();
+    const week = page.getByRole('combobox', {
+      name: locale === 'zh' ? '选择 UTC 周' : 'Select UTC week',
+    });
+    await week.selectOption(exampleXpWeek.slice(0, 10));
+    await expect(page.locator('.xp-spotlight-value')).toContainText('14,220');
+    await page.getByRole('button', { name: rules }).click();
+    await expect(
+      page.getByRole('dialog', { name: rules }).getByText(/xp-page-fixture/),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    const rank = page.locator('.xp-spotlight');
+    const share = locale === 'zh' ? '分享卡片' : 'Share card';
+    await rank.getByRole('button', { name: share }).click();
+    const xpDialog = page.getByRole('dialog', { name: share });
+    const previewPath = await xpDialog.locator('img').getAttribute('src');
+    expect(previewPath).toMatch(/\/xp\/card\/[0-9a-f]{64}\?scope=week&week=/);
+    await expect
+      .poll(() =>
+        xpDialog
+          .locator('img')
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBe(1200);
+    await page.keyboard.press('Escape');
+
+    const paths = [
+      {
+        name: 'xp-card',
+        url: `/${locale}/xp/share/${address}`,
+        image: `/${locale}/xp/card/${address}`,
+      },
+      {
+        name: 'market-card',
+        url: `/${locale}/markets/${market}`,
+        image: `/${locale}/markets/${market}/card`,
+      },
+    ];
+    for (const { name, url, image } of paths) {
+      const response = await page.goto(url);
+      expect(response?.status()).toBe(200);
+      const og = page.locator('meta[property="og:image"]');
+      await expect(og).toHaveAttribute('content', new RegExp(`${image}$`));
+      await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute(
+        'content',
+        'summary_large_image',
+      );
+      const card = await page.request.get(image);
+      expect(card.status()).toBe(200);
+      expect(card.headers()['content-type']).toContain('image/png');
+      const png = await card.body();
+      expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+      await writeFile(info.outputPath(`${name}.png`), png);
+    }
+
+    await page.getByRole('button', { name: share }).click();
+    const dialog = page.getByRole('dialog', { name: share });
+    const preview = dialog.getByRole('img', {
+      name: locale === 'zh' ? '分享卡片预览' : 'Share card preview',
+    });
+    await expect(preview).toBeVisible();
+    await expect
+      .poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBe(1200);
+    await expect(
+      dialog.getByRole('link', {
+        name: locale === 'zh' ? '下载图片' : 'Download image',
+      }),
+    ).toHaveAttribute('download', 'kismet-market.png');
+    await page.screenshot({
+      path: info.outputPath('share-dialog.png'),
+      animations: 'disabled',
+    });
+  });
+
   test(`${locale} 受限地区只读页面正常渲染，运营后台可单独放行`, async ({
     page,
   }) => {
@@ -455,7 +617,7 @@ for (const [device, viewport] of Object.entries({
         const pages = [
           ['home', '', label.home],
           ['detail', `/markets/${market}`, screenshotTitle[locale]],
-          ['leaderboard', '/leaderboard', label.leaderboard],
+          ['xp', '/xp', label.leaderboard],
           ['admin', '/admin', label.admin],
           ['resolutions', '/admin/resolutions', label.resolutions],
           ['finalisations', '/admin/finalisations', label.finalisations],

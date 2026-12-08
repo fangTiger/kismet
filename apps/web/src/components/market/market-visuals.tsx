@@ -1,12 +1,14 @@
 'use client';
 
+import Image from 'next/image';
+import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { CSSProperties } from 'react';
-import { externalEvidence, type MarketStatus } from '../../lib/market-data';
+import type { MarketStatus } from '../../lib/market-data';
 import { Countdown, useMarketTime } from './clock';
 
 export function MarketIcon({ title, uri }: { title: string; uri: string }) {
-  const src = externalEvidence(uri);
+  const [failed, setFailed] = useState<string>();
   const hue = Array.from(title).reduce(
     (hash, letter) => (hash * 31 + letter.codePointAt(0)!) % 360,
     216,
@@ -18,16 +20,13 @@ export function MarketIcon({ title, uri }: { title: string; uri: string }) {
       aria-hidden="true"
     >
       {Array.from(title.trim())[0]?.toUpperCase() || 'K'}
-      {/* 使用校验过的市场图片地址，加载失败时保留首字母。 */}
-      {src && (
-        <img
-          src={src}
+      {uri && failed !== uri && (
+        <Image
+          src={uri}
           alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={(event) => {
-            event.currentTarget.hidden = true;
-          }}
+          fill
+          sizes="64px"
+          onError={() => setFailed(uri)}
         />
       )}
     </span>

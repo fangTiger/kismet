@@ -100,7 +100,7 @@ export function MarketHero({ featured }: { featured?: MarketSummary }) {
           </div>
           <h2>{t('xpTitle')}</h2>
           <p>{t('xpCopy')}</p>
-          <Link className="hero-mini-cta" href="/leaderboard">
+          <Link className="hero-mini-cta" href="/xp#rankings">
             {t('leaderboard')} <ArrowRight size={14} />
           </Link>
         </article>
@@ -149,7 +149,10 @@ export function MarketHero({ featured }: { featured?: MarketSummary }) {
           <h2>{t('weeklyTitle')}</h2>
           <p>{t('weeklyCopy')}</p>
         </div>
-        <Link className="hero-mini-cta" href="/portfolio#xp">
+        <Link
+          className="hero-mini-cta"
+          href={{ pathname: '/xp', query: { rules: '1' } }}
+        >
           {t('xpRules')} <ArrowRight size={14} />
         </Link>
       </section>

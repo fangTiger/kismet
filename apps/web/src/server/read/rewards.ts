@@ -1,12 +1,22 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import { and, asc, desc, eq, lte, or, sql } from 'drizzle-orm';
 import type { ReadQuery, ReadResponse } from 'kismet-api';
 import { fromUnixSeconds, toUnixSeconds, type Deployment } from 'kismet-sdk';
 import type { Address } from 'viem';
+import { maskWallet } from '../../lib/share';
 import { ApiError } from '../api/http';
 import type { Database } from '../db/client';
 import { xpWeekResults, xpWeekSnapshots } from '../db/schema';
 import { createPointsEngine } from '../points/engine';
-import { weekStart, XP_RULE_NOTICE } from '../points/rules';
+import {
+  verifyXpSnapshot,
+  weekStart,
+  XP_MIN_HOLDING_SECONDS,
+  XP_REFERRAL_WEEKS,
+  XP_RULE_NOTICE,
+  XP_SETTLEMENT_GRACE_SECONDS,
+  XP_WEEK_SECONDS,
+} from '../points/rules';
 
 type Points = {
   volume: bigint;
@@ -14,7 +24,6 @@ type Points = {
   xp: bigint;
   referralXp: bigint;
 };
-type Ranks = { address: Address; xp: bigint; referralXp: bigint };
 const emptyPoints: Points = {
   volume: 0n,
   holdingScore: 0n,
@@ -32,21 +41,6 @@ function weekDate(now: Date): Date {
 
 function pointsTotal({ xp, referralXp }: Pick<Points, 'xp' | 'referralXp'>) {
   return xp + referralXp;
-}
-
-function rankEntries(rows: Ranks[]): ReadResponse<'leaderboard'>['entries'] {
-  return rows.map(({ address, xp, referralXp }, index) => ({
-    rank: index + 1,
-    address: `${address.slice(0, 6).toLowerCase()}…${address.slice(-4).toLowerCase()}`,
-    xp: xp.toString(),
-    referralXp: referralXp.toString(),
-    totalXp: pointsTotal({ xp, referralXp }).toString(),
-  }));
-}
-
-function leaderboardRanks(rows: Ranks[], viewer?: Address) {
-  const index = viewer ? rows.findIndex(({ address }) => address === viewer) : -1;
-  return { entries: rankEntries(rows), ...(index >= 0 && { viewerRank: index + 1 }) };
 }
 
 function xpWeek(
@@ -160,108 +154,253 @@ export async function getUserXp(
   };
 }
 
+function xpShareId(chainId: number, address: Address) {
+  return createHash('sha256')
+    .update(`${chainId}:${address.toLowerCase()}`)
+    .digest('hex');
+}
+
 export async function getLeaderboard(
   db: Database,
   deployment: Deployment,
   { scope, week, viewer }: ReadQuery<'leaderboard'>,
   now = new Date(),
+  shareId?: string,
 ): Promise<ReadResponse<'leaderboard'>> {
   const { chainId } = deployment;
-  if (scope === 'total') {
-    if (week) throw new ApiError(400, 'INVALID_WEEK', '累计排行榜无需指定周');
-    const rows = await db
+  const wanted = viewer ? xpShareId(chainId, viewer) : shareId;
+  if (scope === 'total' && week)
+    throw new ApiError(400, 'INVALID_WEEK', '累计排行榜无需指定周');
+
+  const currentDate = weekDate(now);
+  const current = asWeek(currentDate);
+  const estimated = scope === 'week' && (!week || week === current);
+  const selected =
+    scope === 'week' && week ? new Date(`${week}T00:00:00Z`) : currentDate;
+  const prior = fromUnixSeconds(toUnixSeconds(selected) - XP_WEEK_SECONDS);
+  const byChain = eq(xpWeekResults.chainId, chainId);
+  const settledScope = eq(xpWeekSnapshots.chainId, chainId);
+  const total = sql<bigint>`${xpWeekResults.xp} + ${xpWeekResults.referralXp}`;
+  const snapshotsRequest = db
+    .select({
+      weekStart: xpWeekSnapshots.weekStart,
+      ruleVersion: xpWeekSnapshots.ruleVersion,
+      settledAt: xpWeekSnapshots.settledAt,
+    })
+    .from(xpWeekSnapshots)
+    .where(settledScope)
+    .orderBy(desc(xpWeekSnapshots.weekStart));
+
+  const [snapshots, amounts, previous, estimate, ranked] = await Promise.all([
+    snapshotsRequest,
+    db
       .select({
-        address: xpWeekResults.address,
-        xp: sql<bigint>`sum(${xpWeekResults.xp})`.mapWith(BigInt),
-        referralXp: sql<bigint>`sum(${xpWeekResults.referralXp})`.mapWith(
-          BigInt,
-        ),
+        distributed: sql<bigint>`coalesce(sum(${total}), 0)`.mapWith(BigInt),
       })
       .from(xpWeekResults)
-      .where(eq(xpWeekResults.chainId, chainId))
-      .groupBy(xpWeekResults.address)
-      .having(sql`sum(${xpWeekResults.xp} + ${xpWeekResults.referralXp}) > 0`)
-      .orderBy(
-        desc(sql`sum(${xpWeekResults.xp} + ${xpWeekResults.referralXp})`),
-        asc(xpWeekResults.address),
-      )
-      .limit(100);
-    return {
-      scope,
-      week: null,
-      ruleVersion: null,
-      estimated: false,
-      notice: XP_RULE_NOTICE,
-      ...leaderboardRanks(rows, viewer),
-    };
-  }
-  const current = asWeek(weekDate(now));
-  if (!week || week === current) {
-    const [points, snapshots] = await Promise.all([
-      createPointsEngine({ db, deployment }).estimateCurrentWeek(now),
-      db.select({ week: xpWeekSnapshots.weekStart }).from(xpWeekSnapshots)
-        .where(eq(xpWeekSnapshots.chainId, chainId))
-        .orderBy(desc(xpWeekSnapshots.weekStart)),
-    ]);
-    const rows = [...points.results]
-      .map(([address, totals]) => ({ address, ...totals }))
-      .filter((row) => pointsTotal(row) > 0n)
-      .sort((a, b) => {
-        const diff = pointsTotal(b) - pointsTotal(a);
-        return diff === 0n
-          ? a.address.localeCompare(b.address)
-          : diff > 0n
-            ? 1
-            : -1;
-      })
-      .slice(0, 100);
-    return {
-      scope,
-      week: asWeek(points.weekStart),
-      ruleVersion: points.ruleVersion,
-      estimated: true,
-      notice: XP_RULE_NOTICE,
-      settledWeeks: snapshots.map(({ week }) => asWeek(week)),
-      ...leaderboardRanks(rows, viewer),
-    };
-  }
-  const date = new Date(`${week}T00:00:00Z`);
-  const total = sql`${xpWeekResults.xp} + ${xpWeekResults.referralXp}`;
-  const [snapshots, rows] = await Promise.all([
+      .where(byChain),
     db
-      .select({ ruleVersion: xpWeekSnapshots.ruleVersion })
-      .from(xpWeekSnapshots)
-      .where(
-        and(
-          eq(xpWeekSnapshots.chainId, chainId),
-          eq(xpWeekSnapshots.weekStart, date),
+      .select({ address: xpWeekResults.address, total: total.mapWith(BigInt) })
+      .from(xpWeekResults)
+      .where(and(byChain, eq(xpWeekResults.weekStart, prior))),
+    scope === 'total' || estimated
+      ? createPointsEngine({ db, deployment }).estimateCurrentWeek(now)
+      : null,
+    estimated
+      ? null
+      : readSettledRanks(
+          db,
+          chainId,
+          scope === 'week' ? selected : undefined,
+          viewer,
+          shareId,
         ),
-      )
-      .limit(1),
+  ]);
+  const settled = snapshots.find(({ weekStart }) => asWeek(weekStart) === week);
+  if (scope === 'week' && !estimated && !settled) missingWeek();
+
+  const comparisonAvailable = snapshots.some(
+    ({ weekStart }) => weekStart.getTime() === prior.getTime(),
+  );
+  const previousXp = new Map(
+    previous.map(({ address, total }) => [address, total]),
+  );
+  const positions =
+    ranked ?? rankEstimate(estimate?.results ?? new Map(), chainId, wanted);
+  const entries = positions.rows.map((row) => {
+    const { address, rank, xp, referralXp } = row;
+    const score = pointsTotal(row);
+    const weekXp =
+      scope === 'total'
+        ? pointsTotal(estimate?.results.get(address) ?? emptyPoints)
+        : score;
+    const previousWeekDelta = comparisonAvailable
+      ? (weekXp - (previousXp.get(address) ?? 0n)).toString()
+      : null;
+    return {
+      rank,
+      address: maskWallet(address),
+      shareId: xpShareId(chainId, address),
+      xp: xp.toString(),
+      referralXp: referralXp.toString(),
+      totalXp: score.toString(),
+      weekDelta: weekXp.toString(),
+      previousWeekDelta,
+    };
+  });
+  const viewerEntry = entries.find((entry) => entry.shareId === wanted);
+  return {
+    scope,
+    week: scope === 'total' ? null : asWeek(selected),
+    ruleVersion:
+      scope === 'total'
+        ? null
+        : (settled?.ruleVersion ?? estimate?.ruleVersion ?? null),
+    estimated,
+    notice: XP_RULE_NOTICE,
+    currentWeek: current,
+    distributedXp: (amounts[0]?.distributed ?? 0n).toString(),
+    rankedTraders: positions.count,
+    lastSettledAt:
+      snapshots
+        .reduce<Date | null>(
+          (latest, row) =>
+            !latest || row.settledAt > latest ? row.settledAt : latest,
+          null,
+        )
+        ?.toISOString() ?? null,
+    settledWeeks: snapshots.map(({ weekStart }) => asWeek(weekStart)),
+    entries: entries.filter(({ rank }) => rank <= 100),
+    ...(viewerEntry && { viewerEntry, viewerRank: viewerEntry.rank }),
+  };
+}
+
+async function readSettledRanks(
+  db: Database,
+  chainId: number,
+  week?: Date,
+  viewer?: Address,
+  shareId?: string,
+) {
+  const total = sql`sum(${xpWeekResults.xp} + ${xpWeekResults.referralXp})`;
+  const ranked = db.$with('xp_ranked').as(
     db
       .select({
         address: xpWeekResults.address,
-        xp: xpWeekResults.xp,
-        referralXp: xpWeekResults.referralXp,
+        xp: sql<bigint>`sum(${xpWeekResults.xp})`.mapWith(BigInt).as('xp'),
+        referralXp: sql<bigint>`sum(${xpWeekResults.referralXp})`
+          .mapWith(BigInt)
+          .as('referral_xp'),
+        rank: sql<number>`row_number() over (order by ${total} desc, ${xpWeekResults.address} asc)`
+          .mapWith(Number)
+          .as('rank'),
+        count: sql<number>`count(*) over ()`.mapWith(Number).as('total_ranks'),
       })
       .from(xpWeekResults)
       .where(
         and(
           eq(xpWeekResults.chainId, chainId),
-          eq(xpWeekResults.weekStart, date),
-          sql`${total} > 0`,
+          week ? eq(xpWeekResults.weekStart, week) : undefined,
         ),
       )
-      .orderBy(desc(total), asc(xpWeekResults.address))
-      .limit(100),
-  ]);
-  if (!snapshots[0]) missingWeek();
-  return {
-    scope,
-    week,
-    ruleVersion: snapshots[0].ruleVersion,
-    estimated: false,
+      .groupBy(xpWeekResults.address)
+      .having(sql`${total} > 0`),
+  );
+  const rows = await db
+    .with(ranked)
+    .select()
+    .from(ranked)
+    .where(
+      or(
+        lte(ranked.rank, 100),
+        viewer ? eq(ranked.address, viewer) : undefined,
+        shareId
+          ? sql`encode(sha256(convert_to(${String(chainId)} || ':' || lower(${ranked.address}), 'UTF8')), 'hex') = ${shareId}`
+          : undefined,
+      ),
+    )
+    .orderBy(asc(ranked.rank));
+  return { rows, count: rows[0]?.count ?? 0 };
+}
+
+function rankEstimate(
+  results: ReadonlyMap<Address, Pick<Points, 'xp' | 'referralXp'>>,
+  chainId: number,
+  wanted?: string,
+) {
+  const ranked = [...results]
+    .map(([address, points]) => ({ address, ...points }))
+    .filter((row) => pointsTotal(row) > 0n)
+    .sort((a, b) => {
+      const diff = pointsTotal(b) - pointsTotal(a);
+      return diff === 0n
+        ? a.address.localeCompare(b.address)
+        : diff > 0n
+          ? 1
+          : -1;
+    });
+  const rows = ranked
+    .map((row, index) => ({ ...row, rank: index + 1 }))
+    .filter(
+      ({ rank, address }) =>
+        rank <= 100 ||
+        (wanted !== undefined && xpShareId(chainId, address) === wanted),
+    );
+  return { rows, count: ranked.length };
+}
+
+export async function getLeaderboardRules(
+  db: Database,
+  deployment: Deployment,
+  { week }: ReadQuery<'xpRules'>,
+  now = new Date(),
+): Promise<ReadResponse<'xpRules'>> {
+  const current = weekDate(now);
+  const start = week ? new Date(`${week}T00:00:00Z`) : current;
+  const estimated = asWeek(start) === asWeek(current);
+  const shared = {
+    week: asWeek(start),
+    settlesAfter: fromUnixSeconds(
+      toUnixSeconds(start) + XP_WEEK_SECONDS + XP_SETTLEMENT_GRACE_SECONDS,
+    ).toISOString(),
     notice: XP_RULE_NOTICE,
-    ...leaderboardRanks(rows, viewer),
+  };
+  if (estimated)
+    return {
+      ...shared,
+      estimated,
+      rules: await createPointsEngine({ db, deployment }).activeRules(now),
+      settledAt: null,
+      configChecksum: null,
+      indexedBlock: null,
+      minHoldingSeconds: Number(XP_MIN_HOLDING_SECONDS),
+      referralWeeks: Number(XP_REFERRAL_WEEKS),
+    };
+  const [row] = await db
+    .select()
+    .from(xpWeekSnapshots)
+    .where(
+      and(
+        eq(xpWeekSnapshots.chainId, deployment.chainId),
+        eq(xpWeekSnapshots.weekStart, start),
+      ),
+    );
+  if (!row) missingWeek();
+  const snapshot = verifyXpSnapshot(
+    row.config,
+    row.ruleVersion,
+    row.configChecksum,
+  );
+  if (!snapshot)
+    throw new ApiError(503, 'XP_SNAPSHOT_INVALID', 'XP 规则快照暂不可用');
+  return {
+    ...shared,
+    estimated,
+    rules: snapshot,
+    settledAt: row.settledAt.toISOString(),
+    configChecksum: row.configChecksum,
+    indexedBlock: row.indexedBlock.toString(),
+    minHoldingSeconds: snapshot.minHoldingSeconds,
+    referralWeeks: snapshot.referralWeeks,
   };
 }

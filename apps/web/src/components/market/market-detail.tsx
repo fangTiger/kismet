@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Share2 } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import type { ReadResponse } from 'kismet-api';
@@ -27,6 +27,8 @@ import {
 import { readMarketSnapshot } from '../../lib/market-rpc';
 import type { TradeDeployment } from '../../lib/trade/chain';
 import { readApi } from '../../lib/read-api';
+import { marketSharePaths } from '../../lib/share';
+import { ShareCard } from '../social/share-card';
 import { useCategoryLabel } from './category';
 import { MarketClock, useMarketTime } from './clock';
 import { DetailTabs } from './detail-tabs';
@@ -146,7 +148,10 @@ function Outcomes({
                       })}
                     >
                       {formatProbability(
-                        marketShare(BigInt(outcome.marketCap), total).toString(),
+                        marketShare(
+                          BigInt(outcome.marketCap),
+                          total,
+                        ).toString(),
                         locale,
                       )}
                     </small>
@@ -171,7 +176,7 @@ function TerminalHeader({ market }: { market: MarketDetails }) {
   const now = useMarketTime();
   const category = useCategoryLabel();
   const title = marketTitle(market, locale);
-  const [feedback, setFeedback] = useState<'copied' | 'shareFailed'>();
+  const share = useTranslations('Share');
   const starts = market.status === 'upcoming';
   const dispute =
     market.status === 'resolved' ? market.resolution.disputeWindowEndsAt : null;
@@ -188,25 +193,12 @@ function TerminalHeader({ market }: { market: MarketDetails }) {
             {category(market.category)} · {d('operator')}
           </p>
         </div>
-        <button
-          type="button"
-          className="icon-link"
-          aria-label={d('share')}
-          title={d('share')}
-          onClick={() =>
-            void navigator.clipboard.writeText(window.location.href).then(
-              () => setFeedback('copied'),
-              () => setFeedback('shareFailed'),
-            )
-          }
-        >
-          <Share2 size={15} />
-        </button>
-        {feedback && (
-          <span className="sr-only" role="status">
-            {d(feedback)}
-          </span>
-        )}
+        <ShareCard
+          iconOnly
+          paths={marketSharePaths(locale, market.market)}
+          caption={share('marketCaption', { title })}
+          filename="kismet-market.png"
+        />
       </div>
       <dl className="terminal-metrics">
         <div>

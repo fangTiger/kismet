@@ -1,4 +1,11 @@
 import {
+  allowedMarketImage,
+  chainMarketImage,
+  marketImageHosts,
+} from 'kismet-api';
+import { pnlReturn } from '../../lib/pnl';
+import { readPnlLedger, tradeEventKey } from '../points/holdings';
+import {
   and,
   asc,
   desc,
@@ -171,6 +178,9 @@ function marketRows(
       outcomeTranslations: questionBank.outcomes,
       evidenceRequirements: questionBank.evidenceRequirements,
       imageUri: questions.imageUri,
+      bankImageUri: sql<string | null>`${questionBank.imageUri}`.as(
+        'bank_image_uri',
+      ),
       category: questionBank.category,
       status,
       timestampStart: markets.timestampStart,
@@ -273,6 +283,7 @@ async function findOutcomes(
     )
     .orderBy(asc(markets.market), asc(outcomes.tokenId));
   const defaultCurve = powerCurveParams(deployment.config.curveParams);
+  const imageHosts = marketImageHosts(process.env.MARKET_IMAGE_HOSTS);
   for (const row of rows) {
     const items = result.get(row.market) ?? [];
     const supply = row.supply ?? 0n;
@@ -281,7 +292,7 @@ async function findOutcomes(
     items.push({
       tokenId: row.tokenId.toString(),
       name: row.name,
-      imageUri: row.imageUri,
+      imageUri: chainMarketImage(row.imageUri, imageHosts) ?? '',
       supply: supply.toString(),
       price: price.toString(),
       impliedProbability: '0',
@@ -333,6 +344,7 @@ function summary(
     outcomeTranslations: (typeof questionBank.$inferSelect)['outcomes'] | null;
     pool: bigint;
     imageUri: string;
+    bankImageUri: string | null;
     category: string | null;
     status: MarketStatus;
     answer: bigint;
@@ -344,6 +356,7 @@ function summary(
   output: MarketOutcome[],
 ): MarketSummary {
   const metadata = readTitleMetadata(item.title);
+  const imageHosts = marketImageHosts(process.env.MARKET_IMAGE_HOSTS);
   const translations =
     item.titleTranslations ??
     (metadata?.zh && metadata.en
@@ -361,7 +374,10 @@ function summary(
     title: item.title,
     ...(translations && { titleTranslations: translations }),
     pool: item.pool.toString(),
-    imageUri: item.imageUri,
+    imageUri:
+      chainMarketImage(item.imageUri, imageHosts) ??
+      allowedMarketImage(item.bankImageUri ?? '', imageHosts) ??
+      '',
     category: item.category,
     status: item.status,
     ...(item.answer !== 0n && { answer: item.answer.toString() }),
@@ -395,6 +411,7 @@ function marketSummaryColumns(table: ReturnType<typeof marketRows>) {
     outcomeTranslations: table.outcomeTranslations,
     pool: table.pool,
     imageUri: table.imageUri,
+    bankImageUri: table.bankImageUri,
     category: table.category,
     status: table.status,
     answer: table.answer,
@@ -952,24 +969,41 @@ export async function listTrades(
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   const last = rows.length > limit ? page.at(-1)?.trade : undefined;
+  const sold = page.filter(({ trade }) => trade.side === 'sell');
+  const ledger = sold.length
+    ? await readPnlLedger(
+        db,
+        chainId,
+        [...new Set(sold.map(({ trade }) => trade.user))],
+        [...new Set(sold.map(({ trade }) => trade.market))],
+        sold[0]!.trade.blockNumber,
+      )
+    : undefined;
   return {
-    items: page.map(({ trade: row, point }) => ({
-      ...(point && {
-        marketCap: marketCap(point.supply, point.price).toString(),
-      }),
-      txHash: row.txHash,
-      logIndex: row.logIndex,
-      market: row.market,
-      user: row.user,
-      side: row.side,
-      blockNumber: row.blockNumber.toString(),
-      blockTimestamp: row.blockTimestamp.toString(),
-      tokenId: row.tokenId.toString(),
-      collateralAmount: row.collateralAmount.toString(),
-      protocolFee: row.protocolFee.toString(),
-      integratorFee: row.integratorFee.toString(),
-      otAmount: row.otAmount.toString(),
-    })),
+    items: page.map(({ trade: row, point }) => {
+      const realized = ledger?.sales.get(tradeEventKey(row));
+      return {
+        realizedPnl: realized?.value.toString() ?? null,
+        realizedReturn: realized
+          ? pnlReturn(realized.value, realized.cost)
+          : null,
+        ...(point && {
+          marketCap: marketCap(point.supply, point.price).toString(),
+        }),
+        txHash: row.txHash,
+        logIndex: row.logIndex,
+        market: row.market,
+        user: row.user,
+        side: row.side,
+        blockNumber: row.blockNumber.toString(),
+        blockTimestamp: row.blockTimestamp.toString(),
+        tokenId: row.tokenId.toString(),
+        collateralAmount: row.collateralAmount.toString(),
+        protocolFee: row.protocolFee.toString(),
+        integratorFee: row.integratorFee.toString(),
+        otAmount: row.otAmount.toString(),
+      };
+    }),
     nextCursor: last
       ? encodeCursor({
           block: last.blockNumber.toString(),
