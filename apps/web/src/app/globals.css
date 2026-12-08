@@ -24,7 +24,7 @@
   --home-width: min(1600px, 100% - var(--shell-gutter) * 2);
   --page-glow: light-dark(rgb(74 137 225 / 13%), rgb(52 102 175 / 18%));
   --page-grid: light-dark(rgb(33 94 167 / 3%), rgb(119 174 255 / 3%));
-  --surface-font: Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --surface-font: var(--font-inter), 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   --subtle: light-dark(#eaf0fa, #172136);
   --wash: light-dark(#deebff, #132849);
   --primary: light-dark(#1d56c9, #3b82f6);
@@ -201,6 +201,9 @@ select {
   opacity: 1;
   color: var(--muted);
   background: var(--subtle);
+}
+.wallet-button-label-short {
+  display: none;
 }
 
 .theme-menu {
@@ -2245,8 +2248,16 @@ select {
 
 @media (max-width: 639px) {
   .wallet-button svg, .language-link span { display: none; }
-  .header-controls { gap: 1px; }
+  .wallet-button-label-full { display: none; }
+  .wallet-button-label-short { display: inline; }
+  .header-controls { min-width: 0; max-width: 100%; gap: 1px; }
   .header-controls .icon-link { min-width: 28px; padding-inline: 5px; }
+  .header-controls .wallet-button {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .wordmark { gap: 5px; font-size: 1.12rem; }
   .brand-mark { width: 25px; height: 25px; padding: 4px; border-radius: 6px; }
   .terminal-toolbar .market-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }

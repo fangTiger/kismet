@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { getDeploymentFromEnv } from 'kismet-sdk';
+import localFont from 'next/font/local';
 import { cookies, headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { hasLocale, NextIntlClientProvider } from 'next-intl';
@@ -24,6 +25,17 @@ import { SiteNavigation } from '../../components/site-navigation';
 import { routing, type Locale } from '../../i18n/routing';
 import { resolveTheme, themeCookie } from '../../lib/theme';
 import '../globals.css';
+
+const inter = localFont({
+  src: [
+    { path: '../fonts/inter-latin-ext-wght-normal.woff2' },
+    { path: '../fonts/inter-latin-wght-normal.woff2' },
+  ],
+  weight: '100 900',
+  display: 'swap',
+  adjustFontFallback: 'Arial',
+  variable: '--font-inter',
+});
 
 type LocaleParams = Promise<{ locale: string }>;
 
@@ -62,7 +74,7 @@ export default async function LocaleLayout({
 
   if (isRestrictedRegion({ headers: requestHeaders })) {
     return (
-      <html lang={locale} data-theme={theme}>
+      <html lang={locale} data-theme={theme} className={inter.variable}>
         <body>
           <NextIntlClientProvider
             locale={locale}
@@ -87,7 +99,11 @@ export default async function LocaleLayout({
       : undefined;
 
   return (
-    <html lang={locale satisfies Locale} data-theme={theme}>
+    <html
+      lang={locale satisfies Locale}
+      data-theme={theme}
+      className={inter.variable}
+    >
       <body>
         <NextIntlClientProvider
           locale={locale}

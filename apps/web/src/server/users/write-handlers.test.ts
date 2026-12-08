@@ -20,6 +20,9 @@ import {
 import { getInvites } from '../read/users';
 import { createUserWriteHandlers } from './write-handlers';
 
+// 全量并行运行时，PGlite 冷启动和迁移可能超过默认的 5 秒超时。
+vi.setConfig({ testTimeout: 30_000 });
+
 const deployment = getDeployment('release');
 const alice = privateKeyToAccount(
   '0x0000000000000000000000000000000000000000000000000000000000000011',

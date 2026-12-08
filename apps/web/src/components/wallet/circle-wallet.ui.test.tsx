@@ -1,16 +1,31 @@
 // @vitest-environment jsdom
+import type { ConnectButton } from '@rainbow-me/rainbowkit';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
+import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../messages/en.json';
 import { DataProvider } from '../data-provider';
 import { CircleWalletProvider, useCircleWallet } from './circle-wallet';
+import { WalletButton } from './wallet-button';
 
 const mocks = vi.hoisted(() => ({ external: vi.fn(), execute: vi.fn() }));
 vi.mock('@rainbow-me/rainbowkit', () => ({
   useConnectModal: () => ({ openConnectModal: mocks.external }),
+  ConnectButton: {
+    Custom: ({ children }: ComponentProps<typeof ConnectButton.Custom>) =>
+      children({
+        mounted: true,
+        openAccountModal: vi.fn(),
+        openChainModal: vi.fn(),
+        openConnectModal: mocks.external,
+        accountModalOpen: false,
+        chainModalOpen: false,
+        connectModalOpen: false,
+      }),
+  },
 }));
 vi.mock('@circle-fin/w3s-pw-web-sdk', () => ({
   QuestionType: { TEXT: 'TEXT' },
@@ -48,6 +63,18 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('未连接钱包时提供短文案，同时保留完整的可访问名称', () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <WalletButton />
+    </NextIntlClientProvider>,
+  );
+
+  const button = screen.getByRole('button', { name: 'Connect wallet' });
+  expect(button).toContainElement(screen.getByText('Connect wallet'));
+  expect(button).toContainElement(screen.getByText('Connect'));
 });
 
 it('only opens the external connector after the user selects it', async () => {

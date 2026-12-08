@@ -55,17 +55,25 @@ export function WalletButton({ externalOnly = false }: { externalOnly?: boolean 
       {({ account, chain, mounted, openAccountModal, openConnectModal }) => {
         if (mounted && account && chain?.unsupported)
           return <SwitchNetworkButton className="wallet-button" />;
+        const connectedAccount = mounted ? account : undefined;
+        const walletLabel = connectedAccount ? undefined : t('wallet');
         return (
           <Button
             variant="outline"
             className="wallet-button"
+            aria-label={walletLabel}
             disabled={!mounted}
             onClick={account ? openAccountModal : !externalOnly && circle ? circle.openLogin : openConnectModal}
           >
             <Wallet aria-hidden="true" className="size-4" />
-            <span>
-              {mounted && account ? account.displayName : t('wallet')}
-            </span>
+            {connectedAccount ? (
+              <span>{connectedAccount.displayName}</span>
+            ) : (
+              <>
+                <span className="wallet-button-label-full">{walletLabel}</span>
+                <span className="wallet-button-label-short">{t('walletShort')}</span>
+              </>
+            )}
           </Button>
         );
       }}
