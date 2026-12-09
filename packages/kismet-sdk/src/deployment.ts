@@ -3,7 +3,7 @@ import { ARC_TESTNET_CHAIN_ID } from './chain.js';
 import { deployments } from './generated/deployments.js';
 
 export type DeploymentName = keyof typeof deployments;
-type Widen<T> = T extends Address
+export type Widen<T> = T extends Address
   ? Address
   : T extends number
     ? number
@@ -25,7 +25,7 @@ function isLoopbackRpc(value: string) {
   );
 }
 
-function localDeployment(env: Environment): Deployment {
+export function assertLocalDeploymentRpc(env: Environment) {
   const primary = env.ARC_RPC_URL || env.ARC_TESTNET_RPC_URL;
   const backup = env.ARC_RPC_FALLBACK_URL || env.ARC_TESTNET_FALLBACK_RPC_URL;
   if (
@@ -36,7 +36,10 @@ function localDeployment(env: Environment): Deployment {
     (backup && !isLoopbackRpc(backup))
   )
     throw new Error('本地部署只允许在非托管环境使用回环 RPC');
+}
 
+function localDeployment(env: Environment): Deployment {
+  assertLocalDeploymentRpc(env);
   const manifest = JSON.parse(env.KISMET_LOCAL_DEPLOYMENT ?? '{}');
   const invalid = () => new Error('本地部署记录无效');
   const uint = (value: unknown) =>

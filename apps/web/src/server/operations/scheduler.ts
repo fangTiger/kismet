@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { getBlitzDeploymentFromEnv, type BlitzDeployment } from 'kismet-sdk';
 import { logServerError } from 'kismet-sdk/server';
+import { recentBlitzArchive } from '../blitz/archive';
+import { createSignerAuthorization } from '../blitz/chain';
+import { runBlitzSettlement } from '../blitz/settlement';
+import { createSnapshotService, readBlitzSigner } from '../blitz/snapshots';
 import type { Database } from '../db/client';
 import { acquireLease, releaseLease } from '../db/locks';
 import { scheduleStatus } from '../db/schema';
@@ -50,9 +55,12 @@ export async function runSchedule(db: Database) {
     const run = async (step: string, task: () => Promise<unknown>) => {
       const startedAt = Date.now();
       try {
-        await task();
+        const outcome = await task();
         steps[step] = {
-          status: step === 'index' && skippedIndex ? 'skipped' : 'success',
+          status:
+            outcome === 'skipped' || (step === 'index' && skippedIndex)
+              ? 'skipped'
+              : 'success',
           durationMs: Date.now() - startedAt,
         };
       } catch (error) {
@@ -119,6 +127,52 @@ export async function runSchedule(db: Database) {
       await (indexer ?? createArcIndexer(db)).reconcileOutstandingCollateral({
         deadline,
         report: ops.report,
+      });
+    });
+    let blitz: BlitzDeployment | undefined;
+    await run('blitz-archive', async () => {
+      blitz = getBlitzDeploymentFromEnv();
+      if (!blitz || Date.now() >= deadline) return 'skipped';
+      await recentBlitzArchive(db, { deadline });
+    });
+    await run('blitz-settle', async () => {
+      if (
+        !blitz ||
+        !ops.wallet ||
+        !ops.operationsSender ||
+        Date.now() >= deadline
+      )
+        return 'skipped';
+      let account: ReturnType<typeof readBlitzSigner>;
+      try {
+        account = readBlitzSigner();
+      } catch (error) {
+        logServerError('blitz', 'configure-signer', error);
+        await ops.report({
+          level: 'warning',
+          type: 'blitz-signer-config',
+          subject: blitz.addresses.blitz,
+          details: { message: 'Blitz 签名密钥配置无效' },
+        });
+        return 'skipped';
+      }
+      if (!account) return 'skipped';
+      const { getOrCreateSnapshot } = createSnapshotService({
+        db,
+        deployment: blitz,
+        account,
+        deadline,
+        report: ops.report,
+        authorize: createSignerAuthorization(ops.rpc, blitz),
+      });
+      return runBlitzSettlement({
+        db,
+        deployment: blitz,
+        rpc: ops.rpc,
+        sender: ops.operationsSender,
+        report: ops.report,
+        deadline,
+        getOrCreateSnapshot,
       });
     });
     await run('points-settlement', () =>

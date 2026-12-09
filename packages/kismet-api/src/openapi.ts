@@ -5,6 +5,7 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { adminEndpoints, adminErrorSchema, cronTickEndpoint } from './admin.js';
+import { blitzEndpoints } from './blitz.js';
 import { circleEndpoints } from './circle.js';
 import { apiErrorSchema, type Endpoint } from './common.js';
 import { readEndpoints } from './read.js';
@@ -65,8 +66,21 @@ export function createOpenApiDocument(): ReturnType<
       binaryBody,
       response,
       responseByStatus,
+      responseMediaType,
+      retryAfterStatuses,
     } = endpoint;
     const json = (schema: z.ZodType) => ({ 'application/json': { schema } });
+    const responseHeaders = (status: number) =>
+      retryAfterStatuses?.includes(status)
+        ? {
+            headers: {
+              'Retry-After': {
+                schema: { type: 'integer' as const },
+                description: '重试间隔（秒）',
+              },
+            },
+          }
+        : {};
     const requestBody = binaryBody
       ? {
           required: true,
@@ -89,8 +103,15 @@ export function createOpenApiDocument(): ReturnType<
           status,
           {
             description: descriptions[status],
+            ...responseHeaders(status),
             ...(status !== 204 && {
-              content: json(responseByStatus?.[status] ?? response),
+              content: responseMediaType
+                ? {
+                    [responseMediaType]: {
+                      schema: responseByStatus?.[status] ?? response,
+                    },
+                  }
+                : json(responseByStatus?.[status] ?? response),
             }),
           },
         ] as const,
@@ -101,6 +122,7 @@ export function createOpenApiDocument(): ReturnType<
           status,
           {
             description: descriptions[status],
+            ...responseHeaders(status),
             content: json(responseByStatus?.[status] ?? errorSchema),
           },
         ] as const,
@@ -120,6 +142,8 @@ export function createOpenApiDocument(): ReturnType<
     });
   }
 
+  for (const [name, endpoint] of Object.entries(blitzEndpoints))
+    register(`blitz_${name}`, endpoint, 'Blitz 读 API', [], apiErrorSchema);
   for (const [name, endpoint] of Object.entries(readEndpoints))
     register(
       `read_${name}`,

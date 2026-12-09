@@ -116,6 +116,7 @@ export function createArcOperations(db: Database, deadline?: number) {
     deployment,
     report,
     wallet: sender?.address,
+    operationsSender: sender,
     async exportFinalisations(previousSafeTxHash?: Hash) {
       const safe = process.env.FINALISER_SAFE_ADDRESS ?? config.highPriv;
       if (!isAddress(safe)) throw new Error('终裁 Safe 地址无效');

@@ -34,7 +34,15 @@ stateDiagram-v2
 
 ### 取价与签名
 
-从已归档的 Coinbase 和 Kraken USD 交易对读取 `[t−60,t)` 的已收盘分钟线，偏差在约定阈值内取两源均值。每 15 分钟补录，缺数据或偏差超限时签作废。服务在 `t+10s` 之后，按部署域与 `t` 唯一锁定负载，先落库再签名，并公开相同签名包与可复算的原始响应哈希。首价严格对应 lock，尾价严格对应 close，两者的原始数据窗口均由边界定义。
+资产顺序固定为 BTC、ETH、SOL。Coinbase Exchange 使用 `BTC-USD`、`ETH-USD`、`SOL-USD`，读取 `GET /products/{pair}/candles?granularity=60&start={unix}&end={unix}`，按开盘秒匹配倒序数组中的 close 数字。区间两端包含，end 取最后一根已完整收盘 K 线的开盘秒，且该边界已过 10 秒，避免缓存 300 秒的未收盘行情。Kraken 使用 `XBTUSD`、`ETHUSD`、`SOLUSD`，读取 `GET /0/public/OHLC?pair={pair}&interval=1&since={unix}`。返回的交易对键动态识别，仅接收 `candleTime ≤ result.last` 的已提交 close 字符串，供应商约保留 720 根。
+
+边界 `t` 只取开盘秒为 `t−60` 的 K 线。Coinbase 从 JSON 原始数字字面量读取，两源均用整数运算截断至八位小数。若 `|a−b|×10000 > 50×min(a,b)` 则立即作废，否则采用 `floor((a+b)/2)`，每个聚合价格须满足 `0 < p ≤ priceUpperBound`。数据齐全时任一资产越界即作废。数据缺失，包括限流、5xx、网络错误和未提交行情，在 `t+180s` 前保持待定，宽限结束仍缺失则固定作废。已明确超出双源偏差阈值的边界可立即作废。供应商请求设独立超时，429 和 5xx 采用有界指数退避。
+
+每份收到的响应按字节存档，标识为 `keccak256(rawBytes)`，同一哈希保存首份响应元数据。已提交分钟线固定，待提交记录可由已提交记录替换。证据用字典序键名、紧凑 UTF-8 JSON 编码，记录 `version:1`、`chainId`、小写 `verifyingContract`、Unix 秒 `t`、`kind`，有效时记录三个十进制字符串 `prices`，作废时记录 `voidReason`。证据的 `sources` 按 BTC、ETH、SOL 和 coinbase、kraken 排序，每项有 `asset`、`source`、`candleTime`、`close`（定点十进制字符串或 null）和 `rawKeccak`（响应哈希，无响应时为 null）。`evidenceHash = keccak256(utf8(证据文档))`。证据中的缺值表示服务当时未取得可用数据，原始响应可以验证实际取得的行情。
+
+服务按链、合约与边界取事务级 advisory lock 和唯一约束。已有负载长期可读，新建负载只允许整分钟、第 0 轮 lock 及以后、边界至少经过 10 秒、距离当前服务端时间至多 `timeout + 2×period` 的边界。签名者使用独立的 `BLITZ_SIGNER_PRIVATE_KEY`，若与热钱包或徽章密钥相同则拒绝工作。签前确认未被隔离且属于至少一个关联轮的固定或生效签名者，负载先提交，签名再独立提交。每个部署域的签名实例必须共享同一个权威数据库。
+
+`GET /api/blitz/snapshots/{t}` 公开返回域、负载、已发布签名与原样证据文档。数据待定返回 202 和 `Retry-After`，非法边界返回 400，服务不可用返回 503。`GET /api/blitz/evidence/{rawKeccak}` 公开返回哈希对应的原始字节。两接口按 IP 限流，沿用公开读 API 的地区策略，无登录要求。
 
 - 域为 EIP-712 `name = KismetBlitz`、`version = 1`、当前 `chainId`、当前 `verifyingContract`。
 - `Snapshot(uint64 t,uint256[3] prices,bytes32 evidenceHash)`。固定数组哈希为三个连续的 32 字节价格字的 keccak256。
@@ -42,6 +50,10 @@ stateDiagram-v2
 - 同一边界最多关联两轮。配置未变时可复用同一签名包。签名者轮换跨过共享边界时，服务对该边界使用同一个规范负载，分别收集两位轮次签名者的签名。
 - 双签证据允许两份 Snapshot，或同一边界的一份 Snapshot 与一份 VoidSnapshot。两份负载须有不同摘要、同一恢复地址，边界须合法且至少已过签名延迟。空边界、没有匹配的轮次或价格越界均可证明冲突。匹配的 Pending 轮与尚无赢家领取的 Settled 轮须作废。按签名者和排序后的摘要对去重，首次提交发证明事件，隔离状态首次改变时发隔离事件。隔离后该地址停止收注、结算与主动签名作废，可继续提交历史双签证据。Safe 可轮换到未隔离的签名者。
 - 判胜比较 `end_i × start_j` 和 `end_j × start_i`，取精确并列。资产全部下跌时仍由最高比值获胜。
+
+### 15 分钟结算兜底
+
+调度先补录最近 20 根合格分钟线，再在热钱包与签名服务就绪时运行兜底。游标按链和合约保存首次未确认终态的轮次，首次从链上时间减去 `timeout + 2×period` 推导并限制为非负数。通过 Multicall3 读取 `roundInfo`，跳过下注期结束的空轮与终态轮。在链上时间达到结算起点后，对被隔离或超时的 Pending 轮发送 `markRefund`，其余使用 lock 和 close 的签名包。有作废签名时按边界提交 `voidSnapshot`，两份均有效时发送 `settle`。共享边界按签名者区分交易键，轮换时不同签名者可各自处理相关轮。调度遵守截止时间与每次最多 20 笔新交易的上限，通过原有发送器管理 nonce、恢复和回执。游标只越过链上已确认的终态，待定、签名不匹配或交易回滚均保留待处理轮并记录告警。
 
 ### 资金守恒
 
@@ -69,4 +81,4 @@ Arc 使用 `run(address,address)`，按价格签名者、Guardian 的顺序传�
 
 ## Open Questions
 
-后续阶段需确认双源偏差的精确分母和阈值（v2 建议 0.5%）、Blitz XP 周上限、实际测试网签名者及主网报告供应商和合规结论。
+后续阶段需确认Blitz XP 周上限、主网报告供应商和合规结论。

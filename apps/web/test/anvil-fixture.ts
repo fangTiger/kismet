@@ -53,7 +53,7 @@ const mockCollateralAbi = [
 const ARC_USDC = '0x3600000000000000000000000000000000000000';
 const MULTISEND = '0x9641d764fc13c8B624c04430C7356C1C7C8102e2';
 
-async function startAnvil(chainId: number = foundry.id) {
+export async function startAnvil(chainId: number = foundry.id) {
   const child = spawn(
     'anvil',
     [

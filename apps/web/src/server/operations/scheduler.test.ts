@@ -9,6 +9,7 @@ import {
   it,
   vi,
 } from 'vitest';
+import { recentBlitzArchive } from '../blitz/archive';
 import { acquireLease, releaseLease } from '../db/locks';
 import { jobLock, scheduleStatus } from '../db/schema';
 import { createTestDb } from '../db/testing';
@@ -27,6 +28,7 @@ vi.mock('../indexer/indexer', async (original) => ({
   ...(await original<typeof import('../indexer/indexer')>()),
   createArcIndexer: vi.fn(),
 }));
+vi.mock('../blitz/archive', () => ({ recentBlitzArchive: vi.fn() }));
 vi.mock('../monitoring/monitor', () => ({ runMonitoring: vi.fn() }));
 vi.mock('../points/engine', () => ({ createPointsEngine: vi.fn() }));
 vi.mock('./runtime', () => ({ createArcOperations: vi.fn() }));
@@ -61,6 +63,7 @@ beforeEach(async () => {
   expect(await acquireLease(db, name, 'receipt-request', 30_000)).toBe(true);
   vi.setSystemTime(now);
   vi.stubEnv('SCHEDULE_INDEX_LEASE_WAIT_MS', undefined);
+  vi.stubEnv('KISMET_DEPLOYMENT', 'release');
   vi.mocked(delay).mockImplementation(async (ms) => {
     vi.setSystemTime(Date.now() + (ms ?? 0));
   });
@@ -190,10 +193,26 @@ it('成功调度输出各步骤耗时和已推进区块数', async () => {
         index: { status: 'success', durationMs: 0 },
         'open-markets': { status: 'success', durationMs: 0 },
         monitoring: { status: 'success', durationMs: 0 },
+        'blitz-archive': { status: 'success', durationMs: 0 },
+        'blitz-settle': { status: 'skipped', durationMs: 0 },
         'points-settlement': { status: 'success', durationMs: 0 },
       },
     });
   } finally {
     log.mockRestore();
   }
+});
+
+it('Blitz 归档在积分前且本地未配置时跳过', async () => {
+  const { db } = fixture;
+  await releaseLease(db, name, 'receipt-request');
+  await runSchedule(db);
+  expect(
+    vi.mocked(recentBlitzArchive).mock.invocationCallOrder[0],
+  ).toBeLessThan(settlePendingWeeks.mock.invocationCallOrder[0]);
+  vi.mocked(recentBlitzArchive).mockClear();
+  vi.stubEnv('KISMET_DEPLOYMENT', 'local');
+  vi.stubEnv('KISMET_LOCAL_BLITZ_DEPLOYMENT', undefined);
+  await runSchedule(db);
+  expect(recentBlitzArchive).not.toHaveBeenCalled();
 });

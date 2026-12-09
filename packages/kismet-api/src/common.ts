@@ -11,6 +11,8 @@ export interface Endpoint {
     readonly description: string;
   };
   readonly response: z.ZodType;
+  readonly responseMediaType?: 'text/plain';
+  readonly retryAfterStatuses?: readonly number[];
   readonly success?: readonly number[];
   readonly responseByStatus?: Readonly<Record<number, z.ZodType>>;
   readonly errors?: readonly number[];

@@ -30,9 +30,11 @@ DATABASE_URL='postgresql://localhost:5432/kismet' pnpm --filter web exec drizzle
 | --- | --- | --- | --- | --- |
 | `DATABASE_URL` | 是 | 发布 Neon 库 | 演练 Neon 库 | 演练 Neon 库，应用只读 |
 | `KISMET_DEPLOYMENT` | 否 | `release` | `drill` | `drill` |
+| `KISMET_LOCAL_BLITZ_DEPLOYMENT` | 否 | 留空 | 留空 | 留空 |
 | `CRON_SECRET` | 是 | 随机 Bearer 凭据 | 另生成随机凭据，限本分支 | 留空 |
 | `HOT_WALLET_PRIVATE_KEY` | 是 | 发布钱包，Safe 接受移交后配置 | 独立演练钱包，限本分支 | 留空 |
 | `BADGE_SIGNER_PRIVATE_KEY` | 是 | 发布签名者 | 独立演练签名者，限本分支 | 留空 |
+| `BLITZ_SIGNER_PRIVATE_KEY` | 是 | Blitz 独立签名者，使用权威数据库的运行环境配置 | 默认留空 | 留空 |
 | `FINALISER_SAFE_ADDRESS` | 否 | 发布终裁 Safe | 演练终裁 Safe | 可沿用 Preview 配置 |
 | `RESTRICTED_COUNTRIES` | 否 | 逗号分隔国家代码，默认 `US`，空值允许所有地区 | 同口径 | 同口径 |
 | `TRUST_PROXY` | 否 | Vercel 自动信任平台地理头，本地可信反代可用 `true` 启用 | 同口径 | 本地默认关闭 |
@@ -68,6 +70,14 @@ DATABASE_URL='postgresql://localhost:5432/kismet' pnpm --filter web exec drizzle
 | GitHub 仓库 Secret | `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID` | 是 | 可选外部心跳通知，未配置或推送失败时工作流使用 GitHub Issue |
 | 本机恢复 | `RESTORE_DATABASE_URL`、`RESTORE_PRODUCTION_HOST` | URL 是，主机名否 | 目标直连 URL 和当前生产库主机名，远程恢复需提供当前生产主机名 |
 | 本机执行 Safe | `SAFE_OWNER_1_PRIVATE_KEY`、`SAFE_OWNER_2_PRIVATE_KEY`、`SAFE_EXECUTOR_PRIVATE_KEY` | 是 | 两位 Safe owner 签名和执行者发送交易 |
+
+### Blitz 价格与结算
+
+`release` 与 `drill` 使用同一个 Arc Blitz 合约。签名私钥必须独立于热钱包和徽章签名者，并且只在连接该签名域权威数据库的运行环境配发。由于发布库和演练库分开，默认仅发布环境开启 Blitz 签名。轮换、新实例或迁移须使用同一份权威负载及签名历史。
+
+本地选择 `KISMET_DEPLOYMENT=local` 时，可注入与 `contracts/deployments/5042002.blitz.json` 同形的 `KISMET_LOCAL_BLITZ_DEPLOYMENT`；定点精度与价格上界允许传十进制字符串。需使用链 ID 5042002 的回环 RPC 和清单内的真实合约地址。留空即跳过 Blitz 调度。
+
+调度先补录最近 20 根合格分钟线，有热钱包和签名密钥才执行结算兜底。发布调度每 15 分钟触发，staging 调度沿用每 30 分钟触发。公开快照入口为 `GET /api/blitz/snapshots/{t}`，证据中引用的原始响应由 `GET /api/blitz/evidence/{rawKeccak}` 按字节提供。两个入口均按 IP 限流。
 
 ## 本地端到端验证
 
@@ -120,7 +130,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 node --experimental-strip-types apps/web/scripts/
 
 Hobby 的触发抖动窗口为 15 分钟。按 31 天估算两条调度共 4464 次，团队每计费周期有 5000 次额度，手动执行和团队其他调度也计入。列表与历史通常在发布约 30 分钟、演练约 45 分钟内追上链头，实际还受索引积压、函数耗时、缓存和 RPC 影响。用 `/api/status` 的 `indexedBlock`、`headBlock`、`indexLagSeconds`、`lastSuccessfulScheduleAt` 判断当前水位。 [Vercel Schedules 限额](https://vercel.com/docs/schedules/limits)
 
-路径调度通过 `Authorization: Bearer <CRON_SECRET>` 鉴权。Production 收到 `lane=staging`、Preview 收到其他 lane 或缺少 lane 时，直接返回空的 204。正确 lane 还要通过鉴权和分支检查。调度依次处理索引及回执队列、开市和结算及判定审计、监控、周 XP。该路由最大执行时长为 300 秒。遇到 202 时说明整轮调度租约被占用，遇到 503 时检查失败阶段。 [Vercel 路径调度鉴权](https://vercel.com/docs/schedules/handle-runs#path-targets)
+路径调度通过 `Authorization: Bearer <CRON_SECRET>` 鉴权。Production 收到 `lane=staging`、Preview 收到其他 lane 或缺少 lane 时，直接返回空的 204。正确 lane 还要通过鉴权和分支检查。调度依次处理索引及回执队列、开市和结算及判定审计、监控、Blitz 归档与结算、周 XP。该路由最大执行时长为 300 秒。遇到 202 时说明整轮调度租约被占用，遇到 503 时检查失败阶段。 [Vercel 路径调度鉴权](https://vercel.com/docs/schedules/handle-runs#path-targets)
 
 索引步骤遇到索引租约占用时，在预算内等待并重试。等待结束仍未取得租约时，该步骤记为跳过，后续步骤继续。除租约占用外，其余步骤均成功就更新 `lastSuccessfulScheduleAt`。索引水位和索引延迟单独反映数据新鲜度。节点拒绝日志跨度时，索引器从当前水位缩小跨度重试。服务端错误以单行 JSON 写入运行日志，成功调度另记录各步骤耗时与本轮推进区块数。
 

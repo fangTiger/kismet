@@ -59,9 +59,14 @@ function toLiteral(value, indent = '') {
 const abiFiles = (await readdir(new URL('abi/', contracts)))
   .filter((file) => file.endsWith('.json'))
   .sort();
-const [release, drill, ...abis] = await Promise.all([
+const [release, drill, blitz, ...abis] = await Promise.all([
   readDeployment('deployments/5042002.json'),
   readDeployment('deployments/5042002.drill.json'),
+  readJson('deployments/5042002.blitz.json', (key, value, context) =>
+    key === 'pricePrecision' || key === 'priceUpperBound'
+      ? BigInt(context?.source ?? value)
+      : value,
+  ),
   ...abiFiles.map((file) => readJson(`abi/${file}`)),
 ]);
 
@@ -80,5 +85,9 @@ const abi = `${header}import type { Abi } from 'viem';\n\n${abiExports.join('\n'
 await mkdir(generated, { recursive: true });
 await Promise.all([
   writeFile(new URL('deployments.ts', generated), deployments),
+  writeFile(
+    new URL('blitz-deployment.ts', generated),
+    `${header}export const blitzDeployment = ${toLiteral(blitz)} as const;\n`,
+  ),
   writeFile(new URL('abis.ts', generated), abi),
 ]);
