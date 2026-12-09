@@ -1,4 +1,4 @@
-import { getDeployment } from 'kismet-sdk';
+import { blitzDeployment, getDeployment } from 'kismet-sdk';
 import {
   encodeEventTopics,
   pad,
@@ -7,11 +7,15 @@ import {
   zeroAddress,
   type Address,
 } from 'viem';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { createTestDb } from '../db/testing';
 import {
   indexCursor,
+  blitzEvents,
+  blitzIndexCursor,
+  blitzPositions,
+  blitzRounds,
   inviteCodes,
   invitations,
   markets,
@@ -26,7 +30,16 @@ import { calculateWeeklyPoints, type XpTrade } from './calculate';
 import { createPointsEngine } from './engine';
 import { readHoldingCosts, type HoldingMovement } from './holdings';
 import { invalidatePredatingInvitations } from './invitations';
-import { DEFAULT_XP_RULES, XP_WEEK_SECONDS, weekStart } from './rules';
+import {
+  configuredXpRules,
+  DEFAULT_XP_RULES,
+  verifyXpSnapshot,
+  XP_WEEK_SECONDS,
+  weekStart,
+} from './rules';
+import { readSystemAddresses } from './system-addresses';
+
+vi.setConfig({ testTimeout: 30_000 });
 
 const deployment = getDeployment('release');
 const chainId = deployment.chainId;
@@ -85,6 +98,98 @@ function points(
 }
 
 describe('周 XP 算法', () => {
+  it('Blitz 只计本周有效轮的最大单结果，独立封顶并计入推荐基数', () => {
+    const rules = configuredXpRules({});
+    expect(rules).toMatchObject({
+      version: 'xp-v2-blitz',
+      blitzWeight: '1',
+      blitzCap: '500000000',
+    });
+    const settled = {
+      user,
+      close: week + 60n,
+      stakes: [45n * usdc, 3n * usdc, 2n * usdc] as const,
+      status: 'settled' as const,
+    };
+    const blitzPositions = [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        ...settled,
+        close: settled.close + BigInt(index) * 60n,
+      })),
+      { ...settled, user: third, close: week },
+      { ...settled, user: third, status: 'refundable' as const },
+      { ...settled, user: third, status: 'pending' as const },
+      { ...settled, user: third, close: weekEnd },
+      { ...settled, user: third, close: week - 1n },
+      { ...settled, user: system },
+    ];
+    const result = points({
+      trades: [trade(week, 'buy', 1n)],
+      rules: { ...rules, volumeCap: '40000000' },
+      blitzPositions,
+      referrals: [{ invitee: user, inviter: other }],
+      firstQualifyingWeeks: new Map([[user, week - XP_WEEK_SECONDS]]),
+    });
+    expect(result.get(user)).toMatchObject({
+      volume: 40n * usdc,
+      blitzXp: 500n,
+      xp: 540n,
+    });
+    expect(result.get(other)?.referralXp).toBe(54n);
+    expect(result.get(third)?.blitzXp).toBe(45n);
+    expect(result.has(system)).toBe(false);
+  });
+
+  it('XP_RULES 可独立调整 Blitz 权重与计分额上限', () => {
+    const rules = configuredXpRules({
+      XP_RULES: JSON.stringify({
+        ...DEFAULT_XP_RULES,
+        version: 'test-blitz-xp',
+        blitzWeight: '3',
+        blitzCap: '15500000',
+      }),
+    });
+    const result = points({
+      rules,
+      blitzPositions: [
+        {
+          user,
+          close: week,
+          stakes: [20n * usdc, 0n, 0n],
+          status: 'settled',
+        },
+      ],
+    });
+    expect(result.get(user)?.blitzXp).toBe(46n);
+  });
+
+  it('按原样校验已结算的 xp-v1 JSONB 快照', () => {
+    const historical = {
+      ...DEFAULT_XP_RULES,
+      systemAddresses: [],
+      pairSeconds: 600,
+      minHoldingSeconds: 3600,
+      weekSeconds: 604800,
+      settlementGraceSeconds: 3600,
+      referralWeeks: 8,
+    };
+    const reordered = Object.fromEntries(Object.entries(historical).reverse());
+    const checksum =
+      '0x13e753744490af44318dd2f460b5f1f035ed0a885b321eb984375fd44207e5c1';
+    expect(verifyXpSnapshot(reordered, 'xp-v1', checksum)).toEqual(historical);
+    expect(
+      verifyXpSnapshot(
+        {
+          ...historical,
+          blitzWeight: '1',
+          blitzCap: '500000000',
+        },
+        'xp-v1',
+        checksum,
+      ),
+    ).toBeUndefined();
+  });
+
   it('按 UTC 周四半开区间分周', () => {
     expect(weekStart(week - 1n)).toBe(week - XP_WEEK_SECONDS);
     expect(weekStart(week)).toBe(week);
@@ -303,6 +408,144 @@ function storedTrade(
 }
 
 describe('周结算与索引记录', () => {
+  it('系统地址包含 Blitz 部署清单的所有指定角色', async () => {
+    const fixture = await createTestDb();
+    try {
+      const addresses = await readSystemAddresses(fixture.db, deployment, {
+        blitz: blitzDeployment,
+      });
+      for (const address of [
+        blitzDeployment.addresses.blitz,
+        blitzDeployment.config.initialSigner,
+        blitzDeployment.config.guardian,
+        blitzDeployment.config.protocolTreasury,
+        blitzDeployment.config.integrator,
+      ])
+        expect(addresses.has(address.toLowerCase() as Address)).toBe(true);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it('独立游标覆盖宽限后结算，重算读取更新的作废状态并剔除轮换签名者', async () => {
+    const fixture = await createTestDb();
+    try {
+      const { db } = fixture;
+      const date = new Date(Number(week) * 1000);
+      const endOfGrace = weekEnd + 3_600n;
+      const domain = {
+        chainId,
+        verifyingContract:
+          blitzDeployment.addresses.blitz.toLowerCase() as Address,
+      };
+      const settledRound = {
+        ...domain,
+        roundId: 1n,
+        close: weekEnd - 60n,
+        status: 'settled' as const,
+        total: 50n * usdc,
+        stake0: 35n * usdc,
+        stake1: 15n * usdc,
+        winnerMask: 1,
+      };
+      await db.insert(blitzRounds).values([
+        settledRound,
+        {
+          ...settledRound,
+          roundId: 2n,
+          status: 'refundable',
+          voidReason: 0,
+          winnerMask: 0,
+        },
+      ]);
+      await db.insert(blitzPositions).values([
+        { ...domain, roundId: 1n, user, stake0: 30n * usdc },
+        { ...domain, roundId: 1n, user: other, stake0: 5n * usdc },
+        { ...domain, roundId: 1n, user: third, stake1: 15n * usdc },
+        { ...domain, roundId: 2n, user, stake0: 50n * usdc },
+      ]);
+      const blockHash = toHex(6n, { size: 32 });
+      await db.insert(blitzEvents).values({
+        ...domain,
+        blockHash,
+        txHash: toHex(1n, { size: 32 }),
+        blockNumber: 6n,
+        blockTimestamp: week + 120n,
+        logIndex: 0,
+        transactionIndex: 0,
+        data: '0x',
+        topics: [],
+        eventName: 'SignerRotated',
+        args: {
+          previousSigner: blitzDeployment.config.initialSigner,
+          newSigner: other,
+        },
+      });
+      const engine = createPointsEngine({
+        db,
+        deployment,
+        blitz: blitzDeployment,
+      });
+      const preview = await engine.estimateCurrentWeek(date);
+      expect(preview.results.get(user)).toMatchObject({
+        blitzXp: 30n,
+        xp: 30n,
+      });
+      expect(preview.results.get(third)?.blitzXp).toBe(15n);
+      expect(preview.results.has(other)).toBe(false);
+      await db.insert(indexCursor).values({
+        chainId,
+        controller: deployment.addresses.controller,
+        blockTimestamp: endOfGrace + 1n,
+        blockNumber: 8n,
+        headBlock: 8n,
+      });
+      await db.insert(blitzIndexCursor).values({
+        ...domain,
+        blockNumber: 7n,
+        blockTimestamp: endOfGrace,
+        blockHash,
+      });
+      await expect(engine.settlePendingWeeks()).resolves.toEqual([]);
+      await db.update(blitzIndexCursor).set({
+        blockNumber: 9n,
+        blockTimestamp: endOfGrace + 1n,
+      });
+      await expect(engine.settlePendingWeeks()).resolves.toEqual([date]);
+      const scores = await db.select().from(xpWeekResults);
+      expect(scores).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ address: user, blitzXp: 30n, xp: 30n }),
+          expect.objectContaining({ address: third, blitzXp: 15n, xp: 15n }),
+        ]),
+      );
+      const [snapshot] = await db.select().from(xpWeekSnapshots);
+      const replacement = createPointsEngine({
+        db,
+        deployment,
+        blitz: { ...blitzDeployment, addresses: { blitz: market } },
+      });
+      await replacement.recomputeWeek(date);
+      expect(await db.select().from(xpWeekResults)).toEqual(scores);
+
+      await db
+        .update(blitzRounds)
+        .set({
+          status: 'refundable',
+          voidedAt: endOfGrace + 60n,
+          voidReason: 3,
+          winnerMask: 0,
+        })
+        .where(eq(blitzRounds.roundId, 1n));
+      expect((await engine.estimateCurrentWeek(date)).results.size).toBe(0);
+      await replacement.recomputeWeek(date);
+      expect(await db.select().from(xpWeekResults)).toEqual([]);
+      expect(await db.select().from(xpWeekSnapshots)).toEqual([snapshot]);
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it('只在严格越过宽限后补跑所有周，按快照恢复并对错误校验和告警', async () => {
     const fixture = await createTestDb();
     try {
@@ -320,7 +563,12 @@ describe('周结算与索引记录', () => {
       const report = async ({ type }: { type: string }) => {
         alerts.push(type);
       };
-      const engine = createPointsEngine({ db, deployment, report });
+      const engine = createPointsEngine({
+        db,
+        deployment,
+        report,
+        rules: DEFAULT_XP_RULES,
+      });
       const date = new Date(Number(week) * 1_000);
       expect(
         (await engine.estimateCurrentWeek(date)).results.get(user)?.xp,
@@ -333,17 +581,45 @@ describe('周结算与索引记录', () => {
       await expect(engine.settlePendingWeeks()).resolves.toEqual([]);
       const [initial] = await db.select().from(xpWeekResults);
       expect(initial.xp).toBe(100n);
+      const initialSnapshots = await db.select().from(xpWeekSnapshots);
+      const round = {
+        chainId,
+        verifyingContract:
+          blitzDeployment.addresses.blitz.toLowerCase() as Address,
+        roundId: 3n,
+        close: weekEnd - 60n,
+      };
+      await db.insert(blitzRounds).values({
+        ...round,
+        total: 35n * usdc,
+        stake0: 30n * usdc,
+        stake1: 5n * usdc,
+        winnerMask: 1,
+        status: 'settled',
+      });
+      await db.insert(blitzPositions).values({
+        chainId,
+        verifyingContract: round.verifyingContract,
+        roundId: round.roundId,
+        user,
+        stake0: 30n * usdc,
+      });
       const updated = createPointsEngine({
         db,
         deployment,
         report,
-        rules: { ...DEFAULT_XP_RULES, version: 'xp-v2', volumeWeight: '3' },
+        rules: {
+          ...configuredXpRules({}),
+          version: 'test-blitz-rules',
+          volumeWeight: '3',
+        },
       });
       expect(
         (await updated.estimateCurrentWeek(date)).results.get(user)?.xp,
-      ).toBe(300n);
+      ).toBe(330n);
       await updated.recomputeWeek(date);
       expect(await db.select().from(xpWeekResults)).toEqual([initial]);
+      expect(await db.select().from(xpWeekSnapshots)).toEqual(initialSnapshots);
       await db
         .update(xpWeekSnapshots)
         .set({ configChecksum: toHex(0n, { size: 32 }) })

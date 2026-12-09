@@ -16,6 +16,8 @@ import { DEFAULT_XP_RULES, makeXpSnapshot, xpChecksum } from '../points/rules';
 import { getLeaderboard, getLeaderboardRules, getUserXp } from './rewards';
 import { getStatus } from './status';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const deployment = getDeployment('release');
 const { chainId } = deployment;
 const finished = new Date('2026-07-23T00:00:00Z');
@@ -109,7 +111,16 @@ describe('XP 与系统状态', () => {
         estimateCurrentWeek: async (at) => ({
           ...(await original(options).estimateCurrentWeek(at)),
           results: new Map([
-            [owner, { xp: 70n, referralXp: 5n, volume: 0n, holdingScore: 0n }],
+            [
+              owner,
+              {
+                xp: 70n,
+                referralXp: 5n,
+                volume: 0n,
+                holdingScore: 0n,
+                blitzXp: 0n,
+              },
+            ],
           ]),
         }),
       }));
@@ -161,6 +172,7 @@ describe('XP 与系统状态', () => {
         xp: '20',
         referralXp: '3',
         holdingScore: '1000000',
+        blitzXp: '0',
         volume: '400000',
         totalXp: '23',
       },

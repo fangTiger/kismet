@@ -43,6 +43,7 @@ export const xpWeekResults = pgTable(
     address: address('address').notNull(),
     volume: amount('volume').notNull(),
     holdingScore: amount('holding_score').notNull(),
+    blitzXp: amount('blitz_xp').notNull().default(sql`0`),
     xp: amount('xp').notNull(),
     referralXp: amount('referral_xp')
       .notNull()

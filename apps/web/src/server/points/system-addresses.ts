@@ -1,8 +1,9 @@
 import { and, eq, inArray, lte } from 'drizzle-orm';
+import { getBlitzDeploymentFromEnv, type BlitzDeployment } from 'kismet-sdk';
 import { isAddress, zeroAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Database } from '../db/client';
-import { governanceEvents, markets } from '../db/schema';
+import { blitzEvents, governanceEvents, markets } from '../db/schema';
 import { lower } from '../indexer/events';
 
 export interface SystemAddressDeployment {
@@ -21,7 +22,15 @@ export interface SystemAddressDeployment {
 export async function readSystemAddresses(
   db: Database,
   deployment: SystemAddressDeployment,
-  { wallet, blockNumber }: { wallet?: Address; blockNumber?: bigint } = {},
+  {
+    wallet,
+    blockNumber,
+    blitz = getBlitzDeploymentFromEnv(),
+  }: {
+    wallet?: Address;
+    blockNumber?: bigint;
+    blitz?: BlitzDeployment;
+  } = {},
 ): Promise<Set<Address>> {
   const { chainId, addresses, config } = deployment;
   const env = process.env;
@@ -35,6 +44,7 @@ export async function readSystemAddresses(
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
+  const applicableBlitz = blitz?.chainId === chainId ? blitz : undefined;
   const candidates = [
     zeroAddress,
     ...Object.values(addresses),
@@ -46,6 +56,11 @@ export async function readSystemAddresses(
     config.deployer,
     configuredWallet,
     env.FINALISER_SAFE_ADDRESS,
+    applicableBlitz?.addresses.blitz,
+    applicableBlitz?.config.initialSigner,
+    applicableBlitz?.config.guardian,
+    applicableBlitz?.config.protocolTreasury,
+    applicableBlitz?.config.integrator,
     ...extra,
   ];
   const systemAddresses = new Set<Address>();
@@ -55,7 +70,7 @@ export async function readSystemAddresses(
       throw new Error('系统排除地址格式无效');
     systemAddresses.add(lower(candidate));
   }
-  const [knownMarkets, changes] = await Promise.all([
+  const [knownMarkets, changes, rotations] = await Promise.all([
     db
       .select({ address: markets.market })
       .from(markets)
@@ -76,6 +91,21 @@ export async function readSystemAddresses(
             : lte(governanceEvents.blockNumber, blockNumber),
         ),
       ),
+    applicableBlitz
+      ? db
+          .select({ args: blitzEvents.args })
+          .from(blitzEvents)
+          .where(
+            and(
+              eq(blitzEvents.chainId, chainId),
+              eq(
+                blitzEvents.verifyingContract,
+                lower(applicableBlitz.addresses.blitz),
+              ),
+              eq(blitzEvents.eventName, 'SignerRotated'),
+            ),
+          )
+      : [],
   ]);
   for (const { address } of knownMarkets) systemAddresses.add(address);
   for (const { name, args } of changes) {
@@ -91,6 +121,15 @@ export async function readSystemAddresses(
       isAddress(candidate, { strict: false })
     )
       systemAddresses.add(lower(candidate));
+  }
+  for (const { args } of rotations) {
+    for (const candidate of [args.previousSigner, args.newSigner]) {
+      if (
+        typeof candidate === 'string' &&
+        isAddress(candidate, { strict: false })
+      )
+        systemAddresses.add(lower(candidate));
+    }
   }
   return systemAddresses;
 }

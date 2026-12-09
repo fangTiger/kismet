@@ -16,6 +16,8 @@ export const receiptEndpoints = {
   submit: {
     path: '/api/index/receipt',
     method: 'post',
+    description:
+      '提交市场交易、直接调用 Blitz 的交易或为 Blitz 授权的 USDC approve。区块水位对应交易所属的索引器。',
     body: z.object({ txHash: hashSchema }),
     response: receiptStatus,
     success: [200, 202],
@@ -25,6 +27,8 @@ export const receiptEndpoints = {
   status: {
     path: '/api/index/receipt/{hash}',
     method: 'get',
+    description:
+      '查询市场或 Blitz 交易的入库状态。区块水位对应交易所属的索引器。',
     params: z.object({ hash: hashSchema }),
     response: receiptStatus,
     errors: [400, 404, 429, 503],

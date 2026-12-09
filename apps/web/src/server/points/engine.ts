@@ -12,10 +12,14 @@ import {
   notExists,
   sql,
 } from 'drizzle-orm';
+import { getBlitzDeploymentFromEnv, type BlitzDeployment } from 'kismet-sdk';
 import type { Address } from 'viem';
 import type { Database } from '../db/client';
 import { tryAdvisoryXactLock } from '../db/locks';
 import {
+  blitzIndexCursor,
+  blitzPositions,
+  blitzRounds,
   indexCursor,
   invitations,
   markets,
@@ -27,8 +31,9 @@ import {
   xpWeekResults,
   xpWeekSnapshots,
 } from '../db/schema';
+import { lower } from '../indexer/events';
 import { createAlertSink, type AlertSink } from '../monitoring/alerts';
-import { calculateWeeklyPoints, type XpScore } from './calculate';
+import { calculateWeeklyPoints } from './calculate';
 import { readMarketHoldingMovements } from './holdings';
 import { predatingInvitationTrade } from './invitations';
 import {
@@ -122,15 +127,24 @@ async function firstQualifyingWeeks(
   return first;
 }
 
-async function compute(
+function usesBlitzRules({ blitzCap, blitzWeight }: XpRules) {
+  return (
+    blitzCap !== undefined &&
+    blitzCap !== '0' &&
+    blitzWeight !== undefined &&
+    blitzWeight !== '0'
+  );
+}
+
+function readMarketInputs(
   db: Database,
   chainId: number,
   start: bigint,
-  indexedBlock: bigint,
-  rules: XpSnapshot,
+  end: bigint,
+  indexedBlock: bigint | undefined,
 ) {
-  const end = start + XP_WEEK_SECONDS;
-  const [transactions, finals, referrals] = await Promise.all([
+  if (indexedBlock === undefined) return [[], [], []] as const;
+  return Promise.all([
     db
       .select()
       .from(trades)
@@ -184,17 +198,68 @@ async function compute(
         ),
       ),
   ]);
+}
+
+async function compute(
+  db: Database,
+  chainId: number,
+  start: bigint,
+  indexedBlock: bigint | undefined,
+  rules: XpSnapshot,
+) {
+  const end = start + XP_WEEK_SECONDS;
+  // 使用快照固定的部署读取最新终态，作废可以冲正该周结果。
+  const { blitzVerifyingContract } = rules;
+  const blitzScores =
+    blitzVerifyingContract && usesBlitzRules(rules)
+      ? db
+          .select({
+            user: blitzPositions.user,
+            close: blitzRounds.close,
+            status: blitzRounds.status,
+            stake0: blitzPositions.stake0,
+            stake1: blitzPositions.stake1,
+            stake2: blitzPositions.stake2,
+          })
+          .from(blitzRounds)
+          .innerJoin(
+            blitzPositions,
+            and(
+              eq(blitzPositions.chainId, blitzRounds.chainId),
+              eq(
+                blitzPositions.verifyingContract,
+                blitzRounds.verifyingContract,
+              ),
+              eq(blitzPositions.roundId, blitzRounds.roundId),
+            ),
+          )
+          .where(
+            and(
+              eq(blitzRounds.chainId, chainId),
+              eq(blitzRounds.verifyingContract, lower(blitzVerifyingContract)),
+              eq(blitzRounds.status, 'settled'),
+              gte(blitzRounds.close, start),
+              lt(blitzRounds.close, end),
+            ),
+          )
+      : [];
+  const [[transactions, finals, referrals], positions] = await Promise.all([
+    readMarketInputs(db, chainId, start, end, indexedBlock),
+    blitzScores,
+  ]);
   const finalizedMarkets = new Map(
     finals.map(({ market, timestampEnd }) => [market, timestampEnd]),
   );
   const week = timestampDate(start);
   const [movements, first] = await Promise.all([
-    readMarketHoldingMovements(
-      db,
-      chainId,
-      [...finalizedMarkets.keys()],
-      indexedBlock,
-    ),
+    indexedBlock === undefined
+      ? []
+      : readMarketHoldingMovements(
+          db,
+          chainId,
+          [...finalizedMarkets.keys()],
+          indexedBlock,
+        ),
     firstQualifyingWeeks(
       db,
       chainId,
@@ -213,6 +278,12 @@ async function compute(
       })),
       movements,
       finalizedMarkets,
+      blitzPositions: positions.map(
+        ({ stake0, stake1, stake2, ...position }) => ({
+          ...position,
+          stakes: [stake0, stake1, stake2],
+        }),
+      ),
       systemAddresses: new Set(rules.systemAddresses),
       rules,
       referrals,
@@ -226,16 +297,23 @@ export function createPointsEngine({
   deployment,
   wallet,
   report,
+  blitz = getBlitzDeploymentFromEnv(),
   rules = configuredXpRules(),
 }: {
   db: Database;
   deployment: SystemAddressDeployment;
   wallet?: Address;
   report?: AlertSink;
+  blitz?: BlitzDeployment;
   rules?: XpRules;
 }) {
   const currentRules = xpRulesSchema.parse(rules);
   const { chainId, addresses } = deployment;
+  const applicableBlitz = blitz?.chainId === chainId ? blitz : undefined;
+  const blitzScoringStarts =
+    applicableBlitz &&
+    BigInt(applicableBlitz.config.genesis) +
+      2n * BigInt(applicableBlitz.config.period);
   const readCursor = async (connection: Database) => {
     const [cursor] = await connection
       .select()
@@ -316,6 +394,49 @@ export function createPointsEngine({
     });
   }
 
+  async function snapshotForNewWeek(
+    tx: Database,
+    date: Date,
+    start: bigint,
+    indexedBlock: bigint,
+  ) {
+    const rules = await rulesAt(tx, date);
+    const weekEnd = start + XP_WEEK_SECONDS;
+    if (
+      applicableBlitz &&
+      blitzScoringStarts !== undefined &&
+      usesBlitzRules(rules) &&
+      blitzScoringStarts < weekEnd
+    ) {
+      const [cursor] = await tx
+        .select({ blockTimestamp: blitzIndexCursor.blockTimestamp })
+        .from(blitzIndexCursor)
+        .where(
+          and(
+            eq(blitzIndexCursor.chainId, chainId),
+            eq(
+              blitzIndexCursor.verifyingContract,
+              lower(applicableBlitz.addresses.blitz),
+            ),
+          ),
+        );
+      if (
+        !cursor ||
+        cursor.blockTimestamp <= weekEnd + XP_SETTLEMENT_GRACE_SECONDS
+      )
+        return undefined;
+    }
+    return makeXpSnapshot(
+      rules,
+      await readSystemAddresses(tx, deployment, {
+        wallet,
+        blockNumber: indexedBlock,
+        blitz: applicableBlitz,
+      }),
+      applicableBlitz?.addresses.blitz,
+    );
+  }
+
   async function settleOne(
     start: bigint,
     replay: boolean,
@@ -334,27 +455,23 @@ export function createPointsEngine({
             .where(filter);
           if (!replay && existing) return date;
           const cursor = await readCursor(tx);
+          const endOfGrace =
+            start + XP_WEEK_SECONDS + XP_SETTLEMENT_GRACE_SECONDS;
           if (
             !replay &&
             (cursor?.blockTimestamp == null ||
-              cursor.blockTimestamp <=
-                start + XP_WEEK_SECONDS + XP_SETTLEMENT_GRACE_SECONDS)
+              cursor.blockTimestamp <= endOfGrace)
           )
             return undefined;
 
           const indexedBlock = replay
             ? existing?.indexedBlock
             : cursor?.blockNumber;
+          if (indexedBlock === undefined) throw new InvalidXpSnapshot(date);
           const snapshot = replay
             ? verifiedSnapshot(existing, date)
-            : makeXpSnapshot(
-                await rulesAt(tx, date),
-                await readSystemAddresses(tx, deployment, {
-                  wallet,
-                  blockNumber: indexedBlock,
-                }),
-              );
-          if (indexedBlock === undefined) throw new InvalidXpSnapshot(date);
+            : await snapshotForNewWeek(tx, date, start, indexedBlock);
+          if (!snapshot) return undefined;
           const result = await compute(
             tx,
             chainId,
@@ -412,23 +529,19 @@ export function createPointsEngine({
         async (tx) => {
           const applicableRules = await effectiveRules(tx, now);
           const cursor = await readCursor(tx);
-          if (!cursor)
-            return {
-              weekStart: timestampDate(start),
-              ruleVersion: applicableRules.version,
-              results: new Map<Address, XpScore>(),
-            };
           return compute(
             tx,
             chainId,
             start,
-            cursor.blockNumber,
+            cursor?.blockNumber,
             makeXpSnapshot(
               applicableRules,
               await readSystemAddresses(tx, deployment, {
                 wallet,
-                blockNumber: cursor.blockNumber,
+                blockNumber: cursor?.blockNumber,
+                blitz: applicableBlitz,
               }),
+              applicableBlitz?.addresses.blitz,
             ),
           );
         },
@@ -444,7 +557,14 @@ export function createPointsEngine({
         .select({
           first: sql<string | null>`least(
           (select min(${rawEvents.blockTimestamp}) from ${rawEvents} where ${rawEvents.chainId} = ${chainId}),
-          (select min(${trades.blockTimestamp}) from ${trades} where ${trades.chainId} = ${chainId})
+          (select min(${trades.blockTimestamp}) from ${trades} where ${trades.chainId} = ${chainId}),
+          ${
+            applicableBlitz
+              ? sql`(select min(${blitzRounds.close}) from ${blitzRounds}
+            where ${blitzRounds.chainId} = ${chainId}
+              and ${blitzRounds.verifyingContract} = ${lower(applicableBlitz.addresses.blitz)})`
+              : sql`null`
+          }
         )`,
         })
         .from(sql`(select 1) as anchor`);

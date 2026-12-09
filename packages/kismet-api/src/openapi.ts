@@ -60,6 +60,7 @@ export function createOpenApiDocument(): ReturnType<
     const {
       path,
       method,
+      description,
       params,
       query,
       body,
@@ -131,6 +132,7 @@ export function createOpenApiDocument(): ReturnType<
       operationId,
       path,
       method,
+      description,
       tags: [tag],
       security,
       request: {

@@ -4,6 +4,7 @@ import { getBlitzDeploymentFromEnv, type BlitzDeployment } from 'kismet-sdk';
 import { logServerError } from 'kismet-sdk/server';
 import { recentBlitzArchive } from '../blitz/archive';
 import { createSignerAuthorization } from '../blitz/chain';
+import { createBlitzIndexer } from '../blitz/indexer';
 import { runBlitzSettlement } from '../blitz/settlement';
 import { createSnapshotService, readBlitzSigner } from '../blitz/snapshots';
 import type { Database } from '../db/client';
@@ -11,9 +12,11 @@ import { acquireLease, releaseLease } from '../db/locks';
 import { scheduleStatus } from '../db/schema';
 import { createArcIndexer } from '../indexer/indexer';
 import {
+  clearBlitzReceiptQueue,
   DEFAULT_SCHEDULER_BUDGET_MS,
   processReceiptQueue,
 } from '../indexer/receipts';
+import { reconcileBlitz } from '../monitoring/blitz';
 import { runMonitoring } from '../monitoring/monitor';
 import { createPointsEngine } from '../points/engine';
 import { createArcOperations } from './runtime';
@@ -75,12 +78,13 @@ export async function runSchedule(db: Database) {
         });
       }
     };
-    await run('index', async () => {
+    const indexDeadline = Math.min(
+      deadline,
+      Date.now() + DEFAULT_SCHEDULER_BUDGET_MS,
+    );
+    let blitz: BlitzDeployment | undefined;
+    const indexMarket = async () => {
       indexer = createArcIndexer(db);
-      const indexDeadline = Math.min(
-        deadline,
-        Date.now() + DEFAULT_SCHEDULER_BUDGET_MS,
-      );
       const waitUntil = Math.min(
         indexDeadline,
         Date.now() + indexLeaseWaitMs(),
@@ -104,7 +108,24 @@ export async function runSchedule(db: Database) {
         }
         await delay(Math.min(INDEX_LEASE_POLL_MS, remaining));
       }
-    });
+    };
+    const indexResults = await Promise.allSettled([
+      run('index', indexMarket),
+      run('blitz-index', async () => {
+        blitz = getBlitzDeploymentFromEnv();
+        if (!blitz || Date.now() >= indexDeadline) return 'skipped';
+        const indexed = await createBlitzIndexer({
+          db,
+          rpc: ops.rpc,
+          deployment: blitz,
+        }).advance(undefined, { deadline: indexDeadline });
+        if (indexed === undefined) return 'skipped';
+        await clearBlitzReceiptQueue(db, blitz, indexed);
+      }),
+    ]);
+    for (const result of indexResults) {
+      if (result.status === 'rejected') throw result.reason;
+    }
     for (const [step, task] of [
       ['open-markets', ops.runOpenMarkets],
       ['settle-timeouts', ops.runTimeoutSettlements],
@@ -114,24 +135,38 @@ export async function runSchedule(db: Database) {
       else steps[step] = { status: 'skipped', durationMs: 0 };
     }
     await run('monitoring', async () => {
-      await runMonitoring({
-        db,
-        rpc: ops.rpc,
-        deployment: ops.deployment,
-        wallet: ops.wallet,
-        report: ops.report,
-        lastSuccessfulScheduleAt: previous.lastSuccessfulScheduleAt
-          ? new Date(previous.lastSuccessfulScheduleAt)
-          : null,
-      });
-      await (indexer ?? createArcIndexer(db)).reconcileOutstandingCollateral({
-        deadline,
-        report: ops.report,
-      });
+      const monitorMarkets = async () => {
+        await runMonitoring({
+          db,
+          rpc: ops.rpc,
+          deployment: ops.deployment,
+          wallet: ops.wallet,
+          report: ops.report,
+          lastSuccessfulScheduleAt: previous.lastSuccessfulScheduleAt
+            ? new Date(previous.lastSuccessfulScheduleAt)
+            : null,
+        });
+        await (indexer ?? createArcIndexer(db)).reconcileOutstandingCollateral({
+          deadline,
+          report: ops.report,
+        });
+      };
+      const results = await Promise.allSettled([
+        monitorMarkets(),
+        blitz &&
+          reconcileBlitz({
+            db,
+            rpc: ops.rpc,
+            deployment: blitz,
+            deadline,
+            report: ops.report,
+          }),
+      ]);
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
     });
-    let blitz: BlitzDeployment | undefined;
     await run('blitz-archive', async () => {
-      blitz = getBlitzDeploymentFromEnv();
       if (!blitz || Date.now() >= deadline) return 'skipped';
       await recentBlitzArchive(db, { deadline });
     });

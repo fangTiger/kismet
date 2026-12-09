@@ -22,10 +22,13 @@ import {
   createSignerAuthorization,
   type BlitzRpc,
 } from '../src/server/blitz/chain';
+import { createBlitzIndexer } from '../src/server/blitz/indexer';
 import { runBlitzSettlement } from '../src/server/blitz/settlement';
 import { createSnapshotService } from '../src/server/blitz/snapshots';
+import { blitzPositions, blitzRounds } from '../src/server/db/schema';
 import { createTestDb } from '../src/server/db/testing';
 import { createDbTransactionSenderPersistence } from '../src/server/db/transaction-sender';
+import { reconcileBlitz } from '../src/server/monitoring/blitz';
 import { createOperationsSender } from '../src/server/operations/sender';
 import { startAnvil, testAccount, testAccountKey } from './anvil-fixture';
 
@@ -47,7 +50,9 @@ const collateralAbi = [
   ]),
 ] as const;
 
-it('本地链以两份有效价格结算首轮，并以缺线作废第二轮', async () => {
+vi.setConfig({ testTimeout: 30_000 });
+
+it('本地链结算首轮与作废第二轮，领取后索引和资金对账一致', async () => {
   const chainId = blitzDeployment.chainId;
   const local = await startAnvil(chainId);
   const database = await createTestDb().catch(async (error: unknown) => {
@@ -279,8 +284,94 @@ it('本地链以两份有效价格结算首轮，并以缺线作废第二轮', a
     });
     expect(settled?.args.roundId).toBe(0n);
     expect(voided?.args).toMatchObject({ roundId: 1n, reason: 3 });
+    await receipt(
+      wallet.writeContract({
+        ...contract,
+        functionName: 'claim',
+        args: [[0n, 1n]],
+      }),
+    );
+    const indexer = createBlitzIndexer({ db, rpc, deployment });
+    const claimBlock = (await rpc.getBlock()).number;
+    expect(await indexer.advance(claimBlock, { deadline })).toBe(claimBlock);
+    expect(await db.select().from(blitzRounds)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          roundId: 0n,
+          status: 'settled',
+          winnerMask: 1,
+          total: 2_000_000n,
+          fee: 32_000n,
+          claimStarted: true,
+        }),
+        expect.objectContaining({
+          roundId: 1n,
+          status: 'refundable',
+          voidReason: 3,
+          fee: 0n,
+          claimStarted: true,
+        }),
+      ]),
+    );
+    expect(await db.select().from(blitzPositions)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          roundId: 0n,
+          user: admin.address.toLowerCase(),
+          claimed: true,
+          claimedAmount: 1_968_000n,
+          isRefund: false,
+        }),
+        expect.objectContaining({
+          roundId: 0n,
+          user: trader.address.toLowerCase(),
+          claimed: false,
+        }),
+        expect.objectContaining({
+          roundId: 1n,
+          user: admin.address.toLowerCase(),
+          claimed: true,
+          claimedAmount: 1_000_000n,
+          isRefund: true,
+        }),
+      ]),
+    );
+    expect(
+      await reconcileBlitz({ db, rpc, deployment, deadline, report }),
+    ).toMatchObject({
+      blockNumber: claimBlock,
+      balance: 32_000n,
+      matches: true,
+      indexed: {
+        outstanding: 0n,
+        unsettledDeposits: 0n,
+        feesAccrued: 32_000n,
+        protocolFeesWithdrawable: 20_000n,
+        integratorFeesWithdrawable: 12_000n,
+      },
+    });
+
+    const withdrawal = await receipt(
+      wallet.writeContract({ ...contract, functionName: 'withdrawFees' }),
+    );
+    expect(await indexer.advance(withdrawal.blockNumber, { deadline })).toBe(
+      withdrawal.blockNumber,
+    );
+    expect(
+      await reconcileBlitz({ db, rpc, deployment, deadline, report }),
+    ).toMatchObject({
+      blockNumber: withdrawal.blockNumber,
+      balance: 0n,
+      matches: true,
+      indexed: {
+        feesAccrued: 0n,
+        protocolFeesWithdrawable: 0n,
+        integratorFeesWithdrawable: 0n,
+      },
+    });
+    expect(alerts).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
     await Promise.all([database.close(), local.stop()]);
   }
-}, 60_000);
+});

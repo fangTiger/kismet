@@ -43,6 +43,13 @@
       "when": 1796784133684,
       "tag": "0005_blitz",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796823349602,
+      "tag": "0006_blitz_index_xp_receipts",
+      "breakpoints": true
     }
   ]
 }

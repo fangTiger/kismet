@@ -1,8 +1,11 @@
 import { receiptEndpoints } from 'kismet-api';
-import type { Address, Hash } from 'viem';
+import { getBlitzDeploymentFromEnv } from 'kismet-sdk';
+import { BlockNotFoundError, type Address, type Hash } from 'viem';
 import { ApiError, apiErrorResponse, contractJson } from '../api/http';
 import { MemoryTokenBucket, requestIp } from '../api/memory';
-import { retryDbRead, withDb } from '../db/client';
+import { createArcServerClient } from '../arc-rpc';
+import { createBlitzIndexer } from '../blitz/indexer';
+import { retryDbRead, withDb, type Database } from '../db/client';
 import { auditLog } from '../db/schema';
 import {
   checkWritePolicy,
@@ -16,6 +19,7 @@ import {
   RECEIPT_VALIDATION_BUDGET_MS,
   getReceiptStatus,
   submitReceipt,
+  type BlitzReceiptIndexer,
   type ReceiptContext,
 } from './receipts';
 
@@ -146,9 +150,17 @@ export function createReceiptHandlers(
         );
         if (!result)
           throw new ApiError(404, 'receipt_not_found', '没有该交易的入库状态');
-        return contractJson(receiptEndpoints.status.response, result, 200, {
-          'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=5',
-        });
+        const { blitz, ...status } = result;
+        return contractJson(
+          receiptEndpoints.status.response,
+          status,
+          200,
+          blitz
+            ? undefined
+            : {
+                'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=5',
+              },
+        );
       } catch (error) {
         return receiptErrorResponse(error, 'status');
       }
@@ -156,7 +168,51 @@ export function createReceiptHandlers(
   };
 }
 
+function createArcBlitzReceiptIndexer(
+  db: Database,
+): BlitzReceiptIndexer | undefined {
+  const deployment = getBlitzDeploymentFromEnv();
+  if (!deployment) return undefined;
+  const indexer = createBlitzIndexer({
+    db,
+    deployment,
+    rpc: createArcServerClient(),
+  });
+  return {
+    ...indexer,
+    deployment,
+    async getBlockHash(blockNumber, deadline) {
+      try {
+        return (
+          (await createArcServerClient({ deadline }).getBlock({ blockNumber }))
+            .hash ?? undefined
+        );
+      } catch (error) {
+        if (error instanceof BlockNotFoundError) return undefined;
+        throw new IndexerRpcError('校验 Blitz 索引区块', error);
+      }
+    },
+    async getTransactionInput(hash, deadline) {
+      try {
+        const transaction = await createArcServerClient({
+          deadline,
+        }).getTransaction({ hash });
+        return transaction.input;
+      } catch (error) {
+        throw new IndexerRpcError('校验 Blitz 授权交易', error);
+      }
+    },
+  };
+}
+
 export const arcReceiptHandlers = createReceiptHandlers(
-  (task) => withDb((db) => task({ db, indexer: createArcIndexer(db) })),
+  (task) =>
+    withDb((db) =>
+      task({
+        db,
+        indexer: createArcIndexer(db),
+        blitz: createArcBlitzReceiptIndexer(db),
+      }),
+    ),
   { writePolicy: { canWrite: writeDeploymentEnabled } },
 );

@@ -3,6 +3,7 @@ import { z } from 'zod';
 export interface Endpoint {
   readonly path: `/${string}`;
   readonly method: 'get' | 'post' | 'put' | 'delete' | 'patch';
+  readonly description?: string;
   readonly params?: z.ZodObject;
   readonly query?: z.ZodObject;
   readonly body?: z.ZodType;

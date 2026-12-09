@@ -45,7 +45,14 @@ export function ExperienceSummary({ data }: { data: ReadResponse<'userXp'> }) {
                   </span>
                 </td>
                 <td>{week.ruleVersion}</td>
-                <td>{number(week.xp)}</td>
+                <td>
+                  {number(week.xp)}
+                  {week.blitzXp !== '0' && (
+                    <div className="small-copy">
+                      {t('blitzXpIncluded', { points: number(week.blitzXp) })}
+                    </div>
+                  )}
+                </td>
                 <td>{number(week.referralXp)}</td>
                 <td>{number(week.totalXp)}</td>
               </tr>
@@ -68,6 +75,14 @@ export function ExperienceSummary({ data }: { data: ReadResponse<'userXp'> }) {
               cap: formatUsdc(rules.holdingCap, locale),
             })}
           </li>
+          {rules.blitzWeight !== undefined && rules.blitzCap !== undefined && (
+            <li>
+              {t('blitzRules', {
+                weight: number(rules.blitzWeight),
+                cap: formatUsdc(rules.blitzCap, locale),
+              })}
+            </li>
+          )}
           <li>
             {t('referralRules', {
               threshold: number(rules.referralThreshold),

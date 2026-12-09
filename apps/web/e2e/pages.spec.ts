@@ -413,7 +413,7 @@ for (const locale of ['zh', 'en'] as const) {
     await expect(
       page
         .getByRole('dialog', { name: rules })
-        .getByText(/xp-v1|xp-page-fixture/),
+        .getByText(/xp-v1|xp-v2-blitz|xp-page-fixture/),
     ).toBeVisible();
     await page.keyboard.press('Escape');
     await page

@@ -24,8 +24,16 @@ export interface XpTrade {
 export interface XpScore {
   volume: bigint;
   holdingScore: bigint;
+  blitzXp: bigint;
   xp: bigint;
   referralXp: bigint;
+}
+
+interface XpBlitzPosition {
+  user: Address;
+  close: bigint;
+  status: 'pending' | 'settled' | 'refundable';
+  stakes: readonly [bigint, bigint, bigint];
 }
 
 type ResultMap = Map<Address, Map<Address, bigint>>;
@@ -165,6 +173,7 @@ export function calculateWeeklyPoints({
   trades,
   movements,
   finalizedMarkets,
+  blitzPositions = [],
   systemAddresses,
   rules,
   referrals,
@@ -174,6 +183,7 @@ export function calculateWeeklyPoints({
   trades: readonly XpTrade[];
   movements: readonly HoldingMovement[];
   finalizedMarkets: ReadonlyMap<Address, bigint>;
+  blitzPositions?: readonly XpBlitzPosition[];
   systemAddresses: ReadonlySet<Address>;
   rules: XpRules;
   referrals: readonly { invitee: Address; inviter: Address }[];
@@ -187,14 +197,39 @@ export function calculateWeeklyPoints({
   const holdingCap = BigInt(rules.holdingCap);
   const volumeWeight = BigInt(rules.volumeWeight);
   const holdingWeight = BigInt(rules.holdingWeight);
+  const blitzCap = BigInt(rules.blitzCap ?? '0');
+  const blitzWeight = BigInt(rules.blitzWeight ?? '0');
+  const blitzAmounts = new Map<Address, bigint>();
+  if (blitzCap > 0n && blitzWeight > 0n) {
+    for (const { user, close, stakes, status } of blitzPositions) {
+      if (
+        status !== 'settled' ||
+        close < start ||
+        close >= end ||
+        systemAddresses.has(user)
+      )
+        continue;
+      const largest = stakes.reduce((max, stake) =>
+        stake > max ? stake : max,
+      );
+      blitzAmounts.set(user, (blitzAmounts.get(user) ?? 0n) + largest);
+    }
+  }
 
-  for (const user of new Set([...volume.keys(), ...holding.keys()])) {
+  for (const user of new Set([
+    ...volume.keys(),
+    ...holding.keys(),
+    ...blitzAmounts.keys(),
+  ])) {
     const v = cappedTotal(volume.get(user), volumeCap);
     const h = cappedTotal(holding.get(user), holdingCap);
+    const blitzXp =
+      (min(blitzAmounts.get(user) ?? 0n, blitzCap) * blitzWeight) / 1_000_000n;
     results.set(user, {
       volume: v,
       holdingScore: h,
-      xp: (v * volumeWeight + h * holdingWeight) / 1_000_000n,
+      blitzXp,
+      xp: (v * volumeWeight + h * holdingWeight) / 1_000_000n + blitzXp,
       referralXp: 0n,
     });
   }
@@ -215,6 +250,7 @@ export function calculateWeeklyPoints({
     const current = results.get(inviter) ?? {
       volume: 0n,
       holdingScore: 0n,
+      blitzXp: 0n,
       xp: 0n,
       referralXp: 0n,
     };

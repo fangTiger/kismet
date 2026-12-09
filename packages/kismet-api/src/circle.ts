@@ -24,6 +24,7 @@ const common = {
   expiredChallengeId: challengeId.optional(),
 };
 const outcome = { ...common, market: address, tokenId: uint256, amount };
+const blitzRoundId = uint256.describe('Blitz 轮号，十进制整数字符串');
 
 export const circleIntent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approveCollateral'), ...outcome }),
@@ -31,6 +32,28 @@ export const circleIntent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('buy'), ...outcome, minimum: uint256 }),
   z.strictObject({ kind: z.literal('sell'), ...outcome, minimum: uint256 }),
   z.strictObject({ kind: z.literal('claim'), ...common, market: address }),
+  z.strictObject({
+    kind: z.literal('blitzApprove'),
+    ...common,
+    amount: amount.describe('USDC 最小单位，最多为当前单账户单轮上限的 100 倍'),
+  }),
+  z.strictObject({
+    kind: z.literal('blitzBet'),
+    ...common,
+    roundId: blitzRoundId,
+    outcome: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+    amount: amount.describe('USDC 最小单位，须符合链上的当轮下注限额'),
+  }),
+  z.strictObject({
+    kind: z.literal('blitzClaim'),
+    ...common,
+    roundIds: z.array(blitzRoundId).min(1).max(50),
+  }),
+  z.strictObject({
+    kind: z.literal('blitzSettleAndClaim'),
+    ...common,
+    roundId: blitzRoundId,
+  }),
   z.strictObject({
     kind: z.literal('claimBadge'),
     ...common,

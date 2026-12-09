@@ -83,6 +83,18 @@ export function XpRules({
                     })}
                   </dd>
                 </div>
+                {rules.blitzWeight !== undefined &&
+                  rules.blitzCap !== undefined && (
+                    <div>
+                      <dt>Blitz XP</dt>
+                      <dd>
+                        {t('blitzRule', {
+                          weight: rules.blitzWeight,
+                          cap: formatUsdc(rules.blitzCap, locale),
+                        })}
+                      </dd>
+                    </div>
+                  )}
                 <div>
                   <dt>{t('referrals')}</dt>
                   <dd>

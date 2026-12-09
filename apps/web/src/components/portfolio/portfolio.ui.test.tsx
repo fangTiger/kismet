@@ -45,11 +45,13 @@ afterEach(() => {
 
 it('当前周明确标注未结算，并列出已结算周、累计和规则权重', async () => {
   const currentRules = {
-    version: 'xp-v1',
+    version: 'xp-v2-blitz',
     volumeWeight: '1',
     holdingWeight: '2',
     volumeCap: '2000000000',
     holdingCap: '2000000000',
+    blitzWeight: '1',
+    blitzCap: '500000000',
     referralThreshold: '100',
     referralBps: 1000,
     referralCap: '1000',
@@ -62,13 +64,20 @@ it('当前周明确标注未结算，并列出已结算周、累计和规则权�
     ruleVersion: 'xp-v1',
     volume: '0',
     holdingScore: '0',
+    blitzXp: '0',
   };
   const data: ReadResponse<'userXp'> = {
     totalXp: '15',
     currentRules,
     notice: '',
     weeks: [
-      { ...week, week: '2026-08-06', estimated: true },
+      {
+        ...week,
+        week: '2026-08-06',
+        estimated: true,
+        ruleVersion: 'xp-v2-blitz',
+        blitzXp: '5',
+      },
       { ...week, week: '2026-07-30', estimated: false },
     ],
   };
@@ -76,8 +85,10 @@ it('当前周明确标注未结算，并列出已结算周、累计和规则权�
   expect(screen.getByText('Estimated (unsettled)')).toBeVisible();
   expect(screen.getByText('Settled', { exact: true })).toBeVisible();
   expect(screen.getByText('15 XP settled in total')).toBeVisible();
-  await userEvent.click(screen.getByText('Rules xp-v1'));
+  expect(screen.getByText(/includes 5 Blitz XP/i)).toBeVisible();
+  await userEvent.click(screen.getByText('Rules xp-v2-blitz'));
   expect(screen.getByText(/holdings carry weight 2/)).toBeVisible();
+  expect(screen.getByText(/Blitz carries weight 1/)).toBeVisible();
 });
 
 it('连接钱包不触发签名，点击绑定后才原样签名并显示有成交时的拒绝原因', async () => {

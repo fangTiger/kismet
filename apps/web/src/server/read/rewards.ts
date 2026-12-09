@@ -7,6 +7,7 @@ import { maskWallet } from '../../lib/share';
 import { ApiError } from '../api/http';
 import type { Database } from '../db/client';
 import { xpWeekResults, xpWeekSnapshots } from '../db/schema';
+import type { XpScore } from '../points/calculate';
 import { createPointsEngine } from '../points/engine';
 import {
   verifyXpSnapshot,
@@ -18,15 +19,11 @@ import {
   XP_WEEK_SECONDS,
 } from '../points/rules';
 
-type Points = {
-  volume: bigint;
-  holdingScore: bigint;
-  xp: bigint;
-  referralXp: bigint;
-};
+type Points = XpScore;
 const emptyPoints: Points = {
   volume: 0n,
   holdingScore: 0n,
+  blitzXp: 0n,
   xp: 0n,
   referralXp: 0n,
 };
@@ -55,6 +52,7 @@ function xpWeek(
     estimated,
     volume: results.volume.toString(),
     holdingScore: results.holdingScore.toString(),
+    blitzXp: results.blitzXp.toString(),
     xp: results.xp.toString(),
     referralXp: results.referralXp.toString(),
     totalXp: pointsTotal(results).toString(),
@@ -85,6 +83,7 @@ export async function getUserXp(
             ruleVersion: xpWeekSnapshots.ruleVersion,
             volume: xpWeekResults.volume,
             holdingScore: xpWeekResults.holdingScore,
+            blitzXp: xpWeekResults.blitzXp,
             xp: xpWeekResults.xp,
             referralXp: xpWeekResults.referralXp,
           })
@@ -133,6 +132,7 @@ export async function getUserXp(
     xpWeek(row.week, row.ruleVersion, false, {
       volume: row.volume ?? 0n,
       holdingScore: row.holdingScore ?? 0n,
+      blitzXp: row.blitzXp ?? 0n,
       xp: row.xp ?? 0n,
       referralXp: row.referralXp ?? 0n,
     }),

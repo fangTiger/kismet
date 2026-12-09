@@ -379,6 +379,7 @@ export const receiptQueue = pgTable(
     chainId: integer('chain_id').notNull(),
     txHash: hash('tx_hash').notNull(),
     blockNumber: height('block_number').notNull(),
+    blitz: address('blitz'),
     queuedAt: dateTime('queued_at').notNull().defaultNow(),
   },
   (table) => [

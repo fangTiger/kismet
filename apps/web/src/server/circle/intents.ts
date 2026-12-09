@@ -7,12 +7,18 @@ import { tradeLimitIssue } from '../../lib/trade/quote';
 import { ApiError } from '../api/http';
 import type { Database } from '../db/client';
 import { markets, outcomes } from '../db/schema';
+import {
+  blitzIntentTransaction,
+  isBlitzIntent,
+  type CircleBlitzChain,
+} from './blitz-intents';
 
 type IndexedMarket = typeof markets.$inferSelect;
 export type FeeStrategy = 'explicit' | 'level';
 export interface CircleChain {
   deployment: Deployment;
   feeStrategy: FeeStrategy;
+  blitz?: () => CircleBlitzChain | undefined;
   readLimits: (
     account: Address,
     market: Address,
@@ -69,8 +75,9 @@ export async function contractPayload(
   const router = deployment.addresses.router.toLowerCase() as Address;
   const collateral = deployment.config.collateral.toLowerCase() as Address;
   const { key, account } = intent;
-  const tx =
-    intent.kind === 'claimBadge'
+  const tx = isBlitzIntent(intent)
+    ? await blitzIntentTransaction(db, intent, options.blitz?.())
+    : intent.kind === 'claimBadge'
       ? encodeTradeAction({
           kind: intent.kind,
           request: {

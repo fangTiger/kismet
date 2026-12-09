@@ -1,5 +1,6 @@
 import {
   ftMarketV2Abi,
+  getBlitzDeploymentFromEnv,
   getDeploymentFromEnv,
   kismetRouterAbi,
   powerCurveAbi,
@@ -27,6 +28,10 @@ function runtimeRoutes() {
     circle: createCircleApi(process.env.CIRCLE_API_KEY),
     canWrite: writeDeploymentEnabled,
     feeStrategy: strategy,
+    blitz: () => {
+      const blitz = getBlitzDeploymentFromEnv();
+      return blitz && { deployment: blitz, rpc };
+    },
     async readLimits(account, market) {
       const [[minBuy, maxBuy, maxPerMarket], cumulative] = await Promise.all([
         rpc.readContract({ ...router, functionName: 'tradeLimits' }),
