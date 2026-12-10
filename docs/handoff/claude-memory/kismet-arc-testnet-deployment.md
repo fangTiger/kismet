@@ -19,3 +19,5 @@ metadata:
 **How to apply（Arc 工具链坑）：** forge script 本地模拟不支持 Arc USDC 预编译（涉及 USDC 的交易用 cast）；forge create 报 -32601（用 cast send --create）；EIP-1559 需显式 `--priority-gas-price 1gwei`；RPC 偶发 -32601/断连要重试；Blockscout 用 v2 standard-input 接口（verify-blockscout.sh）。zsh 下别用 `=====` 做分隔符。
 
 **2026-12-08 进度：** 链下服务与前端（add-offchain-services、add-web-app）本地开发完成并连真实 Arc 演练合约验证（最新提交 60e7012）。剩余：Circle 钱包（web 第 0、4 组，等用户 App ID/API Key）、部署（用户要求暂缓）、offchain 10.2a 备份恢复演练。本地验证方法：`apps/web/scripts/e2e-lifecycle.sh`（建题→开市→买卖→判定→Safe 终裁→领奖）、`e2e-local.mts`、`pnpm --filter web test:e2e`（anvil+本地 PG 全流程）。演练热钱包/交易者测试 USDC 常不足，部署者可转账补充。Next 坑：不得用 serverExternalPackages（SSR 第二份 React 全站 500），CDP SDK 用占位模块；RPC 代理允许领先链头 64 块。
+
+**2026-12-09 Blitz 第二批（2.1–2.3）完成并推送 92a6798**：`BLITZ_SIGNER_PRIVATE_KEY` 已写入 apps/web/.env.local（地址 0x6f61…b125，与链上签名者一致）；迁移 0005_blitz 已应用到 Neon 开发库。真实验证用 DRILL_TRADER 与 DEPLOYER 两个账户对押，手动 curl `/api/cron/tick` 触发兜底结算。Arc 公共 RPC 偶发 -32601，下注需带重试并先查 `positionInfo`。3.x 索引/XP/Circle 已完成推送 dd90e58（迁移 0006 已应用 Neon 开发库，XP 默认规则改为 xp-v2-blitz，每周 Blitz 上限 500 XP 为主持人默认值、用户未另定）。剩余 4.x `/blitz` 页面（待界面方向）、5.2 演练（涉及 Safe 轮换签名者与 Guardian 暂停，需先征得用户同意）。

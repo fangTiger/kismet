@@ -3,3 +3,4 @@
 - [本地优先再部署](local-first-before-deploy.md) — 本地连真实 Arc+Neon 跑通全部功能再部署；公共 RPC；停 dev 用端口 PID
 - [Circle 钱包配置](circle-wallet-setup.md) — 首期 PIN 流程、凭证位置、WalletConnect 来源、用户管理钱包地址
 - [功能路线图](kismet-feature-roadmap.md) — 对标 42：蓝色改版→A 积分社交→B 批量上新→C Blitz→D AI 代理与 NFT
+- [Kismet 工作方式](kismet-dev-workflow.md) — Codex 开发+三方评审+前端验收标准；新电脑 solc 0.8.30/age/playwright 坑
